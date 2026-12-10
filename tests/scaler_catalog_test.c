@@ -76,5 +76,81 @@ int main(void)
     CHECK(ffxVkScalerModelByDisplayOrder(6)->id == FFX_VK_SCALER_NVIDIA_DLSS);
     CHECK(ffxVkScalerModelByDisplayOrder(7)->id == FFX_VK_SCALER_INTEL_XESS);
     CHECK(ffxVkScalerModelByDisplayOrder(8)->id == FFX_VK_SCALER_QUALCOMM_SGSR2);
+
+    /* String key <-> integer value helpers */
+    CHECK(strcmp(ffxVkScalerOptionValueToKey(FFX_VK_SCALER_OPTION_VARIANT, 1), "412_i8_2") == 0);
+    CHECK(strcmp(ffxVkScalerOptionValueToKey(FFX_VK_SCALER_OPTION_VARIANT, 999), "auto") == 0);
+    CHECK(ffxVkScalerOptionValueToKey(FFX_VK_SCALER_OPTION_SHARPNESS, 0) == NULL);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "412_i8_2") == 1);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "NAVI2") == 1);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "lite") == 2);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "3") == 3);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "bogus") == 0);
+    CHECK(strcmp(ffxVkScalerOptionValueToKey(FFX_VK_SCALER_OPTION_DLSS_PRESET, 2), "m") == 0);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_PRESET, "K") == 1);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_PRESET, "5") == 5);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_PRESET, "") == 0);
+
+    /* Master scaler string key <-> ID helpers and vendor-grouped order */
+    for (int m = 0; m < FFX_VK_SCALER_COUNT; ++m) {
+        const char *key = ffxVkScalerIdToKey(m);
+        CHECK(key && key[0]);
+        CHECK((int)ffxVkScalerKeyToId(key) == m);
+        char num[16];
+        snprintf(num, sizeof(num), "%d", m);
+        CHECK((int)ffxVkScalerKeyToId(num) == m);
+    }
+    CHECK(strcmp(ffxVkScalerIdToKey(-1), "off") == 0);
+    CHECK(strcmp(ffxVkScalerIdToKey(999), "off") == 0);
+    CHECK(ffxVkScalerKeyToId(NULL) == FFX_VK_SCALER_OFF);
+    CHECK(ffxVkScalerKeyToId("") == FFX_VK_SCALER_OFF);
+    CHECK(ffxVkScalerKeyToId("none") == FFX_VK_SCALER_OFF);
+    CHECK(ffxVkScalerKeyToId("native") == FFX_VK_SCALER_OFF);
+    CHECK(ffxVkScalerKeyToId("q2rtx") == FFX_VK_SCALER_OFF);
+    CHECK(ffxVkScalerKeyToId("unified") == FFX_VK_SCALER_UNIFIED_AUTO);
+    CHECK(ffxVkScalerKeyToId("fsr3") == FFX_VK_SCALER_FSR3_1_4);
+    CHECK(ffxVkScalerKeyToId("FSR3_1_4") == FFX_VK_SCALER_FSR3_1_4);
+    CHECK(ffxVkScalerKeyToId("fsr316") == FFX_VK_SCALER_FSR3_1_5);
+    CHECK(ffxVkScalerKeyToId("fsr412") == FFX_VK_SCALER_FSR4_NEURAL);
+    CHECK(ffxVkScalerKeyToId("nvidia_nis") == FFX_VK_SCALER_NVIDIA_NIS);
+    CHECK(ffxVkScalerKeyToId("d4r") == FFX_VK_SCALER_NVIDIA_DLSS);
+    CHECK(ffxVkScalerKeyToId("intel_xess") == FFX_VK_SCALER_INTEL_XESS);
+    CHECK(ffxVkScalerKeyToId("qualcomm_sgsr2") == FFX_VK_SCALER_QUALCOMM_SGSR2);
+    CHECK(ffxVkScalerKeyToId("bogus") == FFX_VK_SCALER_OFF);
+
+    /* DLSS 5 Neural Rendering catalog */
+    CHECK(!ffxVkNeuralRenderMode(-1));
+    CHECK(!ffxVkNeuralRenderMode(FFX_VK_NR_COUNT));
+    CHECK(!ffxVkNeuralRenderOption(-1));
+    CHECK(!ffxVkNeuralRenderOption(FFX_VK_NR_OPTION_COUNT));
+    for (int m = 0; m < FFX_VK_NR_COUNT; ++m) {
+        const FfxVkNeuralRenderMode *mode = ffxVkNeuralRenderMode(m);
+        CHECK(mode && (int)mode->id == m && mode->key[0] && mode->label[0]);
+    }
+    CHECK(!ffxVkNeuralRenderHasOption(FFX_VK_NR_OFF, FFX_VK_NR_OPTION_STYLE));
+    CHECK(!ffxVkNeuralRenderOptionVisible(FFX_VK_NR_OFF, FFX_VK_NR_OPTION_STYLE));
+    CHECK(ffxVkNeuralRenderOptionVisible(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_STYLE));
+    CHECK(!ffxVkNeuralRenderOptionConfigurable(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_STYLE, 1u << FFX_VK_NR_OFF));
+    CHECK(ffxVkNeuralRenderOptionConfigurable(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_STYLE, 1u << FFX_VK_NR_AUTO));
+    CHECK(ffxVkNeuralRenderOptionValueValid(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_SCALE, 0.0f));
+    CHECK(!ffxVkNeuralRenderOptionValueValid(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_SCALE, 0.1f));
+    CHECK(ffxVkNeuralRenderOptionValueValid(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_SCALE, 0.5f));
+    CHECK(ffxVkNeuralRenderOptionValueValid(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_INTENSITY, 0.75f));
+    CHECK(!ffxVkNeuralRenderOptionValueValid(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_STYLE, 1.5f));
+    CHECK(strcmp(ffxVkNeuralRenderModeToKey(FFX_VK_NR_OFF), "off") == 0);
+    CHECK(strcmp(ffxVkNeuralRenderModeToKey(FFX_VK_NR_AUTO), "auto") == 0);
+    CHECK(strcmp(ffxVkNeuralRenderModeToKey(FFX_VK_NR_SMALL_FP8), "small_fp8") == 0);
+    CHECK(strcmp(ffxVkNeuralRenderModeToKey(99), "off") == 0);
+    CHECK(ffxVkNeuralRenderKeyToMode("off") == FFX_VK_NR_OFF);
+    CHECK(ffxVkNeuralRenderKeyToMode("auto") == FFX_VK_NR_AUTO);
+    CHECK(ffxVkNeuralRenderKeyToMode("ON") == FFX_VK_NR_AUTO);
+    CHECK(ffxVkNeuralRenderKeyToMode("small_fp8") == FFX_VK_NR_SMALL_FP8);
+    CHECK(ffxVkNeuralRenderKeyToMode("1") == FFX_VK_NR_AUTO);
+    CHECK(ffxVkNeuralRenderKeyToMode("2") == FFX_VK_NR_SMALL_FP8);
+    CHECK(ffxVkNeuralRenderKeyToMode("bogus") == FFX_VK_NR_OFF);
+    CHECK(strcmp(ffxVkNeuralRenderOptionValueToKey(FFX_VK_NR_OPTION_STYLE, 1), "natural") == 0);
+    CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, "CINEMATIC") == 2);
+    CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, "1") == 1);
+    CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, "bogus") == 0);
     return 0;
 }

@@ -4,6 +4,7 @@
  */
 
 #include "ffx_vk_unified_sr.h"
+#include "ffx_vk_scaler_catalog.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -330,6 +331,49 @@ FfxVkUpscalerType ffxVkUnifiedSrResolveUpscaler(
     return FFX_VK_UPSCALER_FSR3;
 }
 
+FfxVkUpscalerType ffxVkUnifiedSrUpscalerFromMasterId(int masterScalerId)
+{
+    switch (masterScalerId) {
+    case FFX_VK_SCALER_FSR3_1_4:
+    case FFX_VK_SCALER_FSR3_1_5:
+        return FFX_VK_UPSCALER_FSR3;
+    case FFX_VK_SCALER_FSR4_NEURAL:
+        return FFX_VK_UPSCALER_FSR4;
+    case FFX_VK_SCALER_INTEL_XESS:
+        return FFX_VK_UPSCALER_XESS;
+    case FFX_VK_SCALER_NVIDIA_DLSS:
+        return FFX_VK_UPSCALER_DLSS;
+    case FFX_VK_SCALER_UNIFIED_AUTO:
+        return FFX_VK_UPSCALER_AUTO;
+    case FFX_VK_SCALER_QUALCOMM_SGSR2:
+        return FFX_VK_UPSCALER_SGSR2;
+    case FFX_VK_SCALER_NVIDIA_NIS:
+        return FFX_VK_UPSCALER_NIS;
+    default:
+        return FFX_VK_UPSCALER_COUNT;
+    }
+}
+
+static FfxVkPortableDeviceInfo ffxVkUnifiedSrResolveDeviceInfo_(
+    const FfxVkUnifiedSrContext *ctx,
+    const FfxVkUnifiedSrCreateInfo *info)
+{
+    if (info->deviceInfo.device != VK_NULL_HANDLE &&
+        info->deviceInfo.structSize == sizeof(info->deviceInfo)) {
+        return info->deviceInfo;
+    }
+    FfxVkPortableDeviceInfo devInfo;
+    memset(&devInfo, 0, sizeof(devInfo));
+    devInfo.structSize = sizeof(devInfo);
+    devInfo.physicalDevice = info->physicalDevice;
+    devInfo.device = info->device;
+    devInfo.getDeviceProcAddr = vkGetDeviceProcAddr;
+    devInfo.shaderFloat16Enabled = ctx->capabilities.supportsFp16 ? VK_TRUE : VK_FALSE;
+    devInfo.shaderStorageImageWriteWithoutFormatEnabled =
+        ctx->capabilities.supportsFormatlessWrite ? VK_TRUE : VK_FALSE;
+    return devInfo;
+}
+
 VkResult ffxVkUnifiedSrCreate(
     FfxVkUnifiedSrContext *ctx,
     const FfxVkUnifiedSrCreateInfo *info)
@@ -357,7 +401,12 @@ VkResult ffxVkUnifiedSrCreate(
         ctx->capabilities.recommendedUpscaler = FFX_VK_UPSCALER_FSR3;
     }
 
-    ctx->activeUpscaler = ffxVkUnifiedSrResolveUpscaler(info->preferredUpscaler, &ctx->capabilities);
+    if ((info->flags & FFX_VK_UNIFIED_SR_FLAG_STRICT_BACKEND) != 0 &&
+        info->preferredUpscaler != FFX_VK_UPSCALER_AUTO) {
+        ctx->activeUpscaler = info->preferredUpscaler;
+    } else {
+        ctx->activeUpscaler = ffxVkUnifiedSrResolveUpscaler(info->preferredUpscaler, &ctx->capabilities);
+    }
     ctx->initialized = 1;
 
     /* Initialize native compute pipelines if a valid Vulkan device was provided */
@@ -367,18 +416,19 @@ VkResult ffxVkUnifiedSrCreate(
             result = ffxVkXessCreatePipeline(info->device, &ctx->xessPipeline);
         } else if (ctx->activeUpscaler == FFX_VK_UPSCALER_DLSS) {
             result = ffxVkDlssCreatePipeline(info->device, &ctx->dlssPipeline);
+            if (result == FFX_VK_PORTABLE_OK && info->dlssModelData && info->dlssModelSizeBytes > 0) {
+                (void)ffxVkDlssPipelineSetModel(&ctx->dlssPipeline, info->dlssModelData, info->dlssModelSizeBytes);
+            }
         } else if (ctx->activeUpscaler == FFX_VK_UPSCALER_SGSR2 &&
                    info->physicalDevice != VK_NULL_HANDLE &&
                    info->maxInputExtent.width > 0 && info->maxInputExtent.height > 0 &&
                    info->maxOutputExtent.width > 0 && info->maxOutputExtent.height > 0) {
             FfxVkSgsr2CreateInfo sInfo = {0};
             sInfo.structSize = sizeof(sInfo);
-            sInfo.deviceInfo.structSize = sizeof(sInfo.deviceInfo);
-            sInfo.deviceInfo.physicalDevice = info->physicalDevice;
-            sInfo.deviceInfo.device = info->device;
-            sInfo.deviceInfo.getDeviceProcAddr = vkGetDeviceProcAddr;
+            sInfo.deviceInfo = ffxVkUnifiedSrResolveDeviceInfo_(ctx, info);
             sInfo.maxRenderSize = (FfxVkPortableExtent2D){info->maxInputExtent.width, info->maxInputExtent.height};
             sInfo.maxDisplaySize = (FfxVkPortableExtent2D){info->maxOutputExtent.width, info->maxOutputExtent.height};
+            sInfo.depthInverted = info->depthInverted;
             result = ffxVkSgsr2Create(&sInfo, &ctx->sgsr2Context);
         } else if (ctx->activeUpscaler == FFX_VK_UPSCALER_NIS &&
                    info->physicalDevice != VK_NULL_HANDLE &&
@@ -386,35 +436,28 @@ VkResult ffxVkUnifiedSrCreate(
                    info->maxOutputExtent.width > 0 && info->maxOutputExtent.height > 0) {
             FfxVkNisCreateInfo nInfo = {0};
             nInfo.structSize = sizeof(nInfo);
-            nInfo.deviceInfo.structSize = sizeof(nInfo.deviceInfo);
-            nInfo.deviceInfo.physicalDevice = info->physicalDevice;
-            nInfo.deviceInfo.device = info->device;
-            nInfo.deviceInfo.getDeviceProcAddr = vkGetDeviceProcAddr;
+            nInfo.deviceInfo = ffxVkUnifiedSrResolveDeviceInfo_(ctx, info);
             nInfo.maxRenderSize = (FfxVkPortableExtent2D){info->maxInputExtent.width, info->maxInputExtent.height};
             nInfo.maxDisplaySize = (FfxVkPortableExtent2D){info->maxOutputExtent.width, info->maxOutputExtent.height};
-            nInfo.hdrLinear = VK_TRUE;
+            nInfo.hdrLinear = (info->deviceInfo.device != VK_NULL_HANDLE) ? info->hdrLinear : VK_TRUE;
             result = ffxVkNisCreate(&nInfo, &ctx->nisContext);
         } else if ((ctx->activeUpscaler == FFX_VK_UPSCALER_FSR3 ||
                     ctx->activeUpscaler == FFX_VK_UPSCALER_FSR4) &&
                    info->physicalDevice != VK_NULL_HANDLE &&
                    info->maxInputExtent.width > 0 && info->maxInputExtent.height > 0 &&
                    info->maxOutputExtent.width > 0 && info->maxOutputExtent.height > 0) {
-            FfxVkPortableDeviceInfo devInfo;
+            FfxVkPortableDeviceInfo devInfo = ffxVkUnifiedSrResolveDeviceInfo_(ctx, info);
             FfxVkPortableUpscaleCreateInfo upInfo;
             FfxVkPortableUpscaleContext *fsr3Ctx = NULL;
-            memset(&devInfo, 0, sizeof(devInfo));
-            devInfo.structSize = sizeof(devInfo);
-            devInfo.physicalDevice = info->physicalDevice;
-            devInfo.device = info->device;
-            devInfo.getDeviceProcAddr = vkGetDeviceProcAddr;
-            devInfo.shaderFloat16Enabled = ctx->capabilities.supportsFp16 ? VK_TRUE : VK_FALSE;
-            devInfo.shaderStorageImageWriteWithoutFormatEnabled =
-                ctx->capabilities.supportsFormatlessWrite ? VK_TRUE : VK_FALSE;
 
             memset(&upInfo, 0, sizeof(upInfo));
             upInfo.structSize = sizeof(upInfo);
             upInfo.flags = FFX_VK_PORTABLE_CONTEXT_HDR_COLOR_INPUT |
                 FFX_VK_PORTABLE_CONTEXT_AUTO_EXPOSURE;
+            if (info->depthInverted)
+                upInfo.flags |= FFX_VK_PORTABLE_CONTEXT_DEPTH_INVERTED;
+            if ((info->flags & FFX_VK_UNIFIED_SR_FLAG_DEBUG_CHECKING) != 0)
+                upInfo.flags |= FFX_VK_PORTABLE_CONTEXT_DEBUG_CHECKING;
             upInfo.maxRenderSize.width = info->maxInputExtent.width;
             upInfo.maxRenderSize.height = info->maxInputExtent.height;
             upInfo.maxOutputSize.width = info->maxOutputExtent.width;
@@ -528,6 +571,18 @@ VkResult ffxVkUnifiedSrDispatch(
          !dispatchInfo->motionVectors.image || !dispatchInfo->motionVectors.view))
         return VK_ERROR_VALIDATION_FAILED_EXT;
 
+    const FfxVkPortableFloat2 mvScale = {
+        dispatchInfo->motionVectorScale.x != 0.0f
+            ? dispatchInfo->motionVectorScale.x : (float)dispatchInfo->inputExtent.width,
+        dispatchInfo->motionVectorScale.y != 0.0f
+            ? dispatchInfo->motionVectorScale.y : (float)dispatchInfo->inputExtent.height
+    };
+    const float preExposure = dispatchInfo->preExposure > 0.0f ? dispatchInfo->preExposure : 1.0f;
+    const float nearZ = dispatchInfo->cameraNear > 0.0f ? dispatchInfo->cameraNear : 0.1f;
+    const float farZ = dispatchInfo->cameraFar > nearZ ? dispatchInfo->cameraFar : 1000.0f;
+    const float fovY = dispatchInfo->cameraFovVerticalRadians > 0.0f
+        ? dispatchInfo->cameraFovVerticalRadians : 1.0f;
+
     /* Route dispatch according to active upscaler */
     switch (ctx->activeUpscaler) {
     case FFX_VK_UPSCALER_XESS: {
@@ -569,18 +624,31 @@ VkResult ffxVkUnifiedSrDispatch(
         break;
     }
     case FFX_VK_UPSCALER_DLSS: {
+        FfxVkDlssPreset preset = FFX_VK_DLSS_PRESET_PERFORMANCE;
+        switch (ctx->createInfo.quality) {
+        case FFX_VK_QUALITY_PRESET_NATIVE: preset = FFX_VK_DLSS_PRESET_DLAA; break;
+        case FFX_VK_QUALITY_PRESET_QUALITY: preset = FFX_VK_DLSS_PRESET_QUALITY; break;
+        case FFX_VK_QUALITY_PRESET_BALANCED: preset = FFX_VK_DLSS_PRESET_BALANCED; break;
+        case FFX_VK_QUALITY_PRESET_ULTRA_PERFORMANCE: preset = FFX_VK_DLSS_PRESET_ULTRA_PERFORMANCE; break;
+        default: preset = FFX_VK_DLSS_PRESET_PERFORMANCE; break;
+        }
+
         FfxVkDlssCreateInfo dInfo;
         memset(&dInfo, 0, sizeof(dInfo));
         dInfo.structSize = sizeof(dInfo);
         dInfo.contractVersion = FFX_VK_DLSS_CONTRACT_VERSION;
         dInfo.model = FFX_VK_DLSS_MODEL_4_SWIN_K;
-        dInfo.preset = FFX_VK_DLSS_PRESET_PERFORMANCE;
+        dInfo.preset = preset;
         dInfo.flags = FFX_VK_DLSS_FLAG_AUTO_EXPOSURE | FFX_VK_DLSS_FLAG_HDR_INPUT;
-        dInfo.gpuArch = (ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_CORES)
-            ? FFX_VK_DLSS_ARCH_NVIDIA_TENSOR
-            : ((ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_WMMA)
-                ? FFX_VK_DLSS_ARCH_RDNA3
-                : FFX_VK_DLSS_ARCH_GENERIC_VULKAN);
+        if (ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_CORES) {
+            dInfo.gpuArch = FFX_VK_DLSS_ARCH_NVIDIA_TENSOR;
+        } else if (ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_WMMA ||
+                   ctx->capabilities.vendorId == FFX_VK_VENDOR_AMD) {
+            dInfo.gpuArch = FFX_VK_DLSS_ARCH_RDNA3;
+            dInfo.flags |= FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS;
+        } else {
+            dInfo.gpuArch = FFX_VK_DLSS_ARCH_GENERIC_VULKAN;
+        }
         dInfo.maxRenderSize = (FfxVkPortableExtent2D){ ctx->createInfo.maxInputExtent.width, ctx->createInfo.maxInputExtent.height };
         dInfo.displaySize = (FfxVkPortableExtent2D){ ctx->createInfo.maxOutputExtent.width, ctx->createInfo.maxOutputExtent.height };
 
@@ -594,14 +662,11 @@ VkResult ffxVkUnifiedSrDispatch(
         dDsp.motionVectors = dispatchInfo->motionVectors;
         dDsp.output = dispatchInfo->colorOut;
         dDsp.jitterOffset = (FfxVkPortableFloat2){ dispatchInfo->jitterOffsetX, dispatchInfo->jitterOffsetY };
-        dDsp.motionVectorScale = (FfxVkPortableFloat2){
-            (float)(dispatchInfo->inputExtent.width > 0 ? dispatchInfo->inputExtent.width : 1),
-            (float)(dispatchInfo->inputExtent.height > 0 ? dispatchInfo->inputExtent.height : 1)
-        };
-        dDsp.verticalFov = 1.0f;
-        dDsp.nearZ = 0.1f;
-        dDsp.farZ = 1000.0f;
-        dDsp.preExposure = 1.0f;
+        dDsp.motionVectorScale = mvScale;
+        dDsp.verticalFov = fovY;
+        dDsp.nearZ = nearZ;
+        dDsp.farZ = farZ;
+        dDsp.preExposure = preExposure;
         dDsp.frameReset = dispatchInfo->resetHistory ? VK_TRUE : VK_FALSE;
 
         if (dispatchInfo->colorIn.image != VK_NULL_HANDLE) {
@@ -610,6 +675,11 @@ VkResult ffxVkUnifiedSrDispatch(
             if (res != FFX_VK_PORTABLE_OK || issues != 0)
                 return VK_ERROR_VALIDATION_FAILED_EXT;
         }
+
+        const FfxVkDlssModel activeModel = dispatchInfo->dlssModelOverride != 0
+            ? dispatchInfo->dlssModelOverride
+            : ffxVkDlssRecommendedModelForPreset(preset);
+        ffxVkDlssPipelineSetActiveModel(&ctx->dlssPipeline, activeModel);
 
         if (ctx->dlssPipeline.pipeline != VK_NULL_HANDLE && dispatchInfo->colorIn.view != VK_NULL_HANDLE) {
             FfxVkPortableResult pres = ffxVkDlssExecuteDispatch(dispatchInfo->commandBuffer, &ctx->dlssPipeline, &dDsp);
@@ -635,13 +705,14 @@ VkResult ffxVkUnifiedSrDispatch(
         fDsp.reactiveMask = dispatchInfo->reactiveMask;
         if (!fDsp.reactiveMask.structSize)
             fDsp.reactiveMask.structSize = sizeof(fDsp.reactiveMask);
-        fDsp.transparencyAndCompositionMask.structSize =
-            sizeof(fDsp.transparencyAndCompositionMask);
+        fDsp.transparencyAndCompositionMask = dispatchInfo->transparencyAndCompositionMask;
+        if (!fDsp.transparencyAndCompositionMask.structSize)
+            fDsp.transparencyAndCompositionMask.structSize =
+                sizeof(fDsp.transparencyAndCompositionMask);
         fDsp.output = dispatchInfo->colorOut;
         fDsp.jitterOffset.x = dispatchInfo->jitterOffsetX;
         fDsp.jitterOffset.y = dispatchInfo->jitterOffsetY;
-        fDsp.motionVectorScale.x = (float)dispatchInfo->inputExtent.width;
-        fDsp.motionVectorScale.y = (float)dispatchInfo->inputExtent.height;
+        fDsp.motionVectorScale = mvScale;
         fDsp.renderSize.width = dispatchInfo->inputExtent.width;
         fDsp.renderSize.height = dispatchInfo->inputExtent.height;
         fDsp.outputSize.width = dispatchInfo->outputExtent.width;
@@ -650,12 +721,14 @@ VkResult ffxVkUnifiedSrDispatch(
         fDsp.sharpness = dispatchInfo->sharpness;
         fDsp.frameTimeMilliseconds = dispatchInfo->frameTimeMs > 0.0f
             ? dispatchInfo->frameTimeMs : 16.667f;
-        fDsp.preExposure = 1.0f;
+        fDsp.preExposure = preExposure;
         fDsp.reset = dispatchInfo->resetHistory ? VK_TRUE : VK_FALSE;
-        fDsp.cameraNear = 0.1f;
-        fDsp.cameraFar = 1000.0f;
-        fDsp.cameraVerticalFovRadians = 1.0f;
-        fDsp.viewSpaceToMeters = 1.0f;
+        fDsp.cameraNear = nearZ;
+        fDsp.cameraFar = farZ;
+        fDsp.cameraVerticalFovRadians = fovY;
+        fDsp.viewSpaceToMeters = dispatchInfo->viewSpaceToMeters > 0.0f
+            ? dispatchInfo->viewSpaceToMeters : 1.0f;
+        fDsp.frameId = dispatchInfo->frameId;
         FfxVkPortableResult pres = ffxVkPortableUpscaleContextRecordDispatch(
             (FfxVkPortableUpscaleContext *)ctx->backendContext, &fDsp);
         if (pres != FFX_VK_PORTABLE_OK)
@@ -674,13 +747,11 @@ VkResult ffxVkUnifiedSrDispatch(
         sDsp.renderSize = (FfxVkPortableExtent2D){dispatchInfo->inputExtent.width, dispatchInfo->inputExtent.height};
         sDsp.displaySize = (FfxVkPortableExtent2D){dispatchInfo->outputExtent.width, dispatchInfo->outputExtent.height};
         sDsp.jitterOffset = (FfxVkPortableFloat2){dispatchInfo->jitterOffsetX, dispatchInfo->jitterOffsetY};
-        sDsp.motionVectorScale = (FfxVkPortableFloat2){
-            (float)dispatchInfo->inputExtent.width,
-            (float)dispatchInfo->inputExtent.height
-        };
-        sDsp.preExposure = 1.0f;
-        sDsp.cameraNear = 0.1f;
-        sDsp.cameraFar = 1000.0f;
+        sDsp.motionVectorScale = mvScale;
+        sDsp.preExposure = preExposure;
+        sDsp.cameraNear = nearZ;
+        sDsp.cameraFar = farZ;
+        sDsp.cameraFovHorizontalRadians = fovY;
         sDsp.reset = dispatchInfo->resetHistory ? VK_TRUE : VK_FALSE;
         if (ffxVkSgsr2Dispatch(ctx->sgsr2Context, &sDsp) != FFX_VK_PORTABLE_OK)
             return VK_ERROR_UNKNOWN;
@@ -696,7 +767,7 @@ VkResult ffxVkUnifiedSrDispatch(
         nDsp.renderSize = (FfxVkPortableExtent2D){dispatchInfo->inputExtent.width, dispatchInfo->inputExtent.height};
         nDsp.displaySize = (FfxVkPortableExtent2D){dispatchInfo->outputExtent.width, dispatchInfo->outputExtent.height};
         nDsp.sharpness = dispatchInfo->sharpness;
-        nDsp.preExposure = 1.0f;
+        nDsp.preExposure = preExposure;
         if (ffxVkNisDispatch(ctx->nisContext, &nDsp) != FFX_VK_PORTABLE_OK)
             return VK_ERROR_UNKNOWN;
         break;
