@@ -326,11 +326,22 @@ int main() {
     if (chosenCaps.supportsCoopMatFp8 && hasDext(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME))
         devExts.push_back(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
 #endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+    const bool hasCoopMat2 = hasDext(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+    if (hasCoopMat2)
+        devExts.push_back(VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+#endif
 
     VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR qwml{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR};
     VkPhysicalDeviceVulkan12Features q12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     q12.pNext = &qwml;
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+    VkPhysicalDeviceCooperativeMatrix2FeaturesNV qcm2{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV};
+    if (hasCoopMat2)
+        qwml.pNext = &qcm2;
+#endif
     VkPhysicalDeviceFeatures2 qf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     qf.pNext = &q12;
     vkGetPhysicalDeviceFeatures2(chosenGpu, &qf);
@@ -352,6 +363,12 @@ int main() {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
     fp8.shaderFloat8 = chosenCaps.supportsCoopMatFp8 ? VK_TRUE : VK_FALSE;
     fp8.shaderFloat8CooperativeMatrix = chosenCaps.supportsCoopMatFp8 ? VK_TRUE : VK_FALSE;
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+    VkPhysicalDeviceCooperativeMatrix2FeaturesNV cm2{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV};
+    cm2.cooperativeMatrixConversions = (hasCoopMat2 && qcm2.cooperativeMatrixConversions) ? VK_TRUE : VK_FALSE;
+    cm2.cooperativeMatrixFlexibleDimensions = (hasCoopMat2 && qcm2.cooperativeMatrixFlexibleDimensions) ? VK_TRUE : VK_FALSE;
 #endif
 
     VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
@@ -379,9 +396,20 @@ int main() {
     f12.pNext = &f13;
     if (chosenCaps.supportsCoopMatFp16) {
         f13.pNext = &coop;
+        void **coopTail = &coop.pNext;
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
-        if (chosenCaps.supportsCoopMatFp8) coop.pNext = &fp8;
+        if (chosenCaps.supportsCoopMatFp8) {
+            *coopTail = &fp8;
+            coopTail = &fp8.pNext;
+        }
 #endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+        if (hasCoopMat2) {
+            *coopTail = &cm2;
+            coopTail = &cm2.pNext;
+        }
+#endif
+        (void)coopTail;
     }
 
     float qPrio = 1.0f;
