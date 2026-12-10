@@ -830,6 +830,15 @@ bool usvkCheckScalerSupport(
     case USVK_SCALER_DLSS:
         ok = true;
         break;
+    case USVK_SCALER_DLSS5:
+        if (caps && !caps->supportsDlssNrWave32) {
+            ok = false;
+            reason = "Needs FP16 shader compute (shaderFloat16)";
+        } else if (assets && !assets->hasNrFullModel) {
+            ok = false;
+            reason = "Missing dlss_models/CC_SILVER_AARDWOLD.bin";
+        }
+        break;
     default:
         ok = false;
         reason = "Unknown scaler";

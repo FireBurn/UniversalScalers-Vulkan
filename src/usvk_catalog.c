@@ -69,7 +69,10 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
         (1u << USVK_OPTION_REACTIVE_MASK);
     static const unsigned kFsr3Options =
         kAllTemporalOptions |
-        (1u << USVK_OPTION_REACTIVE_MASK);
+        (1u << USVK_OPTION_REACTIVE_MASK) |
+        (1u << USVK_OPTION_FRAME_GEN) |
+        (1u << USVK_OPTION_FRAME_GEN_MULTIPLIER) |
+        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS);
     static const unsigned kFsr4Options =
         kAllTemporalOptions |
         (1u << USVK_OPTION_FSR4_VARIANT) |
@@ -81,6 +84,12 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
         kAllTemporalOptions |
         (1u << USVK_OPTION_DLSS_BACKEND) |
         (1u << USVK_OPTION_DLSS_PRESET);
+    static const unsigned kDlss5Options =
+        (1u << USVK_OPTION_DLSS5_SCALE) |
+        (1u << USVK_OPTION_DLSS5_INTENSITY) |
+        (1u << USVK_OPTION_DLSS5_STYLE) |
+        (1u << USVK_OPTION_DLSS5_TEMPORAL) |
+        (1u << USVK_OPTION_DLSS5_TIER);
     static const unsigned kSpatialOptions =
         (1u << USVK_OPTION_QUALITY) |
         (1u << USVK_OPTION_SHARPNESS);
@@ -93,7 +102,7 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
         },
         {
             USVK_SCALER_FSR3, "fsr3", "AMD FSR 3.1.6 (SDK 2.4.0)", "FSR 3.1.6", "AMD",
-            "Temporal analytical upscaler with Lanczos/RCAS sharpening and reactive mask support.",
+            "Temporal analytical upscaler with Lanczos/RCAS sharpening, reactive mask, and FSR 3 Frame Generation.",
             USVK_FAMILY_TEMPORAL_SPATIAL,
             USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
@@ -126,6 +135,13 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
                 USVK_SCALER_FLAG_CUSTOM_SCALE,
             kDlssOptions
+        },
+        {
+            USVK_SCALER_DLSS5, "dlss5", "NVIDIA DLSS 5 (Neural Rendering)", "DLSS 5", "NVIDIA",
+            "Card-agnostic DLSS 5 Neural Rendering (FP8 CoopMat, FP16 CoopMat, or Wave32 Software MMA).",
+            USVK_FAMILY_NEURAL_RENDER,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_MOTION_VECTORS,
+            kDlss5Options
         },
         {
             USVK_SCALER_SGSR2, "sgsr2", "Qualcomm SGSR 2 (Temporal)", "SGSR 2", "Qualcomm",
@@ -199,6 +215,24 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         { "Off", 0, "off" },
         { "On", 1, "on" }
     };
+    static const UsVkChoiceItem kFgMultipliers[] = {
+        { "2x (1 gen)", 2, "2" },
+        { "3x (2 gen)", 3, "3" },
+        { "4x (3 gen)", 4, "4" },
+        { "5x (4 gen)", 5, "5" },
+        { "6x (5 gen)", 6, "6" }
+    };
+    static const UsVkChoiceItem kDlss5Styles[] = {
+        { "Default", USVK_NR_STYLE_DEFAULT, "default" },
+        { "Natural", USVK_NR_STYLE_NATURAL, "natural" },
+        { "Cinematic", USVK_NR_STYLE_CINEMATIC, "cinematic" }
+    };
+    static const UsVkChoiceItem kDlss5Tiers[] = {
+        { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
+        { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
+        { "CoopMat FP16 (RDNA3 / RTX / Arc)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
+        { "CoopMat FP8 (RDNA4 / RTX 50)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
+    };
 
     static const UsVkOptionDescriptor kOptions[USVK_OPTION_COUNT] = {
         {
@@ -245,6 +279,51 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
             USVK_OPTION_REACTIVE_MASK, "reactive_mask", "reactive mask",
             "Supply particles/alpha reactive mask to reduce temporal ghosting.",
             USVK_OPTION_TYPE_BOOL, 1.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
+        },
+        {
+            USVK_OPTION_FRAME_GEN, "frame_gen", "FSR 3 frame generation",
+            "Analytical FSR 3.1.6 optical flow + frame interpolation (FSR 3 only).",
+            USVK_OPTION_TYPE_BOOL, 0.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
+        },
+        {
+            USVK_OPTION_FRAME_GEN_MULTIPLIER, "frame_gen_multiplier", "multi-frame multiplier",
+            "Analytical frame interpolation multiplier (2x up to 6x cadence).",
+            USVK_OPTION_TYPE_ENUM, 2.0f, 2.0f, 6.0f, 1.0f, kFgMultipliers,
+            sizeof(kFgMultipliers) / sizeof(kFgMultipliers[0])
+        },
+        {
+            USVK_OPTION_FRAME_GEN_MIN_FPS, "frame_gen_min_fps", "frame gen min FPS",
+            "Minimum rendered FPS before FSR 3 Frame Generation activates (0 = always allow).",
+            USVK_OPTION_TYPE_RANGE, 30.0f, 0.0f, 120.0f, 1.0f, NULL, 0u
+        },
+        {
+            USVK_OPTION_DLSS5_SCALE, "dlss5_scale", "model scale (0=auto)",
+            "Internal neural working scale (0 = auto: 0.50 Wave32 / 1.00 CoopMat; manual 0.25..1.00).",
+            USVK_OPTION_TYPE_RANGE, 0.0f, 0.0f, 1.0f, 0.05f, NULL, 0u
+        },
+        {
+            USVK_OPTION_DLSS5_INTENSITY, "dlss5_intensity", "intensity",
+            "Blend strength between scene color and DLSS 5 neural rendering output.",
+            USVK_OPTION_TYPE_RANGE, 1.0f, 0.0f, 1.0f, 0.05f, NULL, 0u
+        },
+        {
+            USVK_OPTION_DLSS5_STYLE, "dlss5_style", "style",
+            "Neural color and look preset: Default, Natural, or Cinematic.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_NR_STYLE_DEFAULT, 0.0f,
+            (float)(USVK_NR_STYLE_COUNT - 1), 1.0f, kDlss5Styles,
+            sizeof(kDlss5Styles) / sizeof(kDlss5Styles[0])
+        },
+        {
+            USVK_OPTION_DLSS5_TEMPORAL, "dlss5_temporal", "temporal motion",
+            "Reuse previous frame features using motion vectors for temporal stability.",
+            USVK_OPTION_TYPE_BOOL, 1.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
+        },
+        {
+            USVK_OPTION_DLSS5_TIER, "dlss5_tier", "compute tier",
+            "Execution tier: Auto picks FP8 CoopMat, FP16 CoopMat, or Wave32 Software MMA.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_NR_TIER_AUTO, 0.0f,
+            (float)(USVK_NR_TIER_COUNT - 1), 1.0f, kDlss5Tiers,
+            sizeof(kDlss5Tiers) / sizeof(kDlss5Tiers[0])
         }
     };
 
@@ -285,6 +364,10 @@ UsVkScalerId usvkScalerGetIdByKey(const char *str)
     if (str_case_eq(str, "nvidia_dlss") || str_case_eq(str, "d4r") ||
         str_case_eq(str, "dlss4") || str_case_eq(str, "dlss45"))
         return USVK_SCALER_DLSS;
+    if (str_case_eq(str, "dlss5") || str_case_eq(str, "dlss_5") ||
+        str_case_eq(str, "dlss5_nr") || str_case_eq(str, "dlss_nr") ||
+        str_case_eq(str, "neural") || str_case_eq(str, "neural_rendering"))
+        return USVK_SCALER_DLSS5;
     if (str_case_eq(str, "qualcomm_sgsr2"))
         return USVK_SCALER_SGSR2;
     if (str_case_eq(str, "nvidia_nis"))
@@ -318,8 +401,11 @@ bool usvkScalerOptionValueValid(UsVkScalerId id, UsVkScalerOptionId option, floa
     if (!o || !usvkScalerHasOption(id, option) || !isfinite(value) ||
         value < o->minimum || value > o->maximum)
         return false;
-    if (o->type == USVK_OPTION_TYPE_RANGE)
+    if (o->type == USVK_OPTION_TYPE_RANGE) {
+        if (option == USVK_OPTION_DLSS5_SCALE && value > 0.0f && value < 0.25f)
+            return false;
         return true;
+    }
     for (size_t i = 0; i < o->choiceCount; ++i) {
         if (value == (float)o->choices[i].value)
             return true;
