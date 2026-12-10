@@ -66,6 +66,8 @@
 #define SPV_OP_TYPE_RUNTIME_ARRAY     29u
 #define SPV_OP_TYPE_STRUCT            30u
 #define SPV_OP_TYPE_POINTER           32u
+#define SPV_OP_FUNCTION               54u
+#define SPV_OP_FUNCTION_END           56u
 #define SPV_OP_VARIABLE               59u
 #define SPV_OP_DECORATE               71u
 #define SPV_DECORATION_BINDING         33u
@@ -288,6 +290,8 @@ static VkResult reflectShaderLayout(FfxFsr4ModelVariant variant,
     uint8_t *typeKind = NULL, *typeImageSampled = NULL, *isBufferBlock = NULL;
     uint32_t *typeElement = NULL, *varType = NULL, *varStorage = NULL;
     uint32_t *binding = NULL, *descriptorSet = NULL;
+    uint8_t *referenced = NULL;
+    int inFunction = 0;
     VkResult result = VK_ERROR_INVALID_SHADER_NV;
 
     if (layout) memset(layout, 0, sizeof(*layout));
@@ -308,8 +312,9 @@ static VkResult reflectShaderLayout(FfxFsr4ModelVariant variant,
     varStorage = calloc(bound, sizeof(*varStorage));
     binding = malloc(bound * sizeof(*binding));
     descriptorSet = malloc(bound * sizeof(*descriptorSet));
+    referenced = calloc(bound, sizeof(*referenced));
     if (!typeKind || !typeImageSampled || !isBufferBlock || !typeElement ||
-        !varType || !varStorage || !binding || !descriptorSet) {
+        !varType || !varStorage || !binding || !descriptorSet || !referenced) {
         result = VK_ERROR_OUT_OF_HOST_MEMORY;
         goto cleanup;
     }
@@ -371,6 +376,12 @@ static VkResult reflectShaderLayout(FfxFsr4ModelVariant variant,
                 typeElement[words[offset + 1u]] = words[offset + 3u];
             }
             break;
+        case SPV_OP_FUNCTION:
+            inFunction = 1;
+            break;
+        case SPV_OP_FUNCTION_END:
+            inFunction = 0;
+            break;
         case SPV_OP_VARIABLE:
             if (instructionWords >= 4u && words[offset + 2u] < bound) {
                 varType[words[offset + 2u]] = words[offset + 1u];
@@ -379,6 +390,13 @@ static VkResult reflectShaderLayout(FfxFsr4ModelVariant variant,
             break;
         default:
             break;
+        }
+        if (inFunction && opcode != SPV_OP_FUNCTION) {
+            for (uint32_t k = 1u; k < instructionWords; ++k) {
+                uint32_t w = words[offset + k];
+                if (w < bound)
+                    referenced[w] = 1u;
+            }
         }
         offset += instructionWords;
     }
@@ -389,7 +407,7 @@ static VkResult reflectShaderLayout(FfxFsr4ModelVariant variant,
             VkDescriptorType actual;
             uint32_t type = varType[id];
             uint32_t descriptorBinding = binding[id];
-            if (!type || descriptorBinding == UINT32_MAX)
+            if (!type || descriptorBinding == UINT32_MAX || !referenced[id])
                 continue;
             if (descriptorSet[id] != 0u || descriptorBinding >= FULL_LAYOUT_COUNT ||
                 seen[descriptorBinding])
@@ -434,6 +452,7 @@ static VkResult reflectShaderLayout(FfxFsr4ModelVariant variant,
     result = VK_SUCCESS;
 
 cleanup:
+    free(referenced);
     free(descriptorSet);
     free(binding);
     free(varStorage);
