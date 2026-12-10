@@ -7,18 +7,19 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <math.h>
 
 typedef enum FfxVkMasterScalerId {
     FFX_VK_SCALER_OFF = 0,
-    FFX_VK_SCALER_FSR3_1_4 = 1,
-    FFX_VK_SCALER_FSR4_NEURAL = 2,
+    FFX_VK_SCALER_UNIFIED_AUTO = 1,
+    FFX_VK_SCALER_FSR3_1_4 = 2,
     FFX_VK_SCALER_FSR3_1_5 = 3,
-    FFX_VK_SCALER_INTEL_XESS = 4,
-    FFX_VK_SCALER_NVIDIA_DLSS = 5,
-    FFX_VK_SCALER_UNIFIED_AUTO = 6,
-    FFX_VK_SCALER_QUALCOMM_SGSR2 = 7,
-    FFX_VK_SCALER_NVIDIA_NIS = 8,
+    FFX_VK_SCALER_FSR4_NEURAL = 4,
+    FFX_VK_SCALER_NVIDIA_NIS = 5,
+    FFX_VK_SCALER_NVIDIA_DLSS = 6,
+    FFX_VK_SCALER_INTEL_XESS = 7,
+    FFX_VK_SCALER_QUALCOMM_SGSR2 = 8,
     FFX_VK_SCALER_COUNT = 9
 } FfxVkMasterScalerId;
 
@@ -48,6 +49,7 @@ typedef enum FfxVkScalerImplementation {
 typedef struct FfxVkScalerChoice {
     const char *label;
     int value;
+    const char *key;
 } FfxVkScalerChoice;
 
 typedef struct FfxVkScalerOption {
@@ -78,58 +80,48 @@ static inline const FfxVkScalerModel *ffxVkScalerModel(int id)
 {
     static const FfxVkScalerModel models[] = {
         { FFX_VK_SCALER_OFF, "off", "Off / Native", "Use the engine's native rendering and anti-aliasing.", FFX_VK_SCALER_IMPLEMENTATION_NONE, 0 },
-        { FFX_VK_SCALER_FSR3_1_4, "fsr314", "AMD FSR 3.1.4", "FSR 3.1.4 temporal reconstruction.", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
-        { FFX_VK_SCALER_FSR4_NEURAL, "fsr4", "AMD FSR 4", "FSR 4.1.2 native Vulkan model pipeline. Device and asset availability are checked at runtime.", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 31 },
-        { FFX_VK_SCALER_FSR3_1_5, "fsr315", "AMD FSR 3.1.6", "FSR 3.1.6 temporal reconstruction (AMD FSR SDK v2.4.0).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
-        { FFX_VK_SCALER_INTEL_XESS, "xess", "Intel XeSS 2.0.2 / 3.0", "Recovered XeSS 2.0.2 INT8/DP4a 14-pass U-Net with XeSS 3.0.2 presets (Native AA, Ultra Quality, Quality, Balanced, Performance).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
-        { FFX_VK_SCALER_NVIDIA_DLSS, "dlss", "NVIDIA DLSS 4.5 / d4r", "Native Vulkan DLSS 4.5 / d4r Swin Transformer Models K, M, and L with DFN reconstruction.", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 1u | (1u << FFX_VK_SCALER_OPTION_DLSS_PRESET) },
         { FFX_VK_SCALER_UNIFIED_AUTO, "auto", "Automatic", "Select a backend at runtime. See active-provider diagnostics for the result and fallback reason.", FFX_VK_SCALER_IMPLEMENTATION_AUTO, 3 },
-        { FFX_VK_SCALER_QUALCOMM_SGSR2, "sgsr2", "Qualcomm SGSR 2", "Qualcomm Snapdragon Game Super Resolution 2 (2-pass temporal compute, card-agnostic).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 1 },
-        { FFX_VK_SCALER_NVIDIA_NIS, "nis", "NVIDIA Image Scaling (NIS)", "NVIDIA Image Scaling v1.0.3 (single-pass directional spatial upscaler & sharpener, card-agnostic).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 }
+        { FFX_VK_SCALER_FSR3_1_4, "fsr314", "AMD FSR 3.1.4", "FSR 3.1.4 temporal reconstruction.", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
+        { FFX_VK_SCALER_FSR3_1_5, "fsr315", "AMD FSR 3.1.6", "FSR 3.1.6 temporal reconstruction (AMD FSR SDK v2.4.0).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
+        { FFX_VK_SCALER_FSR4_NEURAL, "fsr4", "AMD FSR 4", "FSR 4.1.2 native Vulkan model pipeline. Device and asset availability are checked at runtime.", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 31 },
+        { FFX_VK_SCALER_NVIDIA_NIS, "nis", "NVIDIA Image Scaling (NIS)", "NVIDIA Image Scaling v1.0.3 (single-pass directional spatial upscaler & sharpener, card-agnostic).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
+        { FFX_VK_SCALER_NVIDIA_DLSS, "dlss", "NVIDIA DLSS 4.5 / d4r", "Native Vulkan DLSS 4.5 / d4r Swin Transformer Models K, M, and L with DFN reconstruction.", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 1u | (1u << FFX_VK_SCALER_OPTION_DLSS_PRESET) },
+        { FFX_VK_SCALER_INTEL_XESS, "xess", "Intel XeSS 2.0.2 / 3.0", "Recovered XeSS 2.0.2 INT8/DP4a 14-pass U-Net with XeSS 3.0.2 presets (Native AA, Ultra Quality, Quality, Balanced, Performance).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 3 },
+        { FFX_VK_SCALER_QUALCOMM_SGSR2, "sgsr2", "Qualcomm SGSR 2", "Qualcomm Snapdragon Game Super Resolution 2 (2-pass temporal compute, card-agnostic).", FFX_VK_SCALER_IMPLEMENTATION_NATIVE, 1 }
     };
     return id >= 0 && id < FFX_VK_SCALER_COUNT ? &models[id] : NULL;
 }
 
-/* Display ordering groups backends by vendor & generation while keeping
- * FfxVkMasterScalerId enum values stable for configs/cvars. */
+/* Enum order matches vendor/generation display order 1:1. */
 static inline const FfxVkScalerModel *ffxVkScalerModelByDisplayOrder(int index)
 {
-    static const FfxVkMasterScalerId order[FFX_VK_SCALER_COUNT] = {
-        FFX_VK_SCALER_OFF,
-        FFX_VK_SCALER_UNIFIED_AUTO,
-        FFX_VK_SCALER_FSR3_1_4,
-        FFX_VK_SCALER_FSR3_1_5,
-        FFX_VK_SCALER_FSR4_NEURAL,
-        FFX_VK_SCALER_NVIDIA_NIS,
-        FFX_VK_SCALER_NVIDIA_DLSS,
-        FFX_VK_SCALER_INTEL_XESS,
-        FFX_VK_SCALER_QUALCOMM_SGSR2
-    };
-    return (index >= 0 && index < FFX_VK_SCALER_COUNT)
-        ? ffxVkScalerModel((int)order[index]) : NULL;
+    return ffxVkScalerModel(index);
 }
 
 static inline const FfxVkScalerOption *ffxVkScalerOption(int id)
 {
     static const FfxVkScalerChoice quality[] = {
-        { "Native AA", 0 }, { "Quality", 1 }, { "Balanced", 2 },
-        { "Performance", 3 }, { "Ultra Performance", 4 }
+        { "Native AA", 0, "native" }, { "Quality", 1, "quality" },
+        { "Balanced", 2, "balanced" }, { "Performance", 3, "performance" },
+        { "Ultra Performance", 4, "ultra_performance" }
     };
-    static const FfxVkScalerChoice boolean[] = { { "Off", 0 }, { "On", 1 } };
+    static const FfxVkScalerChoice boolean[] = {
+        { "Off", 0, "off" }, { "On", 1, "on" }
+    };
     static const FfxVkScalerChoice variants[] = {
-        { "Auto (Hardware Detect)", 0 },
-        { "4.1.2 i8_2 (Navi2 / RDNA2)", 1 },
-        { "4.1.2 lite_i8 (Lite 12-Pass)", 2 },
-        { "4.1.2 i8 (RDNA3 29-Pass)", 3 },
-        { "v07 i8 (Legacy)", 4 }
+        { "Auto (Hardware Detect)", 0, "auto" },
+        { "4.1.2 i8_2 (Navi2 / RDNA2)", 1, "412_i8_2" },
+        { "4.1.2 lite_i8 (Lite 12-Pass)", 2, "412_lite_i8" },
+        { "4.1.2 i8 (RDNA3 29-Pass)", 3, "412_i8" },
+        { "v07 i8 (Legacy)", 4, "v07_i8" }
     };
     static const FfxVkScalerChoice dlssPresets[] = {
-        { "Auto (By Quality)", 0 },
-        { "Model E (DLSS 3 CNN)", 5 },
-        { "Model J (DLSS 4 Legacy Transf.)", 4 },
-        { "Model K (DLSS 4 Quality)", 1 },
-        { "Model M (DLSS 4.5 Perf)", 2 },
-        { "Model L (DLSS 4.5 Ultra Perf)", 3 }
+        { "Auto (By Quality)", 0, "auto" },
+        { "Model E (DLSS 3 CNN)", 5, "e" },
+        { "Model J (DLSS 4 Legacy Transf.)", 4, "j" },
+        { "Model K (DLSS 4 Quality)", 1, "k" },
+        { "Model M (DLSS 4.5 Perf)", 2, "m" },
+        { "Model L (DLSS 4.5 Ultra Perf)", 3, "l" }
     };
     static const FfxVkScalerOption options[] = {
         { FFX_VK_SCALER_OPTION_QUALITY, "quality", "quality", "Input resolution: Native AA 100%, Quality 67%, Balanced 59%, Performance 50%, Ultra Performance 33%.", FFX_VK_SCALER_OPTION_ENUM, 3, 0, 4, 1, quality, 5 },
@@ -185,6 +177,264 @@ static inline bool ffxVkScalerOptionConfigurable(int model, int option,
 {
     return ffxVkScalerModel(model) && (readyModels & (1u << model)) != 0 &&
         ffxVkScalerOptionVisible(model, option, values);
+}
+
+static inline bool ffxVkScalerStrCaseEq_(const char *a, const char *b)
+{
+    if (!a || !b)
+        return false;
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb)
+            return false;
+    }
+    return *a == *b;
+}
+
+/* Map an enum option's integer value to its canonical string key (or NULL for ranges). */
+static inline const char *ffxVkScalerOptionValueToKey(int optionId, int value)
+{
+    const FfxVkScalerOption *o = ffxVkScalerOption(optionId);
+    if (!o || !o->choices || o->choiceCount == 0)
+        return NULL;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (o->choices[i].value == value)
+            return o->choices[i].key;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (o->choices[i].value == (int)o->defaultValue)
+            return o->choices[i].key;
+    return o->choices[0].key;
+}
+
+/* Parse a canonical string key, integer string, or documented legacy alias
+ * into the option's integer choice value. */
+static inline int ffxVkScalerOptionKeyToValue(int optionId, const char *str)
+{
+    const FfxVkScalerOption *o = ffxVkScalerOption(optionId);
+    if (!o || !o->choices || o->choiceCount == 0)
+        return 0;
+    if (!str || !str[0])
+        return (int)o->defaultValue;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (o->choices[i].key && ffxVkScalerStrCaseEq_(str, o->choices[i].key))
+            return o->choices[i].value;
+    if (optionId == FFX_VK_SCALER_OPTION_VARIANT) {
+        if (ffxVkScalerStrCaseEq_(str, "i8_2") || ffxVkScalerStrCaseEq_(str, "navi2") ||
+            ffxVkScalerStrCaseEq_(str, "rdna2"))
+            return 1;
+        if (ffxVkScalerStrCaseEq_(str, "lite_i8") || ffxVkScalerStrCaseEq_(str, "lite"))
+            return 2;
+        if (ffxVkScalerStrCaseEq_(str, "rdna3"))
+            return 3;
+        if (ffxVkScalerStrCaseEq_(str, "v07"))
+            return 4;
+    }
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0') {
+        for (size_t i = 0; i < o->choiceCount; ++i)
+            if (o->choices[i].value == (int)parsed)
+                return o->choices[i].value;
+    }
+    return (int)o->defaultValue;
+}
+
+/* Map FfxVkMasterScalerId to its canonical config string key. */
+static inline const char *ffxVkScalerIdToKey(int id)
+{
+    const FfxVkScalerModel *m = ffxVkScalerModel(id);
+    return m ? m->key : "off";
+}
+
+/* Parse canonical scaler key, common friendly alias, or numeric ID string. */
+static inline FfxVkMasterScalerId ffxVkScalerKeyToId(const char *str)
+{
+    if (!str || !str[0])
+        return FFX_VK_SCALER_OFF;
+    for (int i = 0; i < FFX_VK_SCALER_COUNT; ++i) {
+        const FfxVkScalerModel *m = ffxVkScalerModel(i);
+        if (m && ffxVkScalerStrCaseEq_(str, m->key))
+            return m->id;
+    }
+    if (ffxVkScalerStrCaseEq_(str, "none") || ffxVkScalerStrCaseEq_(str, "native") ||
+        ffxVkScalerStrCaseEq_(str, "q2rtx"))
+        return FFX_VK_SCALER_OFF;
+    if (ffxVkScalerStrCaseEq_(str, "unified"))
+        return FFX_VK_SCALER_UNIFIED_AUTO;
+    if (ffxVkScalerStrCaseEq_(str, "fsr3") || ffxVkScalerStrCaseEq_(str, "fsr3_1_4"))
+        return FFX_VK_SCALER_FSR3_1_4;
+    if (ffxVkScalerStrCaseEq_(str, "fsr316") || ffxVkScalerStrCaseEq_(str, "fsr3_1_5") ||
+        ffxVkScalerStrCaseEq_(str, "fsr3_1_6"))
+        return FFX_VK_SCALER_FSR3_1_5;
+    if (ffxVkScalerStrCaseEq_(str, "fsr412") || ffxVkScalerStrCaseEq_(str, "fsr4_neural"))
+        return FFX_VK_SCALER_FSR4_NEURAL;
+    if (ffxVkScalerStrCaseEq_(str, "nvidia_nis"))
+        return FFX_VK_SCALER_NVIDIA_NIS;
+    if (ffxVkScalerStrCaseEq_(str, "d4r") || ffxVkScalerStrCaseEq_(str, "nvidia_dlss"))
+        return FFX_VK_SCALER_NVIDIA_DLSS;
+    if (ffxVkScalerStrCaseEq_(str, "intel_xess"))
+        return FFX_VK_SCALER_INTEL_XESS;
+    if (ffxVkScalerStrCaseEq_(str, "qualcomm_sgsr2"))
+        return FFX_VK_SCALER_QUALCOMM_SGSR2;
+
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0' && parsed >= 0 && parsed < FFX_VK_SCALER_COUNT)
+        return (FfxVkMasterScalerId)parsed;
+    return FFX_VK_SCALER_OFF;
+}
+
+/* Orthogonal post-tone-mapping Neural Rendering (DLSS 5 NR) UI catalog. */
+typedef enum FfxVkNeuralRenderModeId {
+    FFX_VK_NR_OFF = 0,
+    FFX_VK_NR_AUTO = 1,
+    FFX_VK_NR_SMALL_FP8 = 2,
+    FFX_VK_NR_COUNT = 3
+} FfxVkNeuralRenderModeId;
+
+typedef enum FfxVkNeuralRenderOptionId {
+    FFX_VK_NR_OPTION_SCALE = 0,
+    FFX_VK_NR_OPTION_INTENSITY = 1,
+    FFX_VK_NR_OPTION_STYLE = 2,
+    FFX_VK_NR_OPTION_TEMPORAL = 3,
+    FFX_VK_NR_OPTION_COUNT = 4
+} FfxVkNeuralRenderOptionId;
+
+typedef struct FfxVkNeuralRenderMode {
+    FfxVkNeuralRenderModeId id;
+    const char *key;
+    const char *label;
+    const char *description;
+    unsigned optionMask;
+} FfxVkNeuralRenderMode;
+
+static inline const FfxVkNeuralRenderMode *ffxVkNeuralRenderMode(int id)
+{
+    static const unsigned kAllOptionsMask =
+        (1u << FFX_VK_NR_OPTION_SCALE) |
+        (1u << FFX_VK_NR_OPTION_INTENSITY) |
+        (1u << FFX_VK_NR_OPTION_STYLE) |
+        (1u << FFX_VK_NR_OPTION_TEMPORAL);
+    static const FfxVkNeuralRenderMode modes[] = {
+        { FFX_VK_NR_OFF, "off", "Off", "Disable DLSS 5 Neural Rendering post-processing.", 0u },
+        { FFX_VK_NR_AUTO, "auto", "Silver Aardwold / Auto", "Card-agnostic DLSS 5 NR (Wave32 Software MMA on RDNA2+, CoopMat FP16/FP8 on newer GPUs).", kAllOptionsMask },
+        { FFX_VK_NR_SMALL_FP8, "small_fp8", "Small FP8 (Hardware FP8)", "Lightweight FP8 model pack (requires hardware FP8 cooperative matrix).", kAllOptionsMask }
+    };
+    return id >= 0 && id < FFX_VK_NR_COUNT ? &modes[id] : NULL;
+}
+
+static inline const FfxVkScalerOption *ffxVkNeuralRenderOption(int id)
+{
+    static const FfxVkScalerChoice styles[] = {
+        { "Default", 0, "default" },
+        { "Natural", 1, "natural" },
+        { "Cinematic", 2, "cinematic" }
+    };
+    static const FfxVkScalerChoice boolean[] = {
+        { "Off", 0, "off" }, { "On", 1, "on" }
+    };
+    static const FfxVkScalerOption options[] = {
+        { (FfxVkScalerOptionId)FFX_VK_NR_OPTION_SCALE, "scale", "model scale (0=auto)", "Internal neural working scale (0 = auto: 0.50 Wave32 / 1.00 CoopMat; manual 0.25..1.00).", FFX_VK_SCALER_OPTION_RANGE, 0.0f, 0.0f, 1.0f, 0.05f, NULL, 0 },
+        { (FfxVkScalerOptionId)FFX_VK_NR_OPTION_INTENSITY, "intensity", "intensity", "Blend strength between scene color and neural rendering output.", FFX_VK_SCALER_OPTION_RANGE, 1.0f, 0.0f, 1.0f, 0.05f, NULL, 0 },
+        { (FfxVkScalerOptionId)FFX_VK_NR_OPTION_STYLE, "style", "style", "Neural color and look preset: Default, Natural, or Cinematic.", FFX_VK_SCALER_OPTION_ENUM, 0.0f, 0.0f, 2.0f, 1.0f, styles, 3 },
+        { (FfxVkScalerOptionId)FFX_VK_NR_OPTION_TEMPORAL, "temporal", "temporal motion", "Reuse previous frame features using motion vectors for temporal stability.", FFX_VK_SCALER_OPTION_BOOL, 1.0f, 0.0f, 1.0f, 1.0f, boolean, 2 }
+    };
+    return id >= 0 && id < FFX_VK_NR_OPTION_COUNT ? &options[id] : NULL;
+}
+
+static inline bool ffxVkNeuralRenderHasOption(int mode, int option)
+{
+    const FfxVkNeuralRenderMode *m = ffxVkNeuralRenderMode(mode);
+    return m && option >= 0 && option < FFX_VK_NR_OPTION_COUNT &&
+        (m->optionMask & (1u << option)) != 0;
+}
+
+static inline bool ffxVkNeuralRenderOptionVisible(int mode, int option)
+{
+    return mode != FFX_VK_NR_OFF && ffxVkNeuralRenderHasOption(mode, option);
+}
+
+static inline bool ffxVkNeuralRenderOptionValueValid(int mode, int option, float value)
+{
+    const FfxVkScalerOption *o = ffxVkNeuralRenderOption(option);
+    if (!o || !ffxVkNeuralRenderHasOption(mode, option) || !isfinite(value) ||
+        value < o->minimum || value > o->maximum)
+        return false;
+    if (option == FFX_VK_NR_OPTION_SCALE && value > 0.0f && value < 0.25f)
+        return false;
+    if (o->type == FFX_VK_SCALER_OPTION_RANGE)
+        return true;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (value == (float)o->choices[i].value)
+            return true;
+    return false;
+}
+
+static inline bool ffxVkNeuralRenderOptionConfigurable(int mode, int option, unsigned readyModes)
+{
+    return ffxVkNeuralRenderMode(mode) && (readyModes & (1u << mode)) != 0 &&
+        ffxVkNeuralRenderOptionVisible(mode, option);
+}
+
+static inline const char *ffxVkNeuralRenderModeToKey(int id)
+{
+    const FfxVkNeuralRenderMode *m = ffxVkNeuralRenderMode(id);
+    return m ? m->key : "off";
+}
+
+static inline FfxVkNeuralRenderModeId ffxVkNeuralRenderKeyToMode(const char *str)
+{
+    if (!str || !str[0])
+        return FFX_VK_NR_OFF;
+    for (int i = 0; i < FFX_VK_NR_COUNT; ++i) {
+        const FfxVkNeuralRenderMode *m = ffxVkNeuralRenderMode(i);
+        if (m && ffxVkScalerStrCaseEq_(str, m->key))
+            return m->id;
+    }
+    if (ffxVkScalerStrCaseEq_(str, "on"))
+        return FFX_VK_NR_AUTO;
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0' && parsed >= 0 && parsed < FFX_VK_NR_COUNT)
+        return (FfxVkNeuralRenderModeId)parsed;
+    return FFX_VK_NR_OFF;
+}
+
+static inline const char *ffxVkNeuralRenderOptionValueToKey(int optionId, int value)
+{
+    const FfxVkScalerOption *o = ffxVkNeuralRenderOption(optionId);
+    if (!o || !o->choices || o->choiceCount == 0)
+        return NULL;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (o->choices[i].value == value)
+            return o->choices[i].key;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (o->choices[i].value == (int)o->defaultValue)
+            return o->choices[i].key;
+    return o->choices[0].key;
+}
+
+static inline int ffxVkNeuralRenderOptionKeyToValue(int optionId, const char *str)
+{
+    const FfxVkScalerOption *o = ffxVkNeuralRenderOption(optionId);
+    if (!o || !o->choices || o->choiceCount == 0)
+        return 0;
+    if (!str || !str[0])
+        return (int)o->defaultValue;
+    for (size_t i = 0; i < o->choiceCount; ++i)
+        if (o->choices[i].key && ffxVkScalerStrCaseEq_(str, o->choices[i].key))
+            return o->choices[i].value;
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0') {
+        for (size_t i = 0; i < o->choiceCount; ++i)
+            if (o->choices[i].value == (int)parsed)
+                return o->choices[i].value;
+    }
+    return (int)o->defaultValue;
 }
 
 #endif

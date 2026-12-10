@@ -4,6 +4,7 @@
  */
 
 #include "ffx_vk_unified_sr.h"
+#include "ffx_vk_scaler_catalog.h"
 #include <assert.h>
 #include <math.h>
 #include <string.h>
@@ -170,6 +171,14 @@ int main(void)
     ctx.createInfo.device = (VkDevice)(uintptr_t)1;
     ctx.dlssPipeline.pipeline = (VkPipeline)(uintptr_t)1;
     assert(ffxVkUnifiedSrGetReadiness(&ctx, NULL) == VK_SUCCESS);
+    dispatchInfo.motionVectorScale = (FfxVkPortableFloat2){ 960.0f, 540.0f };
+    dispatchInfo.preExposure = 1.0f;
+    dispatchInfo.cameraNear = 0.25f;
+    dispatchInfo.cameraFar = 4000.0f;
+    dispatchInfo.cameraFovVerticalRadians = 1.1f;
+    dispatchInfo.dlssModelOverride = FFX_VK_DLSS_MODEL_4_5_TRANSFORMER_M;
+    dispatchInfo.viewSpaceToMeters = 0.0254f;
+    dispatchInfo.frameId = 42u;
     assert(ffxVkUnifiedSrDispatch(&ctx, &dispatchInfo) == VK_ERROR_VALIDATION_FAILED_EXT);
     ctx.activeUpscaler = FFX_VK_UPSCALER_XESS;
     ctx.xessPipeline.pipeline = (VkPipeline)(uintptr_t)1;
@@ -185,6 +194,25 @@ int main(void)
     assert(ffxVkUnifiedSrGetReadiness(&ctx, NULL) == VK_ERROR_INITIALIZATION_FAILED);
     createInfo.preferredUpscaler = FFX_VK_UPSCALER_COUNT;
     assert(ffxVkUnifiedSrCreate(&ctx, &createInfo) == VK_ERROR_INITIALIZATION_FAILED);
+
+    /* Master catalog ID mapping */
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_FSR3_1_4) == FFX_VK_UPSCALER_FSR3);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_FSR3_1_5) == FFX_VK_UPSCALER_FSR3);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_FSR4_NEURAL) == FFX_VK_UPSCALER_FSR4);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_INTEL_XESS) == FFX_VK_UPSCALER_XESS);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_NVIDIA_DLSS) == FFX_VK_UPSCALER_DLSS);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_UNIFIED_AUTO) == FFX_VK_UPSCALER_AUTO);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_QUALCOMM_SGSR2) == FFX_VK_UPSCALER_SGSR2);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_NVIDIA_NIS) == FFX_VK_UPSCALER_NIS);
+    assert(ffxVkUnifiedSrUpscalerFromMasterId(FFX_VK_SCALER_OFF) == FFX_VK_UPSCALER_COUNT);
+
+    /* Explicit strict-backend + debug-checking flags preserve explicit selection */
+    createInfo.preferredUpscaler = FFX_VK_UPSCALER_DLSS;
+    createInfo.flags = FFX_VK_UNIFIED_SR_FLAG_STRICT_BACKEND | FFX_VK_UNIFIED_SR_FLAG_DEBUG_CHECKING;
+    assert(ffxVkUnifiedSrCreate(&ctx, &createInfo) == VK_SUCCESS);
+    assert(ctx.activeUpscaler == FFX_VK_UPSCALER_DLSS);
+    assert((ctx.createInfo.flags & FFX_VK_UNIFIED_SR_FLAG_DEBUG_CHECKING) != 0);
+    ffxVkUnifiedSrDestroy(&ctx);
 
     return 0;
 }

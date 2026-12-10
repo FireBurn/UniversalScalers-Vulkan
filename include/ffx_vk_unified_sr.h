@@ -91,7 +91,19 @@ typedef struct FfxVkUnifiedSrCreateInfo {
     VkExtent2D maxInputExtent;
     VkExtent2D maxOutputExtent;
     uint32_t flags;
+    /* Optional fields (zero-init preserves portable defaults). */
+    FfxVkPortableDeviceInfo deviceInfo;
+    const void *dlssModelData;
+    size_t dlssModelSizeBytes;
+    VkBool32 hdrLinear;
+    VkBool32 depthInverted;
 } FfxVkUnifiedSrCreateInfo;
+
+/* Bypass fallback substitution when preferredUpscaler explicitly names a
+ * portable compute backend (e.g. DLSS d4r on GPUs without WMMA/Tensor). */
+#define FFX_VK_UNIFIED_SR_FLAG_STRICT_BACKEND 0x00000001u
+/* Enable portable FSR3/FSR4 validation/debug checking on context creation. */
+#define FFX_VK_UNIFIED_SR_FLAG_DEBUG_CHECKING 0x00000002u
 
 /* Unified per-frame dispatch info */
 typedef struct FfxVkUnifiedSrDispatchInfo {
@@ -111,6 +123,16 @@ typedef struct FfxVkUnifiedSrDispatchInfo {
     float sharpness;                        /* 0.0 to 1.0 */
     float frameTimeMs;
     bool resetHistory;
+    /* Optional camera/motion/model overrides (zero-init uses portable defaults). */
+    FfxVkPortableFloat2 motionVectorScale;
+    float preExposure;
+    float cameraNear;
+    float cameraFar;
+    float cameraFovVerticalRadians;
+    FfxVkDlssModel dlssModelOverride;
+    FfxVkPortableImage transparencyAndCompositionMask;
+    float viewSpaceToMeters;
+    uint64_t frameId;
 } FfxVkUnifiedSrDispatchInfo;
 
 /* Unified context handle */
@@ -135,6 +157,9 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
 FfxVkUpscalerType ffxVkUnifiedSrResolveUpscaler(
     FfxVkUpscalerType preferred,
     const FfxVkGpuCapabilities *caps);
+
+/* Map FfxVkMasterScalerId (from ffx_vk_scaler_catalog.h) to FfxVkUpscalerType. */
+FfxVkUpscalerType ffxVkUnifiedSrUpscalerFromMasterId(int masterScalerId);
 
 /* Get human-readable upscaler name */
 const char *ffxVkUnifiedSrGetUpscalerName(FfxVkUpscalerType upscaler);
