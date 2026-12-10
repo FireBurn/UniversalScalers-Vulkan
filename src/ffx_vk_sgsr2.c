@@ -317,7 +317,7 @@ FfxVkPortableResult ffxVkSgsr2Create(
 
     const VkAllocationCallbacks *ac = ctx_alloc(ctx);
 
-    /* Linear + nearest samplers (R32_UINT YCoCg requires NEAREST sampler per VUID-06479). */
+    /* Linear + nearest samplers. */
     VkSamplerCreateInfo sci = {0};
     sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
     sci.magFilter = VK_FILTER_LINEAR;
@@ -445,7 +445,7 @@ FfxVkPortableResult ffxVkSgsr2Create(
             ctx,
             ctx->maxRenderSize.width,
             ctx->maxRenderSize.height,
-            VK_FORMAT_R32_UINT,
+            VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
             &ctx->ycocgColor) != VK_SUCCESS ||
         create_owned_image(
