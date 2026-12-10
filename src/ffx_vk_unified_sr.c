@@ -172,7 +172,7 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
         break;
     }
 
-    /* Probe real Vulkan 1.2/1.3 features and extensions first, keeping
+    /* Probe real Vulkan 1.1/1.2/1.3 features and extensions first, keeping
      * deviceName heuristics only as a fallback when features/extensions aren't exposed. */
     VkPhysicalDeviceFeatures features;
     memset(&features, 0, sizeof(features));
@@ -181,29 +181,12 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
     outCaps->supportsFp16 = false;
     outCaps->supportsFormatlessWrite = features.shaderStorageImageWriteWithoutFormat != VK_FALSE;
 
-#if defined(VK_VERSION_1_2)
-    if (props.apiVersion >= VK_API_VERSION_1_2) {
-        VkPhysicalDeviceVulkan12Features vk12 = {0};
-        vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-#if defined(VK_VERSION_1_3)
-        VkPhysicalDeviceVulkan13Features vk13 = {0};
-        vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-        if (props.apiVersion >= VK_API_VERSION_1_3)
-            vk12.pNext = &vk13;
-#endif
-        VkPhysicalDeviceFeatures2 f2 = {0};
-        f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        f2.pNext = &vk12;
-        vkGetPhysicalDeviceFeatures2(physicalDevice, &f2);
-        outCaps->supportsFp16 = (vk12.shaderFloat16 != VK_FALSE);
-        outCaps->supportsInt8 = (vk12.shaderInt8 != VK_FALSE);
-        outCaps->supportsBufferDeviceAddress = (vk12.bufferDeviceAddress != VK_FALSE);
-#if defined(VK_VERSION_1_3)
-        if (props.apiVersion >= VK_API_VERSION_1_3 && vk13.shaderIntegerDotProduct != VK_FALSE)
-            outCaps->supportsDot4 = true;
-#endif
-    }
-#endif
+    bool hasDot4Ext = false;
+    bool hasCoopMatExt = false;
+    bool hasDerivativesExt = false;
+    bool hasInt8Ext = false;
+    bool hasFloat8Ext = false;
+    bool hasCoopMat2Ext = false;
 
     uint32_t extCount = 0;
     if (vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &extCount, NULL) == VK_SUCCESS && extCount > 0) {
@@ -212,22 +195,139 @@ bool ffxVkUnifiedSrQueryGpuCapabilities(
             if (vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &extCount, exts) == VK_SUCCESS) {
                 for (uint32_t i = 0; i < extCount; ++i) {
                     if (strcmp(exts[i].extensionName, "VK_KHR_shader_integer_dot_product") == 0) {
-                        outCaps->supportsDot4 = true;
+                        hasDot4Ext = true;
                     } else if (strcmp(exts[i].extensionName, "VK_KHR_cooperative_matrix") == 0) {
-                        if (outCaps->vendorId == FFX_VK_VENDOR_NVIDIA)
-                            outCaps->supportsTensorCores = true;
-                        else
-                            outCaps->supportsWmma = true;
+                        hasCoopMatExt = true;
+                    } else if (strcmp(exts[i].extensionName, "VK_KHR_compute_shader_derivatives") == 0) {
+                        hasDerivativesExt = true;
                     } else if (strcmp(exts[i].extensionName, "VK_KHR_shader_float16_int8") == 0) {
-                        /* Only mark if core 1.2 didn't already confirm absence */
-                        if (props.apiVersion < VK_API_VERSION_1_2)
-                            outCaps->supportsInt8 = true;
+                        hasInt8Ext = true;
+                    } else if (strcmp(exts[i].extensionName, "VK_EXT_shader_float8") == 0) {
+                        hasFloat8Ext = true;
+                    } else if (strcmp(exts[i].extensionName, "VK_NV_cooperative_matrix2") == 0) {
+                        hasCoopMat2Ext = true;
                     }
                 }
             }
             free(exts);
         }
     }
+
+#if defined(VK_VERSION_1_2)
+    if (props.apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceVulkan11Features vk11 = {0};
+        vk11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+        VkPhysicalDeviceVulkan12Features vk12 = {0};
+        vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+#if defined(VK_VERSION_1_3)
+        VkPhysicalDeviceVulkan13Features vk13 = {0};
+        vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+#endif
+#ifdef VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME
+        VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivFeat = {0};
+        derivFeat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+#endif
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+        VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatFeat = {0};
+        coopMatFeat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        VkPhysicalDeviceShaderFloat8FeaturesEXT float8Feat = {0};
+        float8Feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+        VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopMat2Feat = {0};
+        coopMat2Feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+#endif
+        VkPhysicalDeviceFeatures2 f2 = {0};
+        f2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        void **tail = &f2.pNext;
+        *tail = &vk11;
+        tail = &vk11.pNext;
+        *tail = &vk12;
+        tail = &vk12.pNext;
+#if defined(VK_VERSION_1_3)
+        if (props.apiVersion >= VK_API_VERSION_1_3) {
+            *tail = &vk13;
+            tail = &vk13.pNext;
+        }
+#endif
+#ifdef VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME
+        if (hasDerivativesExt) {
+            *tail = &derivFeat;
+            tail = &derivFeat.pNext;
+        }
+#endif
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+        if (hasCoopMatExt) {
+            *tail = &coopMatFeat;
+            tail = &coopMatFeat.pNext;
+        }
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        if (hasFloat8Ext) {
+            *tail = &float8Feat;
+            tail = &float8Feat.pNext;
+        }
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+        if (hasCoopMat2Ext) {
+            *tail = &coopMat2Feat;
+            tail = &coopMat2Feat.pNext;
+        }
+#endif
+        (void)tail;
+        vkGetPhysicalDeviceFeatures2(physicalDevice, &f2);
+        outCaps->supportsFp16 = (vk12.shaderFloat16 != VK_FALSE);
+        outCaps->supportsInt8 = (vk12.shaderInt8 != VK_FALSE);
+        outCaps->supportsBufferDeviceAddress = (vk12.bufferDeviceAddress != VK_FALSE);
+        outCaps->supportsVulkanMemoryModel = (vk12.vulkanMemoryModel != VK_FALSE);
+        outCaps->supportsVariablePointers =
+            (vk11.variablePointers != VK_FALSE) && (vk11.variablePointersStorageBuffer != VK_FALSE);
+#if defined(VK_VERSION_1_3)
+        if (props.apiVersion >= VK_API_VERSION_1_3 && vk13.shaderIntegerDotProduct != VK_FALSE)
+            outCaps->supportsDot4 = true;
+#endif
+#ifdef VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME
+        if (hasDerivativesExt && derivFeat.computeDerivativeGroupLinear != VK_FALSE)
+            outCaps->supportsComputeDerivatives = true;
+#endif
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+        if (hasCoopMatExt && coopMatFeat.cooperativeMatrix != VK_FALSE) {
+            if (outCaps->vendorId == FFX_VK_VENDOR_NVIDIA)
+                outCaps->supportsTensorCores = true;
+            else
+                outCaps->supportsWmma = true;
+        }
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        if (hasFloat8Ext) {
+            outCaps->supportsShaderFloat8 = (float8Feat.shaderFloat8 != VK_FALSE);
+            outCaps->supportsShaderFloat8CoopMat =
+                outCaps->supportsShaderFloat8 && (float8Feat.shaderFloat8CooperativeMatrix != VK_FALSE);
+        }
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+        if (hasCoopMat2Ext && coopMat2Feat.cooperativeMatrixConversions != VK_FALSE)
+            outCaps->supportsCoopMat2Conversions = true;
+#endif
+    }
+#endif
+
+    if (hasDot4Ext)
+        outCaps->supportsDot4 = true;
+    if (hasInt8Ext && props.apiVersion < VK_API_VERSION_1_2)
+        outCaps->supportsInt8 = true;
+#ifndef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+    if (hasCoopMatExt) {
+        if (outCaps->vendorId == FFX_VK_VENDOR_NVIDIA)
+            outCaps->supportsTensorCores = true;
+        else
+            outCaps->supportsWmma = true;
+    }
+#endif
+    if (outCaps->vendorId == FFX_VK_VENDOR_INTEL && hasCoopMatExt && outCaps->supportsWmma)
+        outCaps->supportsIntelXmx = true;
 
     /* Vendor/name fallback when hardware extensions aren't queried (e.g. Vulkan 1.1) */
     if (outCaps->vendorId == FFX_VK_VENDOR_NVIDIA) {
@@ -640,12 +740,26 @@ VkResult ffxVkUnifiedSrDispatch(
         dInfo.model = FFX_VK_DLSS_MODEL_4_SWIN_K;
         dInfo.preset = preset;
         dInfo.flags = FFX_VK_DLSS_FLAG_AUTO_EXPOSURE | FFX_VK_DLSS_FLAG_HDR_INPUT;
-        if (ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_CORES) {
+        if (dispatchInfo->dlssArchOverride != FFX_VK_DLSS_ARCH_UNKNOWN) {
+            dInfo.gpuArch = dispatchInfo->dlssArchOverride;
+            if (dInfo.gpuArch == FFX_VK_DLSS_ARCH_RDNA3 || dInfo.gpuArch == FFX_VK_DLSS_ARCH_RDNA4) {
+                dInfo.flags |= FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS;
+                if (dInfo.gpuArch == FFX_VK_DLSS_ARCH_RDNA4)
+                    dInfo.flags |= FFX_VK_DLSS_FLAG_NATIVE_FP8;
+            }
+        } else if (ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_CORES) {
             dInfo.gpuArch = FFX_VK_DLSS_ARCH_NVIDIA_TENSOR;
         } else if (ctx->capabilities.tier == FFX_VK_GPU_TIER_TENSOR_WMMA ||
                    ctx->capabilities.vendorId == FFX_VK_VENDOR_AMD) {
-            dInfo.gpuArch = FFX_VK_DLSS_ARCH_RDNA3;
-            dInfo.flags |= FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS;
+            if (ctx->capabilities.supportsWmma && ctx->capabilities.supportsShaderFloat8CoopMat) {
+                dInfo.gpuArch = FFX_VK_DLSS_ARCH_RDNA4;
+                dInfo.flags |= FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS | FFX_VK_DLSS_FLAG_NATIVE_FP8;
+            } else if (ctx->capabilities.supportsWmma) {
+                dInfo.gpuArch = FFX_VK_DLSS_ARCH_RDNA3;
+                dInfo.flags |= FFX_VK_DLSS_FLAG_NATIVE_SWIN_ENCODERS;
+            } else {
+                dInfo.gpuArch = FFX_VK_DLSS_ARCH_GENERIC_VULKAN;
+            }
         } else {
             dInfo.gpuArch = FFX_VK_DLSS_ARCH_GENERIC_VULKAN;
         }
@@ -803,5 +917,341 @@ void ffxVkUnifiedSrDestroy(FfxVkUnifiedSrContext *ctx)
 
     ctx->initialized = 0;
     ctx->backendContext = NULL;
+}
+
+static void append_missing_entry_(char *dst, size_t dstSize, const char *tag, const char *reason)
+{
+    if (!dst || !dstSize || !tag || !reason || !reason[0])
+        return;
+    size_t len = strlen(dst);
+    if (len + 4u >= dstSize)
+        return;
+    snprintf(dst + len, dstSize - len, "%s%s: %s",
+        len > 0u ? "; " : "", tag, reason);
+}
+
+static void set_choice_bit_(const FfxVkScalerOption *opt, int value, uint32_t *mask)
+{
+    if (!opt || !mask)
+        return;
+    for (size_t i = 0; i < opt->choiceCount; ++i) {
+        if (opt->choices[i].value == value && i < 32u) {
+            *mask |= (1u << (unsigned)i);
+            return;
+        }
+    }
+}
+
+bool ffxVkUnifiedSrCheckFsr4VariantSupport(
+    const FfxVkGpuCapabilities *caps,
+    FfxFsr4ModelVariant variant,
+    const FfxVkInstalledAssets *assets,
+    const char **outMissingReason)
+{
+    const char *reason = NULL;
+    bool ok = false;
+
+    if (!caps) {
+        if (outMissingReason) *outMissingReason = "GPU capabilities unknown";
+        return false;
+    }
+
+    switch (variant) {
+    case FFX_FSR4_VARIANT_412_FP8:
+        if (assets && !assets->hasFsr4412Fp8) {
+            reason = "missing 412_fp8 model assets";
+        } else if (!caps->supportsWmma || !caps->supportsShaderFloat8CoopMat) {
+            reason = "needs VK_EXT_shader_float8 + FP8 CoopMat";
+        } else if (!caps->supportsCoopMat2Conversions) {
+            reason = "needs VK_NV_cooperative_matrix2";
+        } else if (!caps->supportsFp16 || !caps->supportsInt8 ||
+                   !caps->supportsVariablePointers || !caps->supportsVulkanMemoryModel) {
+            reason = "needs FP16, Int8, VariablePointers & VkMemoryModel";
+        } else {
+            ok = true;
+        }
+        break;
+    case FFX_FSR4_VARIANT_412_RDNA3_INT8:
+        if (assets && !assets->hasFsr4412Rdna3) {
+            reason = "missing 412_i8 model assets";
+        } else if (!caps->supportsInt8) {
+            reason = "needs shaderInt8";
+        } else if (!caps->supportsDot4) {
+            reason = "needs integer dot product";
+        } else if (!caps->supportsComputeDerivatives) {
+            reason = "needs computeDerivativeGroupLinear";
+        } else if (!caps->supportsFp16) {
+            reason = "needs shaderFloat16";
+        } else {
+            ok = true;
+        }
+        break;
+    case FFX_FSR4_VARIANT_412_NAVI2_INT8:
+        if (assets && !assets->hasFsr4412Navi2) {
+            reason = "missing 412_i8_2 model assets";
+        } else if (!caps->supportsDot4) {
+            reason = "needs integer dot product";
+        } else if (!caps->supportsFp16) {
+            reason = "needs shaderFloat16";
+        } else {
+            ok = true;
+        }
+        break;
+    case FFX_FSR4_VARIANT_412_LITE_INT8:
+        if (assets && !assets->hasFsr4412Lite) {
+            reason = "missing 412_lite_i8 model assets";
+        } else if (!caps->supportsDot4) {
+            reason = "needs integer dot product";
+        } else if (!caps->supportsComputeDerivatives) {
+            reason = "needs computeDerivativeGroupLinear";
+        } else if (!caps->supportsFp16) {
+            reason = "needs shaderFloat16";
+        } else {
+            ok = true;
+        }
+        break;
+    case FFX_FSR4_VARIANT_V07_INT8:
+        if (assets && !assets->hasFsr4V07) {
+            reason = "missing v07_i8 model assets";
+        } else if (!caps->supportsInt8) {
+            reason = "needs shaderInt8";
+        } else if (!caps->supportsDot4) {
+            reason = "needs integer dot product";
+        } else if (!caps->supportsComputeDerivatives) {
+            reason = "needs computeDerivativeGroupLinear";
+        } else if (!caps->supportsFp16) {
+            reason = "needs shaderFloat16";
+        } else {
+            ok = true;
+        }
+        break;
+    default:
+        reason = "unknown FSR4 variant";
+        break;
+    }
+
+    if (outMissingReason)
+        *outMissingReason = reason;
+    return ok;
+}
+
+FfxFsr4ModelVariant ffxVkUnifiedSrSelectBestFsr4Variant(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    bool *outFound)
+{
+    static const FfxFsr4ModelVariant kWmmaOrder[] = {
+        FFX_FSR4_VARIANT_412_FP8,
+        FFX_FSR4_VARIANT_412_RDNA3_INT8,
+        FFX_FSR4_VARIANT_412_NAVI2_INT8,
+        FFX_FSR4_VARIANT_412_LITE_INT8,
+        FFX_FSR4_VARIANT_V07_INT8,
+    };
+    static const FfxFsr4ModelVariant kNonWmmaOrder[] = {
+        FFX_FSR4_VARIANT_412_NAVI2_INT8,
+        FFX_FSR4_VARIANT_412_RDNA3_INT8,
+        FFX_FSR4_VARIANT_412_LITE_INT8,
+        FFX_FSR4_VARIANT_V07_INT8,
+        FFX_FSR4_VARIANT_412_FP8,
+    };
+    const FfxFsr4ModelVariant *order = (caps && caps->supportsWmma) ? kWmmaOrder : kNonWmmaOrder;
+    const size_t count = sizeof(kWmmaOrder) / sizeof(kWmmaOrder[0]);
+    for (size_t i = 0; i < count; ++i) {
+        if (ffxVkUnifiedSrCheckFsr4VariantSupport(caps, order[i], assets, NULL)) {
+            if (outFound) *outFound = true;
+            return order[i];
+        }
+    }
+    if (outFound) *outFound = false;
+    return FFX_FSR4_VARIANT_412_NAVI2_INT8;
+}
+
+void ffxVkUnifiedSrEvaluateFsr4Variants(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    FfxVkChoiceAvailability *outAvail)
+{
+    static const struct {
+        int choiceValue;
+        FfxFsr4ModelVariant variant;
+        const char *shortName;
+    } kMap[] = {
+        { 5, FFX_FSR4_VARIANT_412_FP8,        "412_fp8" },
+        { 3, FFX_FSR4_VARIANT_412_RDNA3_INT8, "412_i8" },
+        { 1, FFX_FSR4_VARIANT_412_NAVI2_INT8, "412_i8_2" },
+        { 2, FFX_FSR4_VARIANT_412_LITE_INT8,  "412_lite_i8" },
+        { 4, FFX_FSR4_VARIANT_V07_INT8,       "v07_i8" },
+    };
+    if (!outAvail)
+        return;
+    memset(outAvail, 0, sizeof(*outAvail));
+    const FfxVkScalerOption *opt = ffxVkScalerOption(FFX_VK_SCALER_OPTION_VARIANT);
+    bool anyFound = false;
+    FfxFsr4ModelVariant best = ffxVkUnifiedSrSelectBestFsr4Variant(caps, assets, &anyFound);
+
+    for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i) {
+        const char *reason = NULL;
+        if (ffxVkUnifiedSrCheckFsr4VariantSupport(caps, kMap[i].variant, assets, &reason)) {
+            set_choice_bit_(opt, kMap[i].choiceValue, &outAvail->enabledChoiceMask);
+            if (kMap[i].variant == best)
+                outAvail->recommendedChoiceValue = kMap[i].choiceValue;
+        } else {
+            append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+                kMap[i].shortName, reason);
+        }
+    }
+    if (anyFound)
+        set_choice_bit_(opt, 0, &outAvail->enabledChoiceMask); /* auto */
+}
+
+void ffxVkUnifiedSrEvaluateXessVariants(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    FfxVkChoiceAvailability *outAvail)
+{
+    if (!outAvail)
+        return;
+    memset(outAvail, 0, sizeof(*outAvail));
+    const FfxVkScalerOption *opt = ffxVkScalerOption(FFX_VK_SCALER_OPTION_XESS_VARIANT);
+    const bool xmxOk = caps && caps->vendorId == FFX_VK_VENDOR_INTEL && caps->supportsIntelXmx;
+    const bool dp4aHw = caps && (caps->supportsDot4 || caps->tier >= FFX_VK_GPU_TIER_INT8_DOT4);
+    const bool dp4aAssets = !assets || assets->hasXessDp4aModel;
+    const bool dp4aOk = dp4aHw && dp4aAssets;
+    const bool spatialOk = caps && caps->supportsFp16;
+
+    if (xmxOk)
+        set_choice_bit_(opt, 1, &outAvail->enabledChoiceMask);
+    else
+        append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+            "xmx", "needs Intel Arc XMX");
+
+    if (dp4aOk)
+        set_choice_bit_(opt, 2, &outAvail->enabledChoiceMask);
+    else
+        append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+            "dp4a", dp4aHw ? "missing xess-quality-1.xessvk" : "needs integer dot product");
+
+    if (spatialOk)
+        set_choice_bit_(opt, 3, &outAvail->enabledChoiceMask);
+    else
+        append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+            "spatial", "needs shaderFloat16");
+
+    if (xmxOk)
+        outAvail->recommendedChoiceValue = 1;
+    else if (dp4aOk)
+        outAvail->recommendedChoiceValue = 2;
+    else if (spatialOk)
+        outAvail->recommendedChoiceValue = 3;
+
+    if (outAvail->enabledChoiceMask != 0u)
+        set_choice_bit_(opt, 0, &outAvail->enabledChoiceMask); /* auto */
+}
+
+void ffxVkUnifiedSrEvaluateDlssBackends(
+    const FfxVkGpuCapabilities *caps,
+    FfxVkChoiceAvailability *outAvail)
+{
+    if (!outAvail)
+        return;
+    memset(outAvail, 0, sizeof(*outAvail));
+    const FfxVkScalerOption *opt = ffxVkScalerOption(FFX_VK_SCALER_OPTION_DLSS_BACKEND);
+    const bool tensorOk = caps && caps->supportsTensorCores;
+    const bool wmmaOk = caps && caps->supportsWmma && caps->vendorId == FFX_VK_VENDOR_AMD;
+    const bool genericOk = caps && caps->supportsFp16;
+
+    if (tensorOk)
+        set_choice_bit_(opt, 1, &outAvail->enabledChoiceMask);
+    else
+        append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+            "tensor", "needs NVIDIA Tensor Cores");
+
+    if (wmmaOk)
+        set_choice_bit_(opt, 2, &outAvail->enabledChoiceMask);
+    else
+        append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+            "wmma", "needs AMD WMMA (RDNA3/RDNA4)");
+
+    if (genericOk)
+        set_choice_bit_(opt, 3, &outAvail->enabledChoiceMask);
+    else
+        append_missing_entry_(outAvail->missingSummary, sizeof(outAvail->missingSummary),
+            "generic", "needs shaderFloat16");
+
+    if (tensorOk)
+        outAvail->recommendedChoiceValue = 1;
+    else if (wmmaOk)
+        outAvail->recommendedChoiceValue = 2;
+    else if (genericOk)
+        outAvail->recommendedChoiceValue = 3;
+
+    if (outAvail->enabledChoiceMask != 0u)
+        set_choice_bit_(opt, 0, &outAvail->enabledChoiceMask); /* auto */
+}
+
+void ffxVkUnifiedSrEvaluateDlssNrTiers(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    FfxVkChoiceAvailability *outModeAvail,
+    FfxVkChoiceAvailability *outTierAvail)
+{
+    const bool fp8Ok = caps && caps->supportsWmma && caps->supportsShaderFloat8CoopMat &&
+        caps->supportsCoopMat2Conversions && caps->supportsFp16 && caps->supportsInt8;
+    const bool fp16Ok = caps && (caps->supportsWmma || caps->supportsTensorCores) &&
+        caps->supportsFp16 && caps->supportsInt8;
+    const bool wave32Ok = caps && caps->supportsFp16 && caps->supportsInt8;
+    const bool anyTier = fp8Ok || fp16Ok || wave32Ok;
+
+    if (outTierAvail) {
+        memset(outTierAvail, 0, sizeof(*outTierAvail));
+        const FfxVkScalerOption *tOpt = ffxVkNeuralRenderOption(FFX_VK_NR_OPTION_TIER);
+        if (fp8Ok)
+            set_choice_bit_(tOpt, 3, &outTierAvail->enabledChoiceMask);
+        else
+            append_missing_entry_(outTierAvail->missingSummary, sizeof(outTierAvail->missingSummary),
+                "coopmat_fp8", "needs VK_EXT_shader_float8 + FP8 CoopMat");
+
+        if (fp16Ok)
+            set_choice_bit_(tOpt, 2, &outTierAvail->enabledChoiceMask);
+        else
+            append_missing_entry_(outTierAvail->missingSummary, sizeof(outTierAvail->missingSummary),
+                "coopmat_fp16", "needs VK_KHR_cooperative_matrix");
+
+        if (wave32Ok)
+            set_choice_bit_(tOpt, 1, &outTierAvail->enabledChoiceMask);
+        else
+            append_missing_entry_(outTierAvail->missingSummary, sizeof(outTierAvail->missingSummary),
+                "wave32_sw", "needs shaderFloat16 + shaderInt8");
+
+        if (fp8Ok)
+            outTierAvail->recommendedChoiceValue = 3;
+        else if (fp16Ok)
+            outTierAvail->recommendedChoiceValue = 2;
+        else if (wave32Ok)
+            outTierAvail->recommendedChoiceValue = 1;
+
+        if (anyTier)
+            set_choice_bit_(tOpt, 0, &outTierAvail->enabledChoiceMask); /* auto */
+    }
+
+    if (outModeAvail) {
+        memset(outModeAvail, 0, sizeof(*outModeAvail));
+        outModeAvail->enabledChoiceMask = (1u << FFX_VK_NR_OFF);
+        const bool hasSilver = !assets || assets->hasDlssNrSilverAardwold;
+        const bool hasSmall = !assets || assets->hasDlssNrSmallFp8;
+        if (anyTier && (hasSilver || (fp8Ok && hasSmall))) {
+            outModeAvail->enabledChoiceMask |= (1u << FFX_VK_NR_AUTO);
+            outModeAvail->recommendedChoiceValue = FFX_VK_NR_AUTO;
+        } else {
+            append_missing_entry_(outModeAvail->missingSummary, sizeof(outModeAvail->missingSummary),
+                "silver_aardwold", hasSilver ? "needs FP16 + Int8" : "missing CC_SILVER_AARDWOLD.bin");
+        }
+        if (fp8Ok && hasSmall) {
+            outModeAvail->enabledChoiceMask |= (1u << FFX_VK_NR_SMALL_FP8);
+        } else {
+            append_missing_entry_(outModeAvail->missingSummary, sizeof(outModeAvail->missingSummary),
+                "small_fp8", !hasSmall ? "missing CC_SMALL_FP8.bin" : "needs FP8 CoopMat (RDNA4/RTX 50)");
+        }
+    }
 }
 

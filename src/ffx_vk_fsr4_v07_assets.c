@@ -97,6 +97,11 @@ bool ffxFsr4412BuildAssetSet(FfxFsr4ModelVariant variant,
         pass_count = FFX_FSR4_412_MODEL_PASS_COUNT;
         init_bytes = FFX_FSR4_412_INITIALIZER_BYTES;
         break;
+    case FFX_FSR4_VARIANT_412_FP8:
+        vtag = "fp8";
+        pass_count = FFX_FSR4_412_MODEL_PASS_COUNT;
+        init_bytes = FFX_FSR4_412_INITIALIZER_BYTES;
+        break;
     default:
         return false;
     }

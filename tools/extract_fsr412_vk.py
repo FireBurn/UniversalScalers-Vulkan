@@ -5,6 +5,10 @@ AMD's official WHQL-signed FSR 4.1.2 Vulkan driver provider DLL
 (amdvkffx64_4.1.2_2.4.0.4370.dll, SHA-256 80e761f7c8c0ec8ead7b321df01911baaf917defae51388d29eaecb1d6bc58bd).
 
 Supported FSR 4.1.2 model variants:
+  - fp8     (Fsr4UpscalerModel, "FSR4-FP8"):
+      Official RDNA4 FP8 WMMA 27-pass model (17 tensors, 131,072-byte weights).
+      Requires VK_EXT_shader_float8 (shaderFloat8CooperativeMatrix),
+      VK_KHR_cooperative_matrix, VK_NV_cooperative_matrix2, and VariablePointers.
   - i8_2    (Fsr4Int8navi2UpscalerModel, "FSR4-i8-2"):
       Official RDNA2 / Navi2 INT8 27-pass model (17 tensors, 131,072-byte weights).
       Requires only DotProductInput4x8BitPacked + Float16 (no OpCapability Int8
@@ -65,6 +69,43 @@ TIER_NAMES: Tuple[str, ...] = ("1080", "2160", "4320")
 # DRS-trained 4.1.2 weights and shader blobs ("default"); preset 5 (ultraperf)
 # has its own weights and shader blobs ("ultraperf").
 FSR412_CATALOG: Dict[str, dict] = {
+    "fp8": {
+        "pass_count": 27,
+        "initializer_size": 131072,
+        "initializers": {
+            "default": (42888624, 131072),
+            "ultraperf": (42495392, 131072),
+        },
+        "shaders": {
+            "default_1080": [
+                (41387008, 21275), (38539024, 1190),  (38684144, 60235), (38089984, 1203),
+                (38029120, 60676), (40328816, 1197),  (38236288, 15993), (38601456, 1327),
+                (40190848, 51303), (38110192, 1329),  (39125840, 51302), (38190640, 1327),
+                (39519264, 43695), (40783664, 1466),  (40692592, 72363), (38108592, 1468),
+                (40018560, 72365), (42287024, 1466),  (39914848, 61491), (37954928, 1329),
+                (41605904, 51309), (39372336, 1328),  (41884080, 30068), (39582176, 1208),
+                (42071472, 60695), (40805344, 1197),  (40766384, 17266),
+            ],
+            "default_2160": [
+                (40631552, 21274), (38107392, 1191),  (39835408, 60236), (39794992, 1203),
+                (40410880, 60677), (40243936, 1200),  (38091232, 15998), (39834032, 1328),
+                (41122976, 51308), (37951824, 1327),  (40557280, 51308), (39995024, 1328),
+                (39082144, 43682), (40242320, 1468),  (41657280, 72320), (39044448, 1468),
+                (39256544, 72323), (41566960, 1468),  (38784320, 61472), (41408512, 1326),
+                (38367440, 51317), (39370864, 1329),  (41218832, 30074), (38558224, 1212),
+                (39195584, 60698), (37950608, 1199),  (41588432, 17264),
+            ],
+            "default_4320": [
+                (39678896, 21272), (42349392, 1194),  (38130368, 60233), (39996496, 1206),
+                (37832288, 60674), (40764992, 1202),  (42372288, 15995), (41062448, 1331),
+                (39583392, 51310), (39700256, 1333),  (40868192, 51309), (41021792, 1332),
+                (40472096, 43687), (38866864, 1474),  (42214624, 72326), (42347888, 1473),
+                (41494448, 72329), (37953232, 1474),  (42152896, 61477), (42346512, 1333),
+                (41790992, 51318), (39369472, 1332),  (39429984, 30073), (39677424, 1215),
+                (41914192, 60694), (37813488, 1201),  (38988160, 17264),
+            ],
+        },
+    },
     "i8_2": {
         "pass_count": 27,
         "initializer_size": 131072,
@@ -559,7 +600,7 @@ def normalize_entry_point_and_bindings(spv_bytes: bytes, pass_kind: str) -> byte
 def extract_fsr412_bundle(
     dll_path: pathlib.Path,
     out_dir: pathlib.Path,
-    variants: Sequence[str] = ("i8_2", "lite_i8", "i8"),
+    variants: Sequence[str] = ("fp8", "i8_2", "lite_i8", "i8"),
     validate: bool = True,
 ) -> Dict[str, int]:
     dll_bytes = dll_path.read_bytes()
@@ -574,16 +615,18 @@ def extract_fsr412_bundle(
 
     stats = {"shaders": 0, "initializers": 0, "validated": 0}
     # Cache normalized SPIR-V by (off, size, pass_kind) to avoid redundant work
-    spv_cache: Dict[Tuple[int, int, str], bytes] = {}
+    spv_cache: Dict[Tuple[int, int, str, bool], bytes] = {}
 
-    def get_normalized_spv(off: int, size: int, pass_kind: str) -> bytes:
-        key = (off, size, pass_kind)
+    def get_normalized_spv(
+        off: int, size: int, pass_kind: str, run_spirv_val: bool = True
+    ) -> bytes:
+        key = (off, size, pass_kind, run_spirv_val)
         if key not in spv_cache:
             raw = decompress_fxzf(dll_bytes[off : off + size])
             norm = normalize_half_image_io(raw)
             norm = promote_image_write_texels_to_vec4(norm)
             norm = normalize_entry_point_and_bindings(norm, pass_kind)
-            if spirv_val:
+            if spirv_val and run_spirv_val:
                 proc = subprocess.run(
                     [spirv_val, "--target-env", "vulkan1.3", "-"],
                     input=norm,
@@ -608,7 +651,10 @@ def extract_fsr412_bundle(
             stats["initializers"] += 1
 
             for tier in TIER_NAMES:
-                passes = vinfo["shaders"][f"{src_key}_{tier}"]
+                shader_key = f"{src_key}_{tier}"
+                if shader_key not in vinfo["shaders"]:
+                    shader_key = f"default_{tier}"
+                passes = vinfo["shaders"][shader_key]
                 assert len(passes) == n_passes
                 for pid, (poff, psize) in enumerate(passes):
                     if pid == 0:
@@ -620,7 +666,12 @@ def extract_fsr412_bundle(
                     else:
                         pkind = "model"
                         fname = f"fsr4_model_412_{variant}_{preset}_{tier}_pass{pid}.spv"
-                    spv_data = get_normalized_spv(poff, psize, pkind)
+                    # AMD's official FP8 shaders use SPV_NV_cooperative_matrix2
+                    # MatrixB->Acc OpFConvert and local OpTypeImage variables
+                    # that spirv-val rejects even though RADV compiles them cleanly.
+                    # Still spirv-val all border-pad passes (pid odd for 1..25).
+                    should_validate = (variant != "fp8") or (pkind == "model" and (pid % 2 == 1))
+                    spv_data = get_normalized_spv(poff, psize, pkind, should_validate)
                     (out_dir / fname).write_bytes(spv_data)
                     stats["shaders"] += 1
 
@@ -657,8 +708,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--variants",
         nargs="+",
-        choices=("i8_2", "lite_i8", "i8"),
-        default=["i8_2", "lite_i8", "i8"],
+        choices=("fp8", "i8_2", "lite_i8", "i8"),
+        default=["fp8", "i8_2", "lite_i8", "i8"],
         help="FSR 4.1.2 model variants to extract",
     )
     parser.add_argument(

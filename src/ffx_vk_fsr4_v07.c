@@ -214,6 +214,7 @@ static int getVariantPassLayout(FfxFsr4ModelVariant variant,
         break;
     case FFX_FSR4_VARIANT_412_NAVI2_INT8:
     case FFX_FSR4_VARIANT_412_RDNA3_INT8:
+    case FFX_FSR4_VARIANT_412_FP8:
         passCount = FFX_FSR4_412_VK_PASS_COUNT;
         postIdx   = 26u;
         rcasIdx   = 27u;
@@ -253,8 +254,9 @@ static VkDescriptorType expectedDescriptorTypeForVariant(
     if (binding >= 21u && binding <= 33u) {
         if (binding == SLOT_SCRATCH && passIdx != rcasIdx)
             return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        if (binding == SLOT_SRV_INITIALIZER && passIdx == 0u &&
-            variant != FFX_FSR4_VARIANT_V07_INT8)
+        if (binding == SLOT_SRV_INITIALIZER &&
+            ((passIdx == 0u && variant != FFX_FSR4_VARIANT_V07_INT8) ||
+             (passIdx == postIdx && variant == FFX_FSR4_VARIANT_412_FP8)))
             return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     }
@@ -493,24 +495,67 @@ static VkResult queryRequiredFeatures(FfxFsr4VkContext* c)
 {
     VkPhysicalDeviceVulkan13Features features13;
     VkPhysicalDeviceVulkan12Features features12;
+    VkPhysicalDeviceVulkan11Features features11;
     VkPhysicalDeviceFeatures2 features2;
     VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives;
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMat;
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    VkPhysicalDeviceShaderFloat8FeaturesEXT float8Feat;
+    const int hasFloat8Ext = hasDeviceExtension(
+        c->phys, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+    VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopMat2Feat;
+    const int hasCoopMat2Ext = hasDeviceExtension(
+        c->phys, VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+#endif
     const int hasDerivatives = hasDeviceExtension(
         c->phys, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    const int hasCoopMat = hasDeviceExtension(
+        c->phys, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
 
     memset(&features13, 0, sizeof(features13));
     memset(&features12, 0, sizeof(features12));
+    memset(&features11, 0, sizeof(features11));
     memset(&features2, 0, sizeof(features2));
     memset(&derivatives, 0, sizeof(derivatives));
+    memset(&coopMat, 0, sizeof(coopMat));
     features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     features12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    features11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     derivatives.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+    coopMat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
     features2.pNext = &features13;
     features13.pNext = &features12;
-    if (hasDerivatives)
-        features12.pNext = &derivatives;
+    features12.pNext = &features11;
+    void **tail = &features11.pNext;
+    if (hasDerivatives) {
+        *tail = &derivatives;
+        tail = &derivatives.pNext;
+    }
+    if (hasCoopMat) {
+        *tail = &coopMat;
+        tail = &coopMat.pNext;
+    }
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    memset(&float8Feat, 0, sizeof(float8Feat));
+    float8Feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
+    if (hasFloat8Ext) {
+        *tail = &float8Feat;
+        tail = &float8Feat.pNext;
+    }
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+    memset(&coopMat2Feat, 0, sizeof(coopMat2Feat));
+    coopMat2Feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+    if (hasCoopMat2Ext) {
+        *tail = &coopMat2Feat;
+        tail = &coopMat2Feat.pNext;
+    }
+#endif
+    (void)tail;
     vkGetPhysicalDeviceFeatures2(c->phys, &features2);
 
     c->fp16Supported = features12.shaderFloat16;
@@ -518,6 +563,32 @@ static VkResult queryRequiredFeatures(FfxFsr4VkContext* c)
     c->dotProductSupported = features13.shaderIntegerDotProduct;
     c->computeDerivativesSupported = hasDerivatives &&
         derivatives.computeDerivativeGroupLinear;
+
+    if (c->modelVariant == FFX_FSR4_VARIANT_412_FP8) {
+        VkBool32 float8Ok = VK_FALSE;
+        VkBool32 coopMat2Ok = VK_FALSE;
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        float8Ok = hasFloat8Ext && float8Feat.shaderFloat8 &&
+            float8Feat.shaderFloat8CooperativeMatrix;
+#endif
+#ifdef VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME
+        coopMat2Ok = hasCoopMat2Ext && coopMat2Feat.cooperativeMatrixConversions;
+#endif
+        if (!c->fp16Supported ||
+            !c->int8Supported ||
+            !features11.storageBuffer16BitAccess ||
+            !features11.variablePointers ||
+            !features11.variablePointersStorageBuffer ||
+            !features12.vulkanMemoryModel ||
+            !hasCoopMat || !coopMat.cooperativeMatrix ||
+            !float8Ok ||
+            !coopMat2Ok ||
+            !features2.features.shaderInt16 ||
+            !features2.features.shaderStorageImageExtendedFormats ||
+            !features2.features.shaderStorageImageWriteWithoutFormat)
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        return VK_SUCCESS;
+    }
 
     const VkBool32 needInt8 =
         (c->modelVariant == FFX_FSR4_VARIANT_V07_INT8 ||

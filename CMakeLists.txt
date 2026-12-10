@@ -1644,5 +1644,7 @@ endif()
 
 if(FFX_VK_PORTABLE_BUILD_PROBE)
     add_executable(ffx_vk_capability_probe tools/capability_probe.c)
-    target_link_libraries(ffx_vk_capability_probe PRIVATE ffx-vulkan::portable)
+    target_link_libraries(ffx_vk_capability_probe PRIVATE
+        ffx-vulkan::unified-sr
+        ffx-vulkan::fsr4-v07-assets)
 endif()
