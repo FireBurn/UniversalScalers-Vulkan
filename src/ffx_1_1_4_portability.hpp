@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 
 #ifndef _countof
 #define _countof(array) (sizeof(array) / sizeof((array)[0]))
