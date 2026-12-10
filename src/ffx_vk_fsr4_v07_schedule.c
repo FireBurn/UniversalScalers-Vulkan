@@ -147,6 +147,7 @@ const char *ffxFsr4ModelVariantName(FfxFsr4ModelVariant variant)
     case FFX_FSR4_VARIANT_412_NAVI2_INT8: return "412_i8_2";
     case FFX_FSR4_VARIANT_412_LITE_INT8:  return "412_lite_i8";
     case FFX_FSR4_VARIANT_412_RDNA3_INT8: return "412_i8";
+    case FFX_FSR4_VARIANT_412_FP8:        return "412_fp8";
     default:                              return "unknown";
     }
 }
@@ -268,13 +269,15 @@ bool ffxFsr4Build412Schedule(FfxFsr4ModelVariant variant,
     }
 
     if (variant == FFX_FSR4_VARIANT_412_NAVI2_INT8 ||
-        variant == FFX_FSR4_VARIANT_412_RDNA3_INT8) {
+        variant == FFX_FSR4_VARIANT_412_RDNA3_INT8 ||
+        variant == FFX_FSR4_VARIANT_412_FP8) {
         static const uint32_t denoms[FFX_FSR4_412_MAX_TENSORS] = {
             2u, 1u, 2u, 2u, 4u, 4u, 4u, 8u, 8u, 8u, 4u, 4u, 2u, 2u, 1u, 1u, 1u
         };
         static const uint32_t pads[FFX_FSR4_412_MAX_TENSORS] = {
             1u, 0u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u
         };
+        const bool is_fp8 = (variant == FFX_FSR4_VARIANT_412_FP8);
         schedule.tensorCount = FFX_FSR4_412_MAX_TENSORS;
         schedule.modelPassCount = FFX_FSR4_412_MODEL_PASS_COUNT;
         for (uint32_t i = 0; i < FFX_FSR4_412_MAX_TENSORS; ++i) {
@@ -283,35 +286,88 @@ bool ffxFsr4Build412Schedule(FfxFsr4ModelVariant variant,
             schedule.tensorSizes[i][2] = 0u;
             schedule.tensorSizes[i][3] = 0u;
         }
-        schedule.pre = dispatch_size(
-            div_round_up(schedule.tensorSizes[0][0], 8u),
-            div_round_up(schedule.tensorSizes[0][1], 8u));
-        schedule.model[0] = post_pad_dispatch(
-            schedule.tensorSizes[0][0], schedule.tensorSizes[0][1],
-            tierMaxW / denoms[0], tierMaxH / denoms[0], pads[0]);
+        if (is_fp8) {
+            const uint32_t dw_cap = 33u;
+            uint32_t p2w = pads[0];
+            int32_t diff_h = (int32_t)(tierMaxH / denoms[0] + pads[0]) - (int32_t)schedule.tensorSizes[0][1];
+            int32_t diff_w = (int32_t)(tierMaxW / denoms[0] + p2w) - (int32_t)schedule.tensorSizes[0][0];
+            uint32_t dh = (uint32_t)((diff_h > 1 ? 1 : diff_h) + (int32_t)pads[0]);
+            uint32_t dw = (uint32_t)((diff_w > (int32_t)dw_cap ? (int32_t)dw_cap : diff_w) + (int32_t)pads[0]);
+            uint32_t border = (schedule.tensorSizes[0][0] + dw) * (schedule.tensorSizes[0][1] + dh) -
+                              schedule.tensorSizes[0][0] * schedule.tensorSizes[0][1];
+            schedule.pre = dispatch_size(
+                div_round_up(schedule.tensorSizes[0][0], 32u),
+                schedule.tensorSizes[0][1]);
+            schedule.model[0] = dispatch_size(div_round_up(border, 32u), 1u);
+        } else {
+            schedule.pre = dispatch_size(
+                div_round_up(schedule.tensorSizes[0][0], 8u),
+                div_round_up(schedule.tensorSizes[0][1], 8u));
+            schedule.model[0] = post_pad_dispatch(
+                schedule.tensorSizes[0][0], schedule.tensorSizes[0][1],
+                tierMaxW / denoms[0], tierMaxH / denoms[0], pads[0]);
+        }
         for (uint32_t t = 2u; t <= 13u; ++t) {
             uint32_t m_idx = (t - 2u) * 2u + 1u;
-            if ((t == 10u || t == 12u) &&
-                variant == FFX_FSR4_VARIANT_412_NAVI2_INT8) {
-                schedule.model[m_idx] = dispatch_size(
-                    div_round_up(schedule.tensorSizes[t][0], 16u),
-                    div_round_up(schedule.tensorSizes[t][1], 8u));
-            } else if (t == 10u || t == 12u) {
-                schedule.model[m_idx] = dispatch_size(
-                    div_round_up(schedule.tensorSizes[t][0], 128u),
-                    div_round_up(schedule.tensorSizes[t][1], 2u));
+            if (is_fp8) {
+                if (t == 2u || t == 3u || t == 13u) {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 16u),
+                        div_round_up(schedule.tensorSizes[t][1], 8u));
+                } else if (t == 4u || t == 7u) {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 32u),
+                        schedule.tensorSizes[t][1]);
+                } else if (t == 5u || t == 6u || t == 11u) {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 16u),
+                        div_round_up(schedule.tensorSizes[t][1], 4u));
+                } else if (t == 8u || t == 9u) {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 16u),
+                        div_round_up(schedule.tensorSizes[t][1], 2u));
+                } else {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 32u),
+                        div_round_up(schedule.tensorSizes[t][1], 2u));
+                }
+                uint32_t pad2w = (tierMaxW == 1920u && t >= 7u && t <= 9u) ? 17u : pads[t];
+                int32_t diff_h = (int32_t)(tierMaxH / denoms[t] + pads[t]) - (int32_t)schedule.tensorSizes[t][1];
+                int32_t diff_w = (int32_t)(tierMaxW / denoms[t] + pad2w) - (int32_t)schedule.tensorSizes[t][0];
+                uint32_t dh = (uint32_t)((diff_h > 1 ? 1 : diff_h) + (int32_t)pads[t]);
+                uint32_t dw = (uint32_t)((diff_w > 33 ? 33 : diff_w) + (int32_t)pads[t]);
+                uint32_t border = (schedule.tensorSizes[t][0] + dw) * (schedule.tensorSizes[t][1] + dh) -
+                                  schedule.tensorSizes[t][0] * schedule.tensorSizes[t][1];
+                schedule.model[m_idx + 1u] = dispatch_size(div_round_up(border, 32u), 1u);
             } else {
-                schedule.model[m_idx] = dispatch_size(
-                    div_round_up(schedule.tensorSizes[t][0], 64u),
-                    schedule.tensorSizes[t][1]);
+                if ((t == 10u || t == 12u) &&
+                    variant == FFX_FSR4_VARIANT_412_NAVI2_INT8) {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 16u),
+                        div_round_up(schedule.tensorSizes[t][1], 8u));
+                } else if (t == 10u || t == 12u) {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 128u),
+                        div_round_up(schedule.tensorSizes[t][1], 2u));
+                } else {
+                    schedule.model[m_idx] = dispatch_size(
+                        div_round_up(schedule.tensorSizes[t][0], 64u),
+                        schedule.tensorSizes[t][1]);
+                }
+                schedule.model[m_idx + 1u] = post_pad_dispatch(
+                    schedule.tensorSizes[t][0], schedule.tensorSizes[t][1],
+                    tierMaxW / denoms[t], tierMaxH / denoms[t], pads[t]);
             }
-            schedule.model[m_idx + 1u] = post_pad_dispatch(
-                schedule.tensorSizes[t][0], schedule.tensorSizes[t][1],
-                tierMaxW / denoms[t], tierMaxH / denoms[t], pads[t]);
         }
-        schedule.post = dispatch_size(
-            div_round_up(schedule.tensorSizes[14][0], 32u),
-            div_round_up(schedule.tensorSizes[14][1], 32u));
+        if (is_fp8) {
+            schedule.post = dispatch_size(
+                div_round_up(schedule.tensorSizes[14][0], 64u),
+                div_round_up(schedule.tensorSizes[14][1], 2u));
+        } else {
+            schedule.post = dispatch_size(
+                div_round_up(schedule.tensorSizes[14][0], 32u),
+                div_round_up(schedule.tensorSizes[14][1], 32u));
+        }
         schedule.rcas = dispatch_size(
             div_round_up(schedule.alignedWidth, 16u),
             div_round_up(schedule.alignedHeight, 16u));

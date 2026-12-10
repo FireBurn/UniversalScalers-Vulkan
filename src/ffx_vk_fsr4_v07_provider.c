@@ -722,6 +722,10 @@ ffxReturnCode_t ffxFsr4V07Dispatch(ffxContext *ctx, const ffxDispatchDescHeader 
 
             cj->pipeline.constCount = 1;
             cj->cbs[0] = cbHandle;
+            if (variant == FFX_FSR4_VARIANT_412_FP8) {
+                cj->pipeline.srvBufferCount = 1;
+                cj->srvBuffers[0].resource = ri_initializer; /* bind 33 */
+            }
 
             cj->dimensions[0] = schedule.post.x;
             cj->dimensions[1] = schedule.post.y;

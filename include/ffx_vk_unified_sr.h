@@ -78,7 +78,35 @@ typedef struct FfxVkGpuCapabilities {
     bool supportsFormatlessWrite;
     bool supportsWmma;
     bool supportsTensorCores;
+    bool supportsComputeDerivatives;
+    bool supportsShaderFloat8;
+    bool supportsShaderFloat8CoopMat;
+    bool supportsCoopMat2Conversions;
+    bool supportsVariablePointers;
+    bool supportsVulkanMemoryModel;
+    bool supportsIntelXmx;
 } FfxVkGpuCapabilities;
+
+/* Host-reported on-disk model asset presence (keeps UniversalScalers filesystem-agnostic). */
+typedef struct FfxVkInstalledAssets {
+    bool hasFsr4V07;
+    bool hasFsr4412Navi2;
+    bool hasFsr4412Lite;
+    bool hasFsr4412Rdna3;
+    bool hasFsr4412Fp8;
+    bool hasDlssSrModel;
+    bool hasDlssNrSilverAardwold;
+    bool hasDlssNrSmallFp8;
+    bool hasXessDp4aModel;
+    bool hasFsr315Shaders;
+} FfxVkInstalledAssets;
+
+/* Reusable UI/runtime availability summary for a choice-based option (bit i = choices[i]). */
+typedef struct FfxVkChoiceAvailability {
+    uint32_t enabledChoiceMask;
+    int recommendedChoiceValue;
+    char missingSummary[256];
+} FfxVkChoiceAvailability;
 
 /* Unified context creation info */
 typedef struct FfxVkUnifiedSrCreateInfo {
@@ -133,6 +161,7 @@ typedef struct FfxVkUnifiedSrDispatchInfo {
     FfxVkPortableImage transparencyAndCompositionMask;
     float viewSpaceToMeters;
     uint64_t frameId;
+    FfxVkDlssGpuArch dlssArchOverride;
 } FfxVkUnifiedSrDispatchInfo;
 
 /* Unified context handle */
@@ -203,6 +232,38 @@ VkResult ffxVkUnifiedSrDispatch(
 
 /* Destroy unified context and release resources */
 void ffxVkUnifiedSrDestroy(FfxVkUnifiedSrContext *ctx);
+
+/* Reusable capability checks, best-variant auto-selection, and missing-requirement summaries. */
+bool ffxVkUnifiedSrCheckFsr4VariantSupport(
+    const FfxVkGpuCapabilities *caps,
+    FfxFsr4ModelVariant variant,
+    const FfxVkInstalledAssets *assets,
+    const char **outMissingReason);
+
+FfxFsr4ModelVariant ffxVkUnifiedSrSelectBestFsr4Variant(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    bool *outFound);
+
+void ffxVkUnifiedSrEvaluateFsr4Variants(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    FfxVkChoiceAvailability *outAvail);
+
+void ffxVkUnifiedSrEvaluateXessVariants(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    FfxVkChoiceAvailability *outAvail);
+
+void ffxVkUnifiedSrEvaluateDlssBackends(
+    const FfxVkGpuCapabilities *caps,
+    FfxVkChoiceAvailability *outAvail);
+
+void ffxVkUnifiedSrEvaluateDlssNrTiers(
+    const FfxVkGpuCapabilities *caps,
+    const FfxVkInstalledAssets *assets,
+    FfxVkChoiceAvailability *outModeAvail,
+    FfxVkChoiceAvailability *outTierAvail);
 
 #if defined(__cplusplus)
 }

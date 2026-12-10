@@ -153,6 +153,24 @@ static void test_asset_sets(void)
     CHECK(!strcmp(assets.spdAutoExposure, "spd_auto_exposure.spv"));
     CHECK(FFX_FSR4_V07_INITIALIZER_BYTES == 89216u);
     CHECK(FFX_FSR4_V07_PRE_PASS_WEIGHTS_BYTES == 1024u);
+
+    FfxFsr4412AssetSet fp8Assets;
+    CHECK(ffxFsr4412BuildAssetSet(FFX_FSR4_VARIANT_412_FP8,
+                                  FFX_FSR4_MODEL_PRESET_QUALITY,
+                                  2560u, 1440u, &fp8Assets));
+    CHECK(!strcmp(fp8Assets.tier, "2160"));
+    CHECK(fp8Assets.modelPassCount == FFX_FSR4_412_MODEL_PASS_COUNT);
+    CHECK(!strcmp(fp8Assets.pre, "fsr4_model_412_fp8_quality_2160_pre.spv"));
+    CHECK(!strcmp(fp8Assets.model[0], "fsr4_model_412_fp8_quality_2160_pass1.spv"));
+    CHECK(!strcmp(fp8Assets.post, "fsr4_model_412_fp8_quality_2160_post.spv"));
+    CHECK(!strcmp(fp8Assets.initializer, "fsr4_model_412_fp8_quality_initializers.bin"));
+
+    FfxFsr4412Schedule fp8Sched;
+    CHECK(ffxFsr4Build412Schedule(FFX_FSR4_VARIANT_412_FP8, 640u, 360u, 640u, 360u, &fp8Sched));
+    check_dispatch(fp8Sched.pre, 10u, 180u);
+    check_dispatch(fp8Sched.model[1], 20u, 23u);
+    check_dispatch(fp8Sched.post, 10u, 180u);
+    CHECK(ffxFsr4GetVariantScratchSize(FFX_FSR4_VARIANT_412_FP8, 1920u, 1080u) == 20880256u);
 }
 
 int main(void)

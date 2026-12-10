@@ -168,6 +168,7 @@ int main(void)
 
     /* Fake handles exercise rejection before any Vulkan call. A pipeline
      * must not let missing resources turn dispatch into a successful no-op. */
+    ctx.activeUpscaler = FFX_VK_UPSCALER_DLSS;
     ctx.createInfo.device = (VkDevice)(uintptr_t)1;
     ctx.dlssPipeline.pipeline = (VkPipeline)(uintptr_t)1;
     assert(ffxVkUnifiedSrGetReadiness(&ctx, NULL) == VK_SUCCESS);
@@ -213,6 +214,91 @@ int main(void)
     assert(ctx.activeUpscaler == FFX_VK_UPSCALER_DLSS);
     assert((ctx.createInfo.flags & FFX_VK_UNIFIED_SR_FLAG_DEBUG_CHECKING) != 0);
     ffxVkUnifiedSrDestroy(&ctx);
+
+    /* Multi-GPU capability detection, auto-selection & downgrade availability checks */
+    FfxVkInstalledAssets fullAssets;
+    memset(&fullAssets, 0, sizeof(fullAssets));
+    fullAssets.hasFsr4V07 = true;
+    fullAssets.hasFsr4412Navi2 = true;
+    fullAssets.hasFsr4412Lite = true;
+    fullAssets.hasFsr4412Rdna3 = true;
+    fullAssets.hasFsr4412Fp8 = true;
+    fullAssets.hasDlssSrModel = true;
+    fullAssets.hasDlssNrSilverAardwold = true;
+    fullAssets.hasDlssNrSmallFp8 = false;
+    fullAssets.hasXessDp4aModel = true;
+    fullAssets.hasFsr315Shaders = true;
+
+    FfxVkGpuCapabilities rdna4Caps;
+    memset(&rdna4Caps, 0, sizeof(rdna4Caps));
+    rdna4Caps.vendorId = FFX_VK_VENDOR_AMD;
+    rdna4Caps.tier = FFX_VK_GPU_TIER_TENSOR_WMMA;
+    rdna4Caps.supportsFp16 = true;
+    rdna4Caps.supportsInt8 = true;
+    rdna4Caps.supportsDot4 = true;
+    rdna4Caps.supportsWmma = true;
+    rdna4Caps.supportsComputeDerivatives = true;
+    rdna4Caps.supportsShaderFloat8 = true;
+    rdna4Caps.supportsShaderFloat8CoopMat = true;
+    rdna4Caps.supportsCoopMat2Conversions = true;
+    rdna4Caps.supportsVariablePointers = true;
+    rdna4Caps.supportsVulkanMemoryModel = true;
+
+    bool found = false;
+    assert(ffxVkUnifiedSrSelectBestFsr4Variant(&rdna4Caps, &fullAssets, &found) == FFX_FSR4_VARIANT_412_FP8 && found);
+
+    FfxVkChoiceAvailability avail;
+    ffxVkUnifiedSrEvaluateFsr4Variants(&rdna4Caps, &fullAssets, &avail);
+    assert(avail.recommendedChoiceValue == 5);
+    assert(avail.enabledChoiceMask == 0x3Fu); /* all 6 choices (auto + 5 variants) runnable */
+    assert(avail.missingSummary[0] == '\0');
+
+    ffxVkUnifiedSrEvaluateXessVariants(&rdna4Caps, &fullAssets, &avail);
+    assert(avail.recommendedChoiceValue == 2); /* dp4a */
+    assert(strstr(avail.missingSummary, "xmx:") != NULL);
+
+    ffxVkUnifiedSrEvaluateDlssBackends(&rdna4Caps, &avail);
+    assert(avail.recommendedChoiceValue == 2); /* wmma */
+    assert(strstr(avail.missingSummary, "tensor:") != NULL);
+
+    FfxVkChoiceAvailability nrModeAvail, nrTierAvail;
+    ffxVkUnifiedSrEvaluateDlssNrTiers(&rdna4Caps, &fullAssets, &nrModeAvail, &nrTierAvail);
+    assert(nrModeAvail.recommendedChoiceValue == FFX_VK_NR_AUTO);
+    assert(nrTierAvail.recommendedChoiceValue == 3); /* coopmat_fp8 */
+    assert(strstr(nrModeAvail.missingSummary, "CC_SMALL_FP8.bin") != NULL);
+
+    /* RDNA3 (e.g. Radeon 780M): auto picks 412_i8, 412_fp8 disabled with reason */
+    FfxVkGpuCapabilities rdna3Prof = rdna4Caps;
+    rdna3Prof.supportsShaderFloat8 = false;
+    rdna3Prof.supportsShaderFloat8CoopMat = false;
+    rdna3Prof.supportsCoopMat2Conversions = false;
+    assert(ffxVkUnifiedSrSelectBestFsr4Variant(&rdna3Prof, &fullAssets, &found) == FFX_FSR4_VARIANT_412_RDNA3_INT8 && found);
+    ffxVkUnifiedSrEvaluateFsr4Variants(&rdna3Prof, &fullAssets, &avail);
+    assert(avail.recommendedChoiceValue == 3);
+    assert((avail.enabledChoiceMask & (1u << 1u)) == 0u); /* 412_fp8 choice idx 1 disabled */
+    assert(strstr(avail.missingSummary, "412_fp8:") != NULL);
+    ffxVkUnifiedSrEvaluateDlssNrTiers(&rdna3Prof, &fullAssets, &nrModeAvail, &nrTierAvail);
+    assert(nrTierAvail.recommendedChoiceValue == 2); /* coopmat_fp16 */
+    assert(strstr(nrTierAvail.missingSummary, "coopmat_fp8:") != NULL);
+
+    /* RDNA2 (e.g. RX 6800M, even when RADV exposes computeDerivativeGroupLinear):
+     * auto picks 412_i8_2 while keeping 412_i8 enabled for comparison;
+     * 412_fp8 disabled with reason; dlss backend recommends generic; NR recommends wave32_sw */
+    FfxVkGpuCapabilities rdna2Prof = rdna3Prof;
+    rdna2Prof.tier = FFX_VK_GPU_TIER_INT8_DOT4;
+    rdna2Prof.supportsWmma = false;
+    assert(ffxVkUnifiedSrSelectBestFsr4Variant(&rdna2Prof, &fullAssets, &found) == FFX_FSR4_VARIANT_412_NAVI2_INT8 && found);
+    ffxVkUnifiedSrEvaluateFsr4Variants(&rdna2Prof, &fullAssets, &avail);
+    assert(avail.recommendedChoiceValue == 1); /* 412_i8_2 */
+    assert((avail.enabledChoiceMask & (1u << 1u)) == 0u); /* 412_fp8 disabled */
+    assert((avail.enabledChoiceMask & (1u << 2u)) != 0u); /* 412_i8 runnable */
+    assert((avail.enabledChoiceMask & (1u << 3u)) != 0u); /* 412_i8_2 runnable */
+    assert(strstr(avail.missingSummary, "412_fp8:") != NULL);
+    ffxVkUnifiedSrEvaluateDlssBackends(&rdna2Prof, &avail);
+    assert(avail.recommendedChoiceValue == 3); /* generic */
+    assert(strstr(avail.missingSummary, "wmma:") != NULL);
+    ffxVkUnifiedSrEvaluateDlssNrTiers(&rdna2Prof, &fullAssets, &nrModeAvail, &nrTierAvail);
+    assert(nrTierAvail.recommendedChoiceValue == 1); /* wave32_sw */
 
     return 0;
 }

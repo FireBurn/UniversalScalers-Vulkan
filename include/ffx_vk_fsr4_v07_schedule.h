@@ -27,6 +27,7 @@ typedef enum FfxFsr4ModelVariant {
     FFX_FSR4_VARIANT_412_NAVI2_INT8 = 1,
     FFX_FSR4_VARIANT_412_LITE_INT8 = 2,
     FFX_FSR4_VARIANT_412_RDNA3_INT8 = 3,
+    FFX_FSR4_VARIANT_412_FP8 = 4,
 } FfxFsr4ModelVariant;
 
 typedef struct FfxFsr4DispatchSize {

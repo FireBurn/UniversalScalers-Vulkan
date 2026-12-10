@@ -48,6 +48,8 @@ int main(void)
     CHECK(!ffxVkScalerHasOption(FFX_VK_SCALER_FSR3_1_4, FFX_VK_SCALER_OPTION_VARIANT));
     CHECK(ffxVkScalerOptionVisible(FFX_VK_SCALER_FSR3_1_5, FFX_VK_SCALER_OPTION_QUALITY, settings));
     CHECK(ffxVkScalerHasOption(FFX_VK_SCALER_NVIDIA_DLSS, FFX_VK_SCALER_OPTION_DLSS_PRESET));
+    CHECK(ffxVkScalerHasOption(FFX_VK_SCALER_NVIDIA_DLSS, FFX_VK_SCALER_OPTION_DLSS_BACKEND));
+    CHECK(ffxVkScalerHasOption(FFX_VK_SCALER_INTEL_XESS, FFX_VK_SCALER_OPTION_XESS_VARIANT));
     CHECK(ffxVkScalerHasOption(FFX_VK_SCALER_QUALCOMM_SGSR2, FFX_VK_SCALER_OPTION_QUALITY));
     CHECK(!ffxVkScalerHasOption(FFX_VK_SCALER_QUALCOMM_SGSR2, FFX_VK_SCALER_OPTION_SHARPNESS));
     CHECK(ffxVkScalerHasOption(FFX_VK_SCALER_NVIDIA_NIS, FFX_VK_SCALER_OPTION_QUALITY));
@@ -85,6 +87,13 @@ int main(void)
     CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "NAVI2") == 1);
     CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "lite") == 2);
     CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "3") == 3);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "412_fp8") == 5);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "rdna4") == 5);
+    CHECK(strcmp(ffxVkScalerOptionValueToKey(FFX_VK_SCALER_OPTION_VARIANT, 5), "412_fp8") == 0);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_XESS_VARIANT, "dp4a") == 2);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_XESS_VARIANT, "spatial") == 3);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_BACKEND, "wmma") == 2);
+    CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_BACKEND, "generic") == 3);
     CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_VARIANT, "bogus") == 0);
     CHECK(strcmp(ffxVkScalerOptionValueToKey(FFX_VK_SCALER_OPTION_DLSS_PRESET, 2), "m") == 0);
     CHECK(ffxVkScalerOptionKeyToValue(FFX_VK_SCALER_OPTION_DLSS_PRESET, "K") == 1);
@@ -152,5 +161,9 @@ int main(void)
     CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, "CINEMATIC") == 2);
     CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, "1") == 1);
     CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_STYLE, "bogus") == 0);
+    CHECK(ffxVkNeuralRenderHasOption(FFX_VK_NR_AUTO, FFX_VK_NR_OPTION_TIER));
+    CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_TIER, "coopmat_fp8") == 3);
+    CHECK(ffxVkNeuralRenderOptionKeyToValue(FFX_VK_NR_OPTION_TIER, "wave32_sw") == 1);
+    CHECK(strcmp(ffxVkNeuralRenderOptionValueToKey(FFX_VK_NR_OPTION_TIER, 2), "coopmat_fp16") == 0);
     return 0;
 }
