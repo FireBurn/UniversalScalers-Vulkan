@@ -1,117 +1,139 @@
 /*
- * Copyright (c) 2026 Q2RTX FSR Vulkan contributors
+ * Copyright (C) 2026 Q2RTX contributors
  * SPDX-License-Identifier: MIT
+ *
+ * Inspect Vulkan GPU capabilities, required device features, installed assets,
+ * and recommended UniversalScalers-Vulkan v2.0.0 options across all devices.
  */
 
-#include "ffx_vk_portable.h"
-#include "ffx_vk_unified_sr.h"
+#include "usvk.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-static const char* yes_no(VkBool32 value)
+static void print_choices(
+    const char *title,
+    int count,
+    const UsVkOptionDescriptor *opt,
+    const UsVkChoiceAvailability *avail,
+    bool skipZero)
 {
-    return value ? "yes" : "no";
-}
-
-int main(void)
-{
-    const VkApplicationInfo applicationInfo = {
-        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-        .pApplicationName = "ffx_vk_capability_probe",
-        .applicationVersion = 1,
-        .pEngineName = "ffx-vulkan",
-        .engineVersion = 1,
-        .apiVersion = VK_API_VERSION_1_2
-    };
-    const VkInstanceCreateInfo createInfo = {
-        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
-        .pApplicationInfo = &applicationInfo
-    };
-    VkInstance instance = VK_NULL_HANDLE;
-    VkPhysicalDevice* devices = NULL;
-    uint32_t deviceCount = 0;
-    int exitCode = EXIT_FAILURE;
-
-    VkResult result = vkCreateInstance(&createInfo, NULL, &instance);
-    if (result != VK_SUCCESS) {
-        fprintf(stderr, "vkCreateInstance failed: %d\n", result);
-        return EXIT_FAILURE;
-    }
-
-    result = vkEnumeratePhysicalDevices(instance, &deviceCount, NULL);
-    if (result != VK_SUCCESS || deviceCount == 0) {
-        fprintf(stderr, "no Vulkan physical devices found\n");
-        goto cleanup;
-    }
-
-    devices = (VkPhysicalDevice*)calloc(deviceCount, sizeof(*devices));
-    if (devices == NULL)
-        goto cleanup;
-    result = vkEnumeratePhysicalDevices(instance, &deviceCount, devices);
-    if (result != VK_SUCCESS)
-        goto cleanup;
-
-    for (uint32_t index = 0; index < deviceCount; ++index) {
-        VkPhysicalDeviceProperties properties;
-        FfxVkPortableDeviceCapabilities capabilities = {
-            .structSize = sizeof(capabilities)
-        };
-        FfxVkGpuCapabilities srCaps;
-        FfxFsr4ModelVariant bestFsr4;
-        bool hasFsr4 = false;
-        FfxVkChoiceAvailability fsr4Avail, dlssAvail, xessAvail;
-
-        vkGetPhysicalDeviceProperties(devices[index], &properties);
-        if (ffxVkPortableQueryDeviceCapabilities(devices[index], &capabilities) != FFX_VK_PORTABLE_OK) {
-            fprintf(stderr, "capability query failed for device %u\n", index);
-            goto cleanup;
+    printf("  %s:\n", title);
+    for (int i = 0; i < count; ++i) {
+        if (skipZero && i == 0)
+            continue;
+        const char *label = opt ? opt->choices[i].label : "?";
+        const char *key = opt ? opt->choices[i].key : "?";
+        if (avail[i].available) {
+            printf("    [OK%s] %-30s (%s)\n",
+                   avail[i].recommended ? ", REC" : "", label, key);
+        } else {
+            printf("    [NO ] %-30s (%s) -- %s\n",
+                   label, key, avail[i].reason[0] ? avail[i].reason : "unsupported");
         }
-        ffxVkUnifiedSrQueryGpuCapabilities(devices[index], &srCaps);
-        bestFsr4 = ffxVkUnifiedSrSelectBestFsr4Variant(&srCaps, NULL, &hasFsr4);
-        ffxVkUnifiedSrEvaluateFsr4Variants(&srCaps, NULL, &fsr4Avail);
-        ffxVkUnifiedSrEvaluateDlssBackends(&srCaps, &dlssAvail);
-        ffxVkUnifiedSrEvaluateXessVariants(&srCaps, NULL, &xessAvail);
-
-        printf("%s (%04x:%04x) [%s]\n",
-            properties.deviceName, capabilities.vendorId, capabilities.deviceId,
-            ffxVkUnifiedSrGetGpuTierName(srCaps.tier));
-        printf("  Vulkan %u.%u.%u, subgroup %u [%u, %u]\n",
-            VK_API_VERSION_MAJOR(capabilities.apiVersion),
-            VK_API_VERSION_MINOR(capabilities.apiVersion),
-            VK_API_VERSION_PATCH(capabilities.apiVersion),
-            capabilities.subgroupSize,
-            capabilities.minSubgroupSize,
-            capabilities.maxSubgroupSize);
-        printf("  FSR3 compute prerequisites:          %s\n", yes_no(capabilities.fsr3ComputePrerequisites));
-        printf("  FSR3 frame-generation prerequisites: %s\n", yes_no(capabilities.fsr3FrameGenerationPrerequisites));
-        printf("  FSR4 INT8 prerequisites:             %s\n", yes_no(capabilities.fsr4Int8Prerequisites));
-        printf("  fp16=%s int8=%s dot4=%s deriv=%s wmma=%s fp8cm=%s cm2=%s vp=%s\n",
-            yes_no(srCaps.supportsFp16),
-            yes_no(srCaps.supportsInt8),
-            yes_no(srCaps.supportsDot4),
-            yes_no(srCaps.supportsComputeDerivatives),
-            yes_no(srCaps.supportsWmma),
-            yes_no(srCaps.supportsShaderFloat8CoopMat),
-            yes_no(srCaps.supportsCoopMat2Conversions),
-            yes_no(srCaps.supportsVariablePointers));
-        printf("  Best FSR4 variant: %s%s\n",
-            hasFsr4 ? ffxFsr4ModelVariantName(bestFsr4) : "none",
-            fsr4Avail.missingSummary[0] ? " (missing shown below)" : "");
-        if (fsr4Avail.missingSummary[0])
-            printf("    FSR4 missing: %s\n", fsr4Avail.missingSummary);
-        if (dlssAvail.missingSummary[0])
-            printf("    DLSS missing: %s\n", dlssAvail.missingSummary);
-        if (xessAvail.missingSummary[0])
-            printf("    XeSS missing: %s\n", xessAvail.missingSummary);
     }
-
-    exitCode = EXIT_SUCCESS;
-
-cleanup:
-    free(devices);
-    if (instance != VK_NULL_HANDLE)
-        vkDestroyInstance(instance, NULL);
-    return exitCode;
 }
 
+int main(int argc, char **argv)
+{
+    const char *assetDir = NULL;
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (strcmp(argv[i], "--assets") == 0)
+            assetDir = argv[i + 1];
+    }
+
+    VkApplicationInfo appInfo = {
+        .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+        .pApplicationName = "usvk_capability_probe",
+        .applicationVersion = VK_MAKE_VERSION(2, 0, 0),
+        .pEngineName = "UniversalScalers-Vulkan",
+        .engineVersion = VK_MAKE_VERSION(2, 0, 0),
+        .apiVersion = VK_API_VERSION_1_3,
+    };
+    VkInstanceCreateInfo ici = {
+        .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+        .pApplicationInfo = &appInfo,
+    };
+
+    VkInstance instance = VK_NULL_HANDLE;
+    if (vkCreateInstance(&ici, NULL, &instance) != VK_SUCCESS) {
+        appInfo.apiVersion = VK_API_VERSION_1_1;
+        if (vkCreateInstance(&ici, NULL, &instance) != VK_SUCCESS) {
+            fprintf(stderr, "Failed to create Vulkan instance.\n");
+            return 1;
+        }
+    }
+
+    uint32_t gpuCount = 0;
+    vkEnumeratePhysicalDevices(instance, &gpuCount, NULL);
+    if (!gpuCount) {
+        fprintf(stderr, "No Vulkan physical devices detected.\n");
+        vkDestroyInstance(instance, NULL);
+        return 1;
+    }
+
+    VkPhysicalDevice *gpus = (VkPhysicalDevice *)calloc(gpuCount, sizeof(*gpus));
+    if (!gpus || vkEnumeratePhysicalDevices(instance, &gpuCount, gpus) != VK_SUCCESS) {
+        free(gpus);
+        vkDestroyInstance(instance, NULL);
+        return 1;
+    }
+
+    UsVkAssetLoader loader;
+    UsVkInstalledAssets assets;
+    bool hasAssets = false;
+    if (assetDir && assetDir[0]) {
+        usvkAssetLoaderInitDirectory(&loader, assetDir);
+        usvkProbeInstalledAssets(&loader, &assets);
+        hasAssets = true;
+    }
+
+    for (uint32_t idx = 0; idx < gpuCount; ++idx) {
+        UsVkGpuCapabilities caps;
+        if (!usvkQueryDeviceCapabilities(gpus[idx], &caps))
+            continue;
+
+        printf("GPU %u: %s (%s 0x%04X:0x%04X)\n",
+               idx, caps.deviceName, caps.vendorName, caps.vendorId, caps.deviceId);
+        printf("  Summary     : %s\n", usvkGetGpuSummary(&caps));
+        printf("  Features    : fp16=%d int8=%d dot4=%d deriv=%d coopMat=%d fp8cm=%d cm2conv=%d vp=%d mmodel=%d sgSize=[%u..%u]\n",
+               caps.supportsFp16, caps.supportsInt8, caps.supportsDot4,
+               caps.supportsComputeDerivatives, caps.supportsCooperativeMatrix,
+               caps.supportsFloat8CooperativeMatrix, caps.supportsCooperativeMatrixConversions,
+               caps.supportsVariablePointers, caps.supportsVulkanMemoryModel,
+               caps.minSubgroupSize, caps.maxSubgroupSize);
+
+        const UsVkScalerId autoScaler = usvkResolveAutoScaler(&caps, hasAssets ? &assets : NULL);
+        const UsVkScalerDescriptor *autoDesc = usvkScalerGetDescriptor(autoScaler);
+        printf("  Auto Scaler : %s (%s)\n",
+               autoDesc ? autoDesc->label : "?", autoDesc ? autoDesc->key : "?");
+
+        UsVkChoiceAvailability fsr4Avail[USVK_FSR4_VARIANT_COUNT];
+        UsVkChoiceAvailability xessAvail[USVK_XESS_VARIANT_COUNT];
+        UsVkChoiceAvailability dlssAvail[USVK_DLSS_BACKEND_COUNT];
+        UsVkChoiceAvailability nrModeAvail[USVK_NR_MODE_COUNT];
+        UsVkChoiceAvailability nrTierAvail[USVK_NR_TIER_COUNT];
+
+        usvkEvaluateFsr4Variants(&caps, hasAssets ? &assets : NULL, fsr4Avail);
+        usvkEvaluateXessVariants(&caps, hasAssets ? &assets : NULL, xessAvail);
+        usvkEvaluateDlssBackends(&caps, hasAssets ? &assets : NULL, dlssAvail);
+        usvkEvaluateDlssNrOptions(&caps, hasAssets ? &assets : NULL, nrModeAvail, nrTierAvail);
+
+        print_choices("FSR 4.1.2 Variants", USVK_FSR4_VARIANT_COUNT,
+                      usvkScalerOptionGetDescriptor(USVK_OPTION_FSR4_VARIANT), fsr4Avail, false);
+        print_choices("XeSS Variants", USVK_XESS_VARIANT_COUNT,
+                      usvkScalerOptionGetDescriptor(USVK_OPTION_XESS_VARIANT), xessAvail, false);
+        print_choices("DLSS Backends", USVK_DLSS_BACKEND_COUNT,
+                      usvkScalerOptionGetDescriptor(USVK_OPTION_DLSS_BACKEND), dlssAvail, false);
+        print_choices("DLSS 5 NR Tiers", USVK_NR_TIER_COUNT,
+                      usvkNrOptionGetDescriptor(USVK_NR_OPTION_TIER), nrTierAvail, false);
+
+        if (idx + 1u < gpuCount)
+            printf("\n");
+    }
+
+    free(gpus);
+    vkDestroyInstance(instance, NULL);
+    return 0;
+}

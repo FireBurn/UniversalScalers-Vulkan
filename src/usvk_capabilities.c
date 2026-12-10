@@ -1,0 +1,857 @@
+/*
+ * Copyright (C) 2026 Q2RTX contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "usvk_capabilities.h"
+#include "usvk_fsr4.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static bool has_extension_in_list(const VkExtensionProperties *exts, uint32_t count, const char *name)
+{
+    if (!exts || !name)
+        return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (strcmp(exts[i].extensionName, name) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool has_enabled_extension(const VkDeviceCreateInfo *info, const char *name)
+{
+    if (!info || !info->ppEnabledExtensionNames || !name)
+        return false;
+    for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
+        if (info->ppEnabledExtensionNames[i] &&
+            strcmp(info->ppEnabledExtensionNames[i], name) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void recompute_derived_flags(UsVkGpuCapabilities *caps)
+{
+    if (!caps)
+        return;
+
+    const bool fsrCommon =
+        caps->supportsFp16 &&
+        caps->supportsInt16 &&
+        caps->supportsStorageImageExtendedFormats &&
+        caps->supportsStorageImageWriteWithoutFormat;
+
+    caps->supportsFsr3 = fsrCommon;
+    caps->supportsFsr4Navi2 = fsrCommon && caps->supportsDot4;
+    caps->supportsFsr4Lite = fsrCommon && caps->supportsDot4 && caps->supportsComputeDerivatives;
+    caps->supportsFsr4Rdna3 = fsrCommon && caps->supportsInt8 && caps->supportsDot4 &&
+        caps->supportsComputeDerivatives;
+    caps->supportsFsr4Fp8 = fsrCommon && caps->supportsInt8 &&
+        caps->supports16BitStorageBuffer &&
+        caps->supportsVariablePointers &&
+        caps->supportsVariablePointersStorageBuffer &&
+        caps->supportsVulkanMemoryModel &&
+        caps->supportsCooperativeMatrix &&
+        caps->supportsFloat8 &&
+        caps->supportsFloat8CooperativeMatrix &&
+        caps->supportsCooperativeMatrixConversions;
+
+    caps->supportsXessDp4a = caps->supportsFp16 && caps->supportsInt8 && caps->supportsDot4;
+    caps->supportsDlssSwinCoopMat = caps->supportsFp16 && caps->supportsCooperativeMatrix;
+    caps->supportsDlssNrWave32 = caps->supportsFp16;
+    caps->supportsDlssNrCoopMatFp16 = caps->supportsFp16 && caps->supportsCooperativeMatrix &&
+        caps->supports16BitStorageBuffer && caps->supportsVulkanMemoryModel &&
+        caps->supportsVulkanMemoryModelDeviceScope;
+    caps->supportsDlssNrCoopMatFp8 = caps->supportsDlssNrCoopMatFp16 &&
+        caps->supportsFloat8 && caps->supportsFloat8CooperativeMatrix &&
+        caps->supportsCooperativeMatrixConversions;
+}
+
+const char *usvkGetVendorName(uint32_t vendorId)
+{
+    switch (vendorId) {
+    case USVK_VENDOR_AMD:      return "AMD";
+    case USVK_VENDOR_NVIDIA:   return "NVIDIA";
+    case USVK_VENDOR_INTEL:    return "Intel";
+    case USVK_VENDOR_ARM:      return "ARM";
+    case USVK_VENDOR_QUALCOMM: return "Qualcomm";
+    default:                   return "Unknown";
+    }
+}
+
+const char *usvkGetGpuSummary(const UsVkGpuCapabilities *caps)
+{
+    if (!caps)
+        return "Unavailable";
+    if (caps->supportsFsr4Fp8)
+        return "FP8 Cooperative Matrix (Tier 4)";
+    if (caps->supportsCooperativeMatrix)
+        return "FP16 Cooperative Matrix / WMMA (Tier 3)";
+    if (caps->supportsDot4 && caps->supportsFp16)
+        return "INT8 DP4a + FP16 Compute (Tier 2)";
+    return "Generic Vulkan Compute (Tier 1)";
+}
+
+bool usvkQueryDeviceCapabilities(
+    VkPhysicalDevice physicalDevice,
+    UsVkGpuCapabilities *outCaps)
+{
+    if (!physicalDevice || !outCaps)
+        return false;
+
+    memset(outCaps, 0, sizeof(*outCaps));
+
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(physicalDevice, &props);
+    outCaps->vendorId = props.vendorID;
+    outCaps->deviceId = props.deviceID;
+    outCaps->apiVersion = props.apiVersion;
+    snprintf(outCaps->deviceName, sizeof(outCaps->deviceName), "%s", props.deviceName);
+    snprintf(outCaps->vendorName, sizeof(outCaps->vendorName), "%s", usvkGetVendorName(props.vendorID));
+
+    VkPhysicalDeviceFeatures core10;
+    memset(&core10, 0, sizeof(core10));
+    vkGetPhysicalDeviceFeatures(physicalDevice, &core10);
+    outCaps->supportsInt16 = core10.shaderInt16 == VK_TRUE;
+    outCaps->supportsStorageImageExtendedFormats = core10.shaderStorageImageExtendedFormats == VK_TRUE;
+    outCaps->supportsStorageImageWriteWithoutFormat = core10.shaderStorageImageWriteWithoutFormat == VK_TRUE;
+
+    uint32_t extCount = 0;
+    VkExtensionProperties *exts = NULL;
+    if (vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &extCount, NULL) == VK_SUCCESS && extCount > 0u) {
+        exts = (VkExtensionProperties *)calloc(extCount, sizeof(*exts));
+        if (exts && vkEnumerateDeviceExtensionProperties(physicalDevice, NULL, &extCount, exts) != VK_SUCCESS) {
+            free(exts);
+            exts = NULL;
+            extCount = 0u;
+        }
+    }
+
+    const bool hasDerivativesExt = has_extension_in_list(exts, extCount, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    const bool hasCoopMatExt = has_extension_in_list(exts, extCount, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+    const bool hasFloat8Ext = has_extension_in_list(exts, extCount, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+    const bool hasCoopMat2Ext = has_extension_in_list(exts, extCount, VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+    free(exts);
+
+#if defined(VK_VERSION_1_2)
+    if (props.apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceVulkan11Features vk11 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
+        VkPhysicalDeviceVulkan12Features vk12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+#if defined(VK_VERSION_1_3)
+        VkPhysicalDeviceVulkan13Features vk13 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+#endif
+        VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivFeat = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR
+        };
+        VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatFeat = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR
+        };
+        VkPhysicalDeviceShaderFloat8FeaturesEXT float8Feat = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT
+        };
+        VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopMat2Feat = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV
+        };
+
+        VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+        void **tail = &f2.pNext;
+        *tail = &vk11; tail = &vk11.pNext;
+        *tail = &vk12; tail = &vk12.pNext;
+#if defined(VK_VERSION_1_3)
+        if (props.apiVersion >= VK_API_VERSION_1_3) {
+            *tail = &vk13;
+            tail = &vk13.pNext;
+        }
+#endif
+        if (hasDerivativesExt) { *tail = &derivFeat; tail = &derivFeat.pNext; }
+        if (hasCoopMatExt)     { *tail = &coopMatFeat; tail = &coopMatFeat.pNext; }
+        if (hasFloat8Ext)      { *tail = &float8Feat; tail = &float8Feat.pNext; }
+        if (hasCoopMat2Ext)    { *tail = &coopMat2Feat; tail = &coopMat2Feat.pNext; }
+        (void)tail;
+
+        vkGetPhysicalDeviceFeatures2(physicalDevice, &f2);
+
+        outCaps->supportsFp16 = vk12.shaderFloat16 == VK_TRUE;
+        outCaps->supportsInt8 = vk12.shaderInt8 == VK_TRUE;
+        outCaps->supports16BitStorageBuffer = vk11.storageBuffer16BitAccess == VK_TRUE;
+        outCaps->supports8BitStorageBuffer = vk12.storageBuffer8BitAccess == VK_TRUE;
+        outCaps->supportsVariablePointers = vk11.variablePointers == VK_TRUE;
+        outCaps->supportsVariablePointersStorageBuffer = vk11.variablePointersStorageBuffer == VK_TRUE;
+        outCaps->supportsVulkanMemoryModel = vk12.vulkanMemoryModel == VK_TRUE;
+        outCaps->supportsVulkanMemoryModelDeviceScope = vk12.vulkanMemoryModelDeviceScope == VK_TRUE;
+        outCaps->supportsBufferDeviceAddress = vk12.bufferDeviceAddress == VK_TRUE;
+        outCaps->supportsRuntimeDescriptorArray = vk12.runtimeDescriptorArray == VK_TRUE;
+        outCaps->supportsUniformBufferStandardLayout = vk12.uniformBufferStandardLayout == VK_TRUE;
+        outCaps->supportsScalarBlockLayout = vk12.scalarBlockLayout == VK_TRUE;
+        outCaps->supportsComputeDerivatives = hasDerivativesExt &&
+            derivFeat.computeDerivativeGroupLinear == VK_TRUE;
+        outCaps->supportsCooperativeMatrix = hasCoopMatExt &&
+            coopMatFeat.cooperativeMatrix == VK_TRUE;
+        outCaps->supportsFloat8 = hasFloat8Ext &&
+            float8Feat.shaderFloat8 == VK_TRUE;
+        outCaps->supportsFloat8CooperativeMatrix = hasFloat8Ext &&
+            float8Feat.shaderFloat8CooperativeMatrix == VK_TRUE;
+        outCaps->supportsCooperativeMatrix2 = hasCoopMat2Ext;
+        outCaps->supportsCooperativeMatrixConversions = hasCoopMat2Ext &&
+            coopMat2Feat.cooperativeMatrixConversions == VK_TRUE;
+
+#if defined(VK_VERSION_1_3)
+        if (props.apiVersion >= VK_API_VERSION_1_3) {
+            outCaps->supportsDot4 = vk13.shaderIntegerDotProduct == VK_TRUE;
+            outCaps->supportsSubgroupSizeControl = vk13.subgroupSizeControl == VK_TRUE;
+            outCaps->supportsComputeFullSubgroups = vk13.computeFullSubgroups == VK_TRUE;
+
+            VkPhysicalDeviceVulkan13Properties props13 = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES
+            };
+            VkPhysicalDeviceProperties2 props2 = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+                .pNext = &props13
+            };
+            vkGetPhysicalDeviceProperties2(physicalDevice, &props2);
+            outCaps->minSubgroupSize = props13.minSubgroupSize;
+            outCaps->maxSubgroupSize = props13.maxSubgroupSize;
+        }
+#endif
+    }
+#endif
+
+    recompute_derived_flags(outCaps);
+    return true;
+}
+
+bool usvkQueryRequiredDeviceFeatures(
+    VkPhysicalDevice physicalDevice,
+    UsVkRequiredDeviceFeatures *outFeatures)
+{
+    if (!physicalDevice || !outFeatures)
+        return false;
+
+    memset(outFeatures, 0, sizeof(*outFeatures));
+
+    UsVkGpuCapabilities hw;
+    if (!usvkQueryDeviceCapabilities(physicalDevice, &hw))
+        return false;
+
+    outFeatures->core10.shaderInt16 = hw.supportsInt16 ? VK_TRUE : VK_FALSE;
+    outFeatures->core10.shaderStorageImageExtendedFormats = hw.supportsStorageImageExtendedFormats ? VK_TRUE : VK_FALSE;
+    outFeatures->core10.shaderStorageImageWriteWithoutFormat = hw.supportsStorageImageWriteWithoutFormat ? VK_TRUE : VK_FALSE;
+
+    outFeatures->vk11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+    outFeatures->vk11.storageBuffer16BitAccess = hw.supports16BitStorageBuffer ? VK_TRUE : VK_FALSE;
+    outFeatures->vk11.variablePointersStorageBuffer = hw.supportsVariablePointersStorageBuffer ? VK_TRUE : VK_FALSE;
+    outFeatures->vk11.variablePointers = hw.supportsVariablePointers ? VK_TRUE : VK_FALSE;
+
+    outFeatures->vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    outFeatures->vk12.shaderFloat16 = hw.supportsFp16 ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.shaderInt8 = hw.supportsInt8 ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.storageBuffer8BitAccess = hw.supports8BitStorageBuffer ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.vulkanMemoryModel = hw.supportsVulkanMemoryModel ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.vulkanMemoryModelDeviceScope = hw.supportsVulkanMemoryModelDeviceScope ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.bufferDeviceAddress = hw.supportsBufferDeviceAddress ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.runtimeDescriptorArray = hw.supportsRuntimeDescriptorArray ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.uniformBufferStandardLayout = hw.supportsUniformBufferStandardLayout ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.scalarBlockLayout = hw.supportsScalarBlockLayout ? VK_TRUE : VK_FALSE;
+
+    outFeatures->vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    outFeatures->vk13.shaderIntegerDotProduct = hw.supportsDot4 ? VK_TRUE : VK_FALSE;
+    outFeatures->vk13.subgroupSizeControl = hw.supportsSubgroupSizeControl ? VK_TRUE : VK_FALSE;
+    outFeatures->vk13.computeFullSubgroups = hw.supportsComputeFullSubgroups ? VK_TRUE : VK_FALSE;
+
+    if (hw.supportsComputeDerivatives) {
+        outFeatures->hasComputeDerivatives = true;
+        outFeatures->computeDerivatives.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR;
+        outFeatures->computeDerivatives.computeDerivativeGroupLinear = VK_TRUE;
+        outFeatures->extensionNames[outFeatures->extensionCount++] =
+            VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME;
+    }
+    if (hw.supportsCooperativeMatrix) {
+        outFeatures->hasCooperativeMatrix = true;
+        outFeatures->cooperativeMatrix.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
+        outFeatures->cooperativeMatrix.cooperativeMatrix = VK_TRUE;
+        outFeatures->extensionNames[outFeatures->extensionCount++] =
+            VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
+    }
+    if (hw.supportsFloat8) {
+        outFeatures->hasShaderFloat8 = true;
+        outFeatures->shaderFloat8.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT;
+        outFeatures->shaderFloat8.shaderFloat8 = VK_TRUE;
+        outFeatures->shaderFloat8.shaderFloat8CooperativeMatrix =
+            hw.supportsFloat8CooperativeMatrix ? VK_TRUE : VK_FALSE;
+        outFeatures->extensionNames[outFeatures->extensionCount++] =
+            VK_EXT_SHADER_FLOAT8_EXTENSION_NAME;
+    }
+    if (hw.supportsCooperativeMatrix2) {
+        outFeatures->hasCooperativeMatrix2 = true;
+        outFeatures->cooperativeMatrix2.sType =
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+        outFeatures->cooperativeMatrix2.cooperativeMatrixConversions =
+            hw.supportsCooperativeMatrixConversions ? VK_TRUE : VK_FALSE;
+        outFeatures->extensionNames[outFeatures->extensionCount++] =
+            VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME;
+    }
+
+    return true;
+}
+
+void usvkIntersectEnabledCapabilities(
+    const UsVkGpuCapabilities *hwCaps,
+    const VkDeviceCreateInfo *deviceCreateInfo,
+    UsVkGpuCapabilities *outEffectiveCaps)
+{
+    if (!hwCaps || !outEffectiveCaps)
+        return;
+
+    *outEffectiveCaps = *hwCaps;
+    if (!deviceCreateInfo) {
+        recompute_derived_flags(outEffectiveCaps);
+        return;
+    }
+
+    /* Core 1.0 features */
+    const VkPhysicalDeviceFeatures *enabled10 = deviceCreateInfo->pEnabledFeatures;
+    for (const VkBaseInStructure *node = (const VkBaseInStructure *)deviceCreateInfo->pNext;
+         node; node = node->pNext) {
+        if (node->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+            const VkPhysicalDeviceFeatures2 *f2 = (const VkPhysicalDeviceFeatures2 *)node;
+            enabled10 = &f2->features;
+            break;
+        }
+    }
+    if (enabled10) {
+        outEffectiveCaps->supportsInt16 &= (enabled10->shaderInt16 == VK_TRUE);
+        outEffectiveCaps->supportsStorageImageExtendedFormats &=
+            (enabled10->shaderStorageImageExtendedFormats == VK_TRUE);
+        outEffectiveCaps->supportsStorageImageWriteWithoutFormat &=
+            (enabled10->shaderStorageImageWriteWithoutFormat == VK_TRUE);
+    } else {
+        outEffectiveCaps->supportsInt16 = false;
+        outEffectiveCaps->supportsStorageImageExtendedFormats = false;
+        outEffectiveCaps->supportsStorageImageWriteWithoutFormat = false;
+    }
+
+    /* Extensions gated by vkCreateDevice */
+    const bool enDerivExt = has_enabled_extension(deviceCreateInfo, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+    const bool enCoopMatExt = has_enabled_extension(deviceCreateInfo, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+    const bool enFloat8Ext = has_enabled_extension(deviceCreateInfo, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+    const bool enCoopMat2Ext = has_enabled_extension(deviceCreateInfo, VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
+
+    bool enFp16 = false, enInt8 = false, en16BitBuf = false, en8BitBuf = false;
+    bool enVarPtr = false, enVarPtrSB = false, enMemModel = false, enMemModelDev = false;
+    bool enDot4 = false, enSubgroupCtrl = false, enFullSubgroups = false;
+    bool enDerivFeat = false, enCoopMatFeat = false, enFloat8 = false, enFloat8Cm = false, enCm2Conv = false;
+
+    for (const VkBaseInStructure *node = (const VkBaseInStructure *)deviceCreateInfo->pNext;
+         node; node = node->pNext) {
+        switch ((int)node->sType) {
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES: {
+            const VkPhysicalDeviceVulkan11Features *v11 = (const VkPhysicalDeviceVulkan11Features *)node;
+            en16BitBuf |= (v11->storageBuffer16BitAccess == VK_TRUE);
+            enVarPtr |= (v11->variablePointers == VK_TRUE);
+            enVarPtrSB |= (v11->variablePointersStorageBuffer == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES: {
+            const VkPhysicalDeviceVulkan12Features *v12 = (const VkPhysicalDeviceVulkan12Features *)node;
+            enFp16 |= (v12->shaderFloat16 == VK_TRUE);
+            enInt8 |= (v12->shaderInt8 == VK_TRUE);
+            en8BitBuf |= (v12->storageBuffer8BitAccess == VK_TRUE);
+            enMemModel |= (v12->vulkanMemoryModel == VK_TRUE);
+            enMemModelDev |= (v12->vulkanMemoryModelDeviceScope == VK_TRUE);
+            outEffectiveCaps->supportsBufferDeviceAddress &= (v12->bufferDeviceAddress == VK_TRUE);
+            outEffectiveCaps->supportsRuntimeDescriptorArray &= (v12->runtimeDescriptorArray == VK_TRUE);
+            outEffectiveCaps->supportsUniformBufferStandardLayout &= (v12->uniformBufferStandardLayout == VK_TRUE);
+            outEffectiveCaps->supportsScalarBlockLayout &= (v12->scalarBlockLayout == VK_TRUE);
+            break;
+        }
+#if defined(VK_VERSION_1_3)
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES: {
+            const VkPhysicalDeviceVulkan13Features *v13 = (const VkPhysicalDeviceVulkan13Features *)node;
+            enDot4 |= (v13->shaderIntegerDotProduct == VK_TRUE);
+            enSubgroupCtrl |= (v13->subgroupSizeControl == VK_TRUE);
+            enFullSubgroups |= (v13->computeFullSubgroups == VK_TRUE);
+            break;
+        }
+#endif
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES: {
+            const VkPhysicalDevice16BitStorageFeatures *s16 = (const VkPhysicalDevice16BitStorageFeatures *)node;
+            en16BitBuf |= (s16->storageBuffer16BitAccess == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES: {
+            const VkPhysicalDevice8BitStorageFeatures *s8 = (const VkPhysicalDevice8BitStorageFeatures *)node;
+            en8BitBuf |= (s8->storageBuffer8BitAccess == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES: {
+            const VkPhysicalDeviceVariablePointersFeatures *vp = (const VkPhysicalDeviceVariablePointersFeatures *)node;
+            enVarPtr |= (vp->variablePointers == VK_TRUE);
+            enVarPtrSB |= (vp->variablePointersStorageBuffer == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES: {
+            const VkPhysicalDeviceVulkanMemoryModelFeatures *vmm = (const VkPhysicalDeviceVulkanMemoryModelFeatures *)node;
+            enMemModel |= (vmm->vulkanMemoryModel == VK_TRUE);
+            enMemModelDev |= (vmm->vulkanMemoryModelDeviceScope == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES: {
+            const VkPhysicalDeviceShaderFloat16Int8Features *f16 = (const VkPhysicalDeviceShaderFloat16Int8Features *)node;
+            enFp16 |= (f16->shaderFloat16 == VK_TRUE);
+            enInt8 |= (f16->shaderInt8 == VK_TRUE);
+            break;
+        }
+#if defined(VK_KHR_shader_integer_dot_product)
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES: {
+            const VkPhysicalDeviceShaderIntegerDotProductFeatures *dp = (const VkPhysicalDeviceShaderIntegerDotProductFeatures *)node;
+            enDot4 |= (dp->shaderIntegerDotProduct == VK_TRUE);
+            break;
+        }
+#endif
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR: {
+            const VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR *d =
+                (const VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR *)node;
+            enDerivFeat |= (d->computeDerivativeGroupLinear == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR: {
+            const VkPhysicalDeviceCooperativeMatrixFeaturesKHR *cm =
+                (const VkPhysicalDeviceCooperativeMatrixFeaturesKHR *)node;
+            enCoopMatFeat |= (cm->cooperativeMatrix == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT: {
+            const VkPhysicalDeviceShaderFloat8FeaturesEXT *f8 =
+                (const VkPhysicalDeviceShaderFloat8FeaturesEXT *)node;
+            enFloat8 |= (f8->shaderFloat8 == VK_TRUE);
+            enFloat8Cm |= (f8->shaderFloat8CooperativeMatrix == VK_TRUE);
+            break;
+        }
+        case VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV: {
+            const VkPhysicalDeviceCooperativeMatrix2FeaturesNV *cm2 =
+                (const VkPhysicalDeviceCooperativeMatrix2FeaturesNV *)node;
+            enCm2Conv |= (cm2->cooperativeMatrixConversions == VK_TRUE);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    outEffectiveCaps->supportsFp16 &= enFp16;
+    outEffectiveCaps->supportsInt8 &= enInt8;
+    outEffectiveCaps->supports16BitStorageBuffer &= en16BitBuf;
+    outEffectiveCaps->supports8BitStorageBuffer &= en8BitBuf;
+    outEffectiveCaps->supportsVariablePointers &= enVarPtr;
+    outEffectiveCaps->supportsVariablePointersStorageBuffer &= enVarPtrSB;
+    outEffectiveCaps->supportsVulkanMemoryModel &= enMemModel;
+    outEffectiveCaps->supportsVulkanMemoryModelDeviceScope &= enMemModelDev;
+    outEffectiveCaps->supportsDot4 &= enDot4;
+    outEffectiveCaps->supportsSubgroupSizeControl &= enSubgroupCtrl;
+    outEffectiveCaps->supportsComputeFullSubgroups &= enFullSubgroups;
+    outEffectiveCaps->supportsComputeDerivatives &= (enDerivExt && enDerivFeat);
+    outEffectiveCaps->supportsCooperativeMatrix &= (enCoopMatExt && enCoopMatFeat);
+    outEffectiveCaps->supportsFloat8 &= (enFloat8Ext && enFloat8);
+    outEffectiveCaps->supportsFloat8CooperativeMatrix &= (enFloat8Ext && enFloat8Cm);
+    outEffectiveCaps->supportsCooperativeMatrix2 &= enCoopMat2Ext;
+    outEffectiveCaps->supportsCooperativeMatrixConversions &= (enCoopMat2Ext && enCm2Conv);
+
+    recompute_derived_flags(outEffectiveCaps);
+}
+
+void usvkProbeInstalledAssets(
+    const UsVkAssetLoader *loader,
+    UsVkInstalledAssets *outAssets)
+{
+    if (!outAssets)
+        return;
+    memset(outAssets, 0, sizeof(*outAssets));
+    if (!loader)
+        return;
+
+    outAssets->hasFsr4Navi2 = usvkAssetLoaderFileExists(loader,
+        "fsr4_shaders/fsr4_model_412_i8_2_quality_1080_pre.spv");
+    outAssets->hasFsr4Lite = usvkAssetLoaderFileExists(loader,
+        "fsr4_shaders/fsr4_model_412_lite_i8_quality_1080_pre.spv");
+    outAssets->hasFsr4Rdna3 = usvkAssetLoaderFileExists(loader,
+        "fsr4_shaders/fsr4_model_412_i8_quality_1080_pre.spv");
+    outAssets->hasFsr4Fp8 = usvkAssetLoaderFileExists(loader,
+        "fsr4_shaders/fsr4_model_412_fp8_quality_1080_pre.spv");
+
+    if (outAssets->hasFsr4Navi2) outAssets->fsr4VariantMask |= (1u << USVK_FSR4_VARIANT_412_NAVI2);
+    if (outAssets->hasFsr4Lite)  outAssets->fsr4VariantMask |= (1u << USVK_FSR4_VARIANT_412_LITE);
+    if (outAssets->hasFsr4Rdna3) outAssets->fsr4VariantMask |= (1u << USVK_FSR4_VARIANT_412_RDNA3);
+    if (outAssets->hasFsr4Fp8)   outAssets->fsr4VariantMask |= (1u << USVK_FSR4_VARIANT_412_FP8);
+
+    outAssets->hasXessQuality1 = usvkAssetLoaderFileExists(loader, "xess/xess-quality-1.xessvk");
+    outAssets->hasDlssWeightsK = usvkAssetLoaderFileExists(loader, "dlss_models/dlss_k.bin");
+    outAssets->hasNrFullModel = usvkAssetLoaderFileExists(loader, "dlss_models/CC_SILVER_AARDWOLD.bin");
+    outAssets->hasNrCompactFp8Model = usvkAssetLoaderFileExists(loader, "dlss_models/CC_SMALL_FP8.bin");
+}
+
+static void set_choice(UsVkChoiceAvailability *slot, bool avail, bool rec, const char *reason)
+{
+    if (!slot)
+        return;
+    slot->available = avail;
+    slot->disabled = !avail;
+    slot->recommended = rec;
+    snprintf(slot->reason, sizeof(slot->reason), "%s", reason ? reason : "");
+}
+
+bool usvkCheckFsr4VariantSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkFsr4Variant variant,
+    const char **outMissingReason)
+{
+    const char *reason = "";
+    bool ok = false;
+
+    if (!caps) {
+        reason = "No Vulkan GPU capability data";
+    } else if (variant == USVK_FSR4_VARIANT_AUTO) {
+        bool found = false;
+        (void)usvkSelectBestFsr4Variant(caps, assets, &found);
+        ok = found;
+        if (!ok)
+            reason = assets && !assets->fsr4VariantMask
+                ? "No extracted FSR 4.1.2 shaders installed"
+                : "Needs FP16 + DP4a + Int16 GPU support";
+    } else if (variant == USVK_FSR4_VARIANT_412_FP8) {
+        if (!caps->supportsFloat8 || !caps->supportsFloat8CooperativeMatrix)
+            reason = "Needs VK_EXT_shader_float8 + FP8 CoopMat";
+        else if (!caps->supportsCooperativeMatrixConversions)
+            reason = "Needs VK_NV_cooperative_matrix2 conversions";
+        else if (!caps->supportsVariablePointers || !caps->supports16BitStorageBuffer ||
+                 !caps->supportsVulkanMemoryModel)
+            reason = "Needs VariablePointers, 16-bit storage, MemoryModel";
+        else if (!caps->supportsFsr4Fp8)
+            reason = "Needs FP16 + INT8 + Int16 + storage formats";
+        else if (assets && !assets->hasFsr4Fp8)
+            reason = "Missing 4.1.2 FP8 shader files";
+        else
+            ok = true;
+    } else if (variant == USVK_FSR4_VARIANT_412_RDNA3) {
+        if (!caps->supportsInt8)
+            reason = "Needs VK_KHR_shader_float16_int8 (shaderInt8)";
+        else if (!caps->supportsDot4)
+            reason = "Needs VK_KHR_shader_integer_dot_product";
+        else if (!caps->supportsComputeDerivatives)
+            reason = "Needs VK_KHR_compute_shader_derivatives";
+        else if (!caps->supportsFsr4Rdna3)
+            reason = "Needs FP16 + INT8 + DP4a + Int16";
+        else if (assets && !assets->hasFsr4Rdna3)
+            reason = "Missing 4.1.2 i8 shader files";
+        else
+            ok = true;
+    } else if (variant == USVK_FSR4_VARIANT_412_LITE) {
+        if (!caps->supportsDot4)
+            reason = "Needs VK_KHR_shader_integer_dot_product";
+        else if (!caps->supportsComputeDerivatives)
+            reason = "Needs VK_KHR_compute_shader_derivatives";
+        else if (!caps->supportsFsr4Lite)
+            reason = "Needs FP16 + DP4a + Int16";
+        else if (assets && !assets->hasFsr4Lite)
+            reason = "Missing 4.1.2 Lite shader files";
+        else
+            ok = true;
+    } else if (variant == USVK_FSR4_VARIANT_412_NAVI2) {
+        if (!caps->supportsDot4)
+            reason = "Needs VK_KHR_shader_integer_dot_product";
+        else if (!caps->supportsFsr4Navi2)
+            reason = "Needs FP16 + DP4a + Int16";
+        else if (assets && !assets->hasFsr4Navi2)
+            reason = "Missing 4.1.2 Navi2 shader files";
+        else
+            ok = true;
+    } else {
+        reason = "Unknown FSR 4 variant";
+    }
+
+    if (outMissingReason)
+        *outMissingReason = reason;
+    return ok;
+}
+
+UsVkFsr4Variant usvkSelectBestFsr4Variant(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    bool *outFound)
+{
+    static const UsVkFsr4Variant kOrder[] = {
+        USVK_FSR4_VARIANT_412_FP8,
+        USVK_FSR4_VARIANT_412_RDNA3,
+        USVK_FSR4_VARIANT_412_NAVI2,
+        USVK_FSR4_VARIANT_412_LITE
+    };
+    for (size_t i = 0; i < sizeof(kOrder) / sizeof(kOrder[0]); ++i) {
+        if (usvkCheckFsr4VariantSupport(caps, assets, kOrder[i], NULL)) {
+            if (outFound) *outFound = true;
+            return kOrder[i];
+        }
+    }
+    if (outFound) *outFound = false;
+    return USVK_FSR4_VARIANT_412_NAVI2;
+}
+
+void usvkEvaluateFsr4Variants(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkChoiceAvailability outAvail[USVK_FSR4_VARIANT_COUNT])
+{
+    if (!outAvail)
+        return;
+    bool bestFound = false;
+    const UsVkFsr4Variant best = usvkSelectBestFsr4Variant(caps, assets, &bestFound);
+    for (int i = 0; i < USVK_FSR4_VARIANT_COUNT; ++i) {
+        const char *reason = "";
+        bool ok = usvkCheckFsr4VariantSupport(caps, assets, (UsVkFsr4Variant)i, &reason);
+        bool rec = bestFound && ((UsVkFsr4Variant)i == best || i == USVK_FSR4_VARIANT_AUTO);
+        set_choice(&outAvail[i], ok, rec, reason);
+    }
+}
+
+bool usvkCheckXessVariantSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkXessVariant variant,
+    const char **outMissingReason)
+{
+    const char *reason = "";
+    bool ok = false;
+
+    if (variant == USVK_XESS_VARIANT_AUTO || variant == USVK_XESS_VARIANT_SPATIAL) {
+        ok = true;
+    } else if (variant == USVK_XESS_VARIANT_DP4A_UNET) {
+        if (!caps || !caps->supportsXessDp4a)
+            reason = "Needs FP16 + INT8 + DP4a";
+        else if (assets && !assets->hasXessQuality1)
+            reason = "Missing xess/xess-quality-1.xessvk model";
+        else
+            ok = true;
+    } else {
+        reason = "Unknown XeSS variant";
+    }
+
+    if (outMissingReason)
+        *outMissingReason = reason;
+    return ok;
+}
+
+UsVkXessVariant usvkSelectBestXessVariant(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets)
+{
+    if (usvkCheckXessVariantSupport(caps, assets, USVK_XESS_VARIANT_DP4A_UNET, NULL))
+        return USVK_XESS_VARIANT_DP4A_UNET;
+    return USVK_XESS_VARIANT_SPATIAL;
+}
+
+void usvkEvaluateXessVariants(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkChoiceAvailability outAvail[USVK_XESS_VARIANT_COUNT])
+{
+    if (!outAvail)
+        return;
+    const UsVkXessVariant best = usvkSelectBestXessVariant(caps, assets);
+    for (int i = 0; i < USVK_XESS_VARIANT_COUNT; ++i) {
+        const char *reason = "";
+        bool ok = usvkCheckXessVariantSupport(caps, assets, (UsVkXessVariant)i, &reason);
+        set_choice(&outAvail[i], ok, ((UsVkXessVariant)i == best || i == USVK_XESS_VARIANT_AUTO), reason);
+    }
+}
+
+bool usvkCheckDlssBackendSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkDlssBackend backend,
+    const char **outMissingReason)
+{
+    const char *reason = "";
+    bool ok = false;
+
+    switch (backend) {
+    case USVK_DLSS_BACKEND_AUTO:
+    case USVK_DLSS_BACKEND_SWIN_DFN:
+    case USVK_DLSS_BACKEND_FSR3_EMULATED:
+        ok = true;
+        break;
+    case USVK_DLSS_BACKEND_DLSS4_K:
+        if (assets && !assets->hasDlssWeightsK)
+            reason = "Missing dlss_models/dlss_k.bin weights";
+        else
+            ok = true;
+        break;
+    case USVK_DLSS_BACKEND_FSR4_EMULATED:
+        ok = usvkCheckFsr4VariantSupport(caps, assets, USVK_FSR4_VARIANT_AUTO, &reason);
+        break;
+    case USVK_DLSS_BACKEND_XESS_EMULATED:
+        ok = usvkCheckXessVariantSupport(caps, assets, USVK_XESS_VARIANT_DP4A_UNET, &reason);
+        break;
+    default:
+        reason = "Unknown DLSS backend";
+        break;
+    }
+
+    if (outMissingReason)
+        *outMissingReason = reason;
+    return ok;
+}
+
+UsVkDlssBackend usvkSelectBestDlssBackend(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets)
+{
+    if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_DLSS4_K, NULL) &&
+        (!assets || assets->hasDlssWeightsK))
+        return USVK_DLSS_BACKEND_DLSS4_K;
+    if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_FSR4_EMULATED, NULL))
+        return USVK_DLSS_BACKEND_FSR4_EMULATED;
+    if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_XESS_EMULATED, NULL))
+        return USVK_DLSS_BACKEND_XESS_EMULATED;
+    return USVK_DLSS_BACKEND_SWIN_DFN;
+}
+
+void usvkEvaluateDlssBackends(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkChoiceAvailability outAvail[USVK_DLSS_BACKEND_COUNT])
+{
+    if (!outAvail)
+        return;
+    const UsVkDlssBackend best = usvkSelectBestDlssBackend(caps, assets);
+    for (int i = 0; i < USVK_DLSS_BACKEND_COUNT; ++i) {
+        const char *reason = "";
+        bool ok = usvkCheckDlssBackendSupport(caps, assets, (UsVkDlssBackend)i, &reason);
+        set_choice(&outAvail[i], ok, ((UsVkDlssBackend)i == best || i == USVK_DLSS_BACKEND_AUTO), reason);
+    }
+}
+
+UsVkNrTier usvkSelectBestNrTier(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets)
+{
+    (void)assets;
+    if (caps && caps->supportsDlssNrCoopMatFp8)
+        return USVK_NR_TIER_COOPMAT_FP8;
+    if (caps && caps->supportsDlssNrCoopMatFp16)
+        return USVK_NR_TIER_COOPMAT_FP16;
+    return USVK_NR_TIER_WAVE32_SW;
+}
+
+void usvkEvaluateDlssNrOptions(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkChoiceAvailability outModeAvail[USVK_NR_MODE_COUNT],
+    UsVkChoiceAvailability outTierAvail[USVK_NR_TIER_COUNT])
+{
+    const UsVkNrTier bestTier = usvkSelectBestNrTier(caps, assets);
+    if (outModeAvail) {
+        set_choice(&outModeAvail[USVK_NR_OFF], true, false, "");
+        bool hasFull = !assets || assets->hasNrFullModel;
+        bool hasCompact = !assets || assets->hasNrCompactFp8Model;
+        set_choice(&outModeAvail[USVK_NR_AUTO],
+            caps && caps->supportsDlssNrWave32 && hasFull,
+            caps && caps->supportsDlssNrWave32 && hasFull,
+            !caps || !caps->supportsDlssNrWave32 ? "Needs FP16 shader compute" :
+            (!hasFull ? "Missing dlss_models/CC_SILVER_AARDWOLD.bin" : ""));
+        set_choice(&outModeAvail[USVK_NR_SMALL_FP8],
+            caps && caps->supportsDlssNrCoopMatFp8 && hasCompact,
+            false,
+            !caps || !caps->supportsDlssNrCoopMatFp8 ? "Needs FP8 Cooperative Matrix (RDNA4/RTX 50)" :
+            (!hasCompact ? "Missing dlss_models/CC_SMALL_FP8.bin" : ""));
+    }
+    if (outTierAvail) {
+        set_choice(&outTierAvail[USVK_NR_TIER_AUTO], true, true, "");
+        set_choice(&outTierAvail[USVK_NR_TIER_WAVE32_SW],
+            caps && caps->supportsDlssNrWave32, bestTier == USVK_NR_TIER_WAVE32_SW,
+            caps && caps->supportsDlssNrWave32 ? "" : "Needs shaderFloat16");
+        set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP16],
+            caps && caps->supportsDlssNrCoopMatFp16, bestTier == USVK_NR_TIER_COOPMAT_FP16,
+            caps && caps->supportsDlssNrCoopMatFp16 ? "" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
+        set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP8],
+            caps && caps->supportsDlssNrCoopMatFp8, bestTier == USVK_NR_TIER_COOPMAT_FP8,
+            caps && caps->supportsDlssNrCoopMatFp8 ? "" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");
+    }
+}
+
+UsVkScalerId usvkResolveAutoScaler(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets)
+{
+    if (usvkCheckFsr4VariantSupport(caps, assets, USVK_FSR4_VARIANT_AUTO, NULL))
+        return USVK_SCALER_FSR4;
+    if (caps && caps->vendorId == USVK_VENDOR_INTEL &&
+        usvkCheckXessVariantSupport(caps, assets, USVK_XESS_VARIANT_DP4A_UNET, NULL))
+        return USVK_SCALER_XESS;
+    if (!caps || caps->supportsFsr3)
+        return USVK_SCALER_FSR3;
+    return USVK_SCALER_SGSR2;
+}
+
+bool usvkCheckScalerSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    const char **outMissingReason)
+{
+    const char *reason = "";
+    bool ok = true;
+
+    switch (scaler) {
+    case USVK_SCALER_OFF:
+    case USVK_SCALER_SGSR2:
+    case USVK_SCALER_NIS:
+    case USVK_SCALER_AUTO:
+        ok = true;
+        break;
+    case USVK_SCALER_FSR3:
+        if (caps && !caps->supportsFsr3) {
+            ok = false;
+            reason = "Needs FP16 + Int16 + storage image extended formats";
+        }
+        break;
+    case USVK_SCALER_FSR4:
+        ok = usvkCheckFsr4VariantSupport(caps, assets, USVK_FSR4_VARIANT_AUTO, &reason);
+        break;
+    case USVK_SCALER_XESS:
+        ok = true; /* Spatial XeSS fallback always runs even without DP4a U-Net */
+        if (!usvkCheckXessVariantSupport(caps, assets, USVK_XESS_VARIANT_DP4A_UNET, &reason))
+            reason = ""; /* DP4a detail shown inside xess_variant sub-option */
+        break;
+    case USVK_SCALER_DLSS:
+        ok = true;
+        break;
+    default:
+        ok = false;
+        reason = "Unknown scaler";
+        break;
+    }
+
+    if (outMissingReason)
+        *outMissingReason = reason;
+    return ok;
+}
+
+void usvkEvaluateScalers(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkChoiceAvailability outAvail[USVK_SCALER_COUNT])
+{
+    if (!outAvail)
+        return;
+    const UsVkScalerId autoBest = usvkResolveAutoScaler(caps, assets);
+    for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
+        const char *reason = "";
+        bool ok = usvkCheckScalerSupport(caps, assets, (UsVkScalerId)i, &reason);
+        set_choice(&outAvail[i], ok, ((UsVkScalerId)i == autoBest || i == USVK_SCALER_AUTO), reason);
+    }
+}
