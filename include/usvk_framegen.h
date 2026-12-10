@@ -1,0 +1,243 @@
+/*
+ * Copyright (C) 2026 Q2RTX contributors
+ * SPDX-License-Identifier: MIT
+ *
+ * AMD FidelityFX Frame Generation 3.1.6 Vulkan API and swapchain
+ * pacing / multi-frame presentation planning helpers.
+ */
+
+#ifndef USVK_FRAMEGEN_H
+#define USVK_FRAMEGEN_H
+
+#include "usvk_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct UsVkFrameGenContext UsVkFrameGenContext;
+
+typedef enum UsVkFrameGenTransferFunction {
+    USVK_FRAMEGEN_TRANSFER_SRGB = 0,
+    USVK_FRAMEGEN_TRANSFER_GAMMA22 = 1,
+    USVK_FRAMEGEN_TRANSFER_PQ = 2,
+    USVK_FRAMEGEN_TRANSFER_SCRGB = 3
+} UsVkFrameGenTransferFunction;
+
+enum {
+    USVK_FRAMEGEN_FLAG_ASYNC_WORKLOAD = 1u << 0
+};
+
+typedef struct UsVkFrameGenImage {
+    VkImage image;
+    VkFormat format;
+    uint32_t width;
+    uint32_t height;
+    VkImageLayout layout;
+    VkImageUsageFlags usage;
+} UsVkFrameGenImage;
+
+typedef struct UsVkFrameGenCreateInfo {
+    VkPhysicalDevice physicalDevice;
+    VkDevice device;
+    uint32_t maxRenderWidth;
+    uint32_t maxRenderHeight;
+    uint32_t displayWidth;
+    uint32_t displayHeight;
+    VkFormat colorFormat;
+    uint32_t flags;
+} UsVkFrameGenCreateInfo;
+
+typedef struct UsVkFrameGenPrepareDesc {
+    VkCommandBuffer commandBuffer;
+    uint64_t frameIndex;
+    uint32_t renderWidth;
+    uint32_t renderHeight;
+    float jitterOffsetX;
+    float jitterOffsetY;
+    float motionVectorScaleX;
+    float motionVectorScaleY;
+    float frameTimeMilliseconds;
+    float cameraNear;
+    float cameraFar;
+    float viewSpaceToMeters;
+    float cameraVerticalFovRadians;
+    float cameraPosition[3];
+    float cameraUp[3];
+    float cameraRight[3];
+    float cameraForward[3];
+    UsVkFrameGenTransferFunction transferFunction;
+    float minLuminance;
+    float maxLuminance;
+    bool reset;
+    UsVkFrameGenImage color;
+    UsVkFrameGenImage depth;
+    UsVkFrameGenImage motionVectors;
+} UsVkFrameGenPrepareDesc;
+
+typedef struct UsVkFrameGenDispatchDesc {
+    VkCommandBuffer commandBuffer;
+    uint64_t frameIndex;
+    uint32_t displayWidth;
+    uint32_t displayHeight;
+    uint32_t interpolationX;
+    uint32_t interpolationY;
+    uint32_t interpolationWidth;
+    uint32_t interpolationHeight;
+    float frameTimeMilliseconds;
+    float cameraNear;
+    float cameraFar;
+    float viewSpaceToMeters;
+    float cameraVerticalFovRadians;
+    UsVkFrameGenTransferFunction transferFunction;
+    float minLuminance;
+    float maxLuminance;
+    bool reset;
+    UsVkFrameGenImage color;
+    UsVkFrameGenImage output;
+    UsVkFrameGenImage distortionField;
+} UsVkFrameGenDispatchDesc;
+
+UsVkResult usvkFrameGenCreate(
+    const UsVkFrameGenCreateInfo *info,
+    UsVkFrameGenContext **outContext);
+
+UsVkResult usvkFrameGenPrepare(
+    UsVkFrameGenContext *context,
+    const UsVkFrameGenPrepareDesc *desc);
+
+UsVkResult usvkFrameGenDispatch(
+    UsVkFrameGenContext *context,
+    const UsVkFrameGenDispatchDesc *desc);
+
+UsVkResult usvkFrameGenRetireFrame(
+    UsVkFrameGenContext *context,
+    uint64_t completedFrameIndex);
+
+UsVkResult usvkFrameGenGetMemoryUsage(
+    const UsVkFrameGenContext *context,
+    uint64_t *outTotalBytes,
+    uint64_t *outAliasableBytes);
+
+void usvkFrameGenDestroy(UsVkFrameGenContext *context);
+
+/* Swapchain pacing and presentation planning policy helpers */
+#define USVK_FRAMEGEN_MAX_SLOTS 6u
+
+typedef enum UsVkFrameGenSyncPolicy {
+    USVK_FRAMEGEN_SYNC_STRICT_FIFO = 0,
+    USVK_FRAMEGEN_SYNC_RELAXED_FIFO = 1
+} UsVkFrameGenSyncPolicy;
+
+typedef VkResult (*UsVkFrameGenAcquireImageFn)(
+    void *userData, VkSemaphore signalSemaphore, uint32_t *outImageIndex);
+
+typedef struct UsVkFrameGenAcquiredPair {
+    uint32_t generatedImageIndex;
+    uint32_t realImageIndex;
+    VkSemaphore generatedAvailableSemaphore;
+    VkSemaphore realAvailableSemaphore;
+    VkResult generatedAcquireResult;
+    VkResult realAcquireResult;
+    bool generatedImageAcquired;
+    bool realImageAcquired;
+    bool paired;
+} UsVkFrameGenAcquiredPair;
+
+typedef struct UsVkFrameGenPresentSlot {
+    uint32_t imageIndex;
+    VkSemaphore imageAvailableSemaphore;
+    bool useInterpolatedScene;
+} UsVkFrameGenPresentSlot;
+
+typedef struct UsVkFrameGenPresentPlan {
+    UsVkFrameGenPresentSlot slots[2];
+    uint32_t slotCount;
+} UsVkFrameGenPresentPlan;
+
+typedef struct UsVkFrameGenMultiPresentPlan {
+    UsVkFrameGenPresentSlot slots[USVK_FRAMEGEN_MAX_SLOTS];
+    float interpolationPhases[USVK_FRAMEGEN_MAX_SLOTS];
+    uint32_t slotCount;
+    uint32_t multiplier;
+} UsVkFrameGenMultiPresentPlan;
+
+VkPresentModeKHR usvkFrameGenSelectPresentModeEx(
+    bool frameGenerationEnabled,
+    bool vsyncEnabled,
+    UsVkFrameGenSyncPolicy syncPolicy,
+    const VkPresentModeKHR *availableModes,
+    uint32_t availableModeCount);
+
+VkPresentModeKHR usvkFrameGenSelectPresentMode(
+    bool frameGenerationEnabled,
+    bool vsyncEnabled,
+    const VkPresentModeKHR *availableModes,
+    uint32_t availableModeCount);
+
+uint32_t usvkFrameGenRequiredImageCount(
+    uint32_t minImageCount,
+    bool frameGenerationEnabled);
+
+uint32_t usvkFrameGenRequestedImageCount(
+    uint32_t minImageCount,
+    uint32_t maxImageCount,
+    bool frameGenerationEnabled);
+
+bool usvkFrameGenValidateAcquiredPair(
+    uint32_t generatedImageIndex,
+    uint32_t realImageIndex,
+    uint32_t swapchainImageCount);
+
+VkResult usvkFrameGenAcquirePair(
+    UsVkFrameGenAcquireImageFn acquireImage,
+    void *userData,
+    VkSemaphore generatedAvailableSemaphore,
+    VkSemaphore realAvailableSemaphore,
+    uint32_t swapchainImageCount,
+    UsVkFrameGenAcquiredPair *outPair);
+
+bool usvkFrameGenBuildPresentPlan(
+    const UsVkFrameGenAcquiredPair *acquiredPair,
+    bool interpolationDispatched,
+    bool reset,
+    UsVkFrameGenPresentPlan *outPlan);
+
+bool usvkFrameGenShouldPresentGenerated(
+    bool interpolationDispatched,
+    bool reset);
+
+bool usvkFrameGenTransitionNeedsQuiescence(
+    bool wasActive,
+    bool isActive);
+
+size_t usvkFrameGenRenderFinishedSemaphoreIndex(
+    uint32_t imageIndex,
+    uint32_t gpuIndex,
+    uint32_t deviceCount);
+
+uint32_t usvkFrameGenRequiredImageCountMulti(
+    uint32_t minImageCount,
+    uint32_t multiplier,
+    bool frameGenerationEnabled);
+
+uint32_t usvkFrameGenRequestedImageCountMulti(
+    uint32_t minImageCount,
+    uint32_t maxImageCount,
+    uint32_t multiplier,
+    bool frameGenerationEnabled);
+
+bool usvkFrameGenBuildMultiPresentPlan(
+    uint32_t multiplier,
+    const uint32_t *acquiredImageIndices,
+    const VkSemaphore *acquiredSemaphores,
+    uint32_t acquiredCount,
+    bool interpolationDispatched,
+    bool reset,
+    UsVkFrameGenMultiPresentPlan *outPlan);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* USVK_FRAMEGEN_H */

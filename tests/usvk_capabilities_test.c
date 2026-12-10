@@ -1,0 +1,102 @@
+/*
+ * Copyright (C) 2026 Q2RTX contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "usvk_capabilities.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failures = 0;
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #expr); \
+        ++failures; \
+    } \
+} while (0)
+
+static UsVkGpuCapabilities make_base_caps(bool int8, bool deriv, bool coopMat, bool fp8cm, bool cm2)
+{
+    UsVkGpuCapabilities c;
+    memset(&c, 0, sizeof(c));
+    c.vendorId = USVK_VENDOR_AMD;
+    c.supportsFp16 = true;
+    c.supportsInt16 = true;
+    c.supportsDot4 = true;
+    c.supportsInt8 = int8;
+    c.supportsComputeDerivatives = deriv;
+    c.supportsStorageImageExtendedFormats = true;
+    c.supportsStorageImageWriteWithoutFormat = true;
+    c.supports16BitStorageBuffer = true;
+    c.supportsVariablePointers = true;
+    c.supportsVariablePointersStorageBuffer = true;
+    c.supportsVulkanMemoryModel = true;
+    c.supportsVulkanMemoryModelDeviceScope = true;
+    c.supportsCooperativeMatrix = coopMat;
+    c.supportsFloat8 = fp8cm;
+    c.supportsFloat8CooperativeMatrix = fp8cm;
+    c.supportsCooperativeMatrix2 = cm2;
+    c.supportsCooperativeMatrixConversions = cm2;
+
+    c.supportsFsr3 = true;
+    c.supportsFsr4Navi2 = true;
+    c.supportsFsr4Lite = deriv;
+    c.supportsFsr4Rdna3 = int8 && deriv;
+    c.supportsFsr4Fp8 = int8 && coopMat && fp8cm && cm2;
+    c.supportsXessDp4a = int8;
+    c.supportsDlssNrWave32 = true;
+    c.supportsDlssNrCoopMatFp16 = coopMat;
+    c.supportsDlssNrCoopMatFp8 = coopMat && fp8cm && cm2;
+    return c;
+}
+
+int main(void)
+{
+    /* RDNA2 Navi2 RX 6800M: FP16 + INT8 + DP4a + deriv, no WMMA/FP8 */
+    UsVkGpuCapabilities rdna2 = make_base_caps(true, true, false, false, false);
+    bool found = false;
+    UsVkFsr4Variant best2 = usvkSelectBestFsr4Variant(&rdna2, NULL, &found);
+    CHECK(found && best2 == USVK_FSR4_VARIANT_412_RDNA3);
+
+    /* RDNA2 without int8 falls back to Navi2 i8_2 */
+    UsVkGpuCapabilities navi2 = make_base_caps(false, true, false, false, false);
+    CHECK(usvkSelectBestFsr4Variant(&navi2, NULL, &found) == USVK_FSR4_VARIANT_412_NAVI2 && found);
+    CHECK(!usvkCheckFsr4VariantSupport(&navi2, NULL, USVK_FSR4_VARIANT_412_FP8, NULL));
+
+    /* RDNA4 FP8 R9700 */
+    UsVkGpuCapabilities rdna4 = make_base_caps(true, true, true, true, true);
+    CHECK(usvkSelectBestFsr4Variant(&rdna4, NULL, &found) == USVK_FSR4_VARIANT_412_FP8 && found);
+    CHECK(usvkSelectBestNrTier(&rdna4, NULL) == USVK_NR_TIER_COOPMAT_FP8);
+
+    /* Asset gating disables missing variants */
+    UsVkInstalledAssets assets;
+    memset(&assets, 0, sizeof(assets));
+    assets.hasFsr4Navi2 = true;
+    assets.hasFsr4Lite = true;
+    assets.fsr4VariantMask = (1u << USVK_FSR4_VARIANT_412_NAVI2) | (1u << USVK_FSR4_VARIANT_412_LITE);
+    assets.hasXessQuality1 = true;
+
+    CHECK(usvkSelectBestFsr4Variant(&rdna4, &assets, &found) == USVK_FSR4_VARIANT_412_NAVI2);
+    CHECK(usvkSelectBestXessVariant(&rdna4, &assets) == USVK_XESS_VARIANT_DP4A_UNET);
+    CHECK(usvkSelectBestDlssBackend(&rdna4, &assets) == USVK_DLSS_BACKEND_FSR4_EMULATED);
+    CHECK(usvkResolveAutoScaler(&rdna4, &assets) == USVK_SCALER_FSR4);
+
+    /* Device intersection disables float8 if extension not passed to vkCreateDevice */
+    VkDeviceCreateInfo dci;
+    memset(&dci, 0, sizeof(dci));
+    dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    UsVkGpuCapabilities effective;
+    usvkIntersectEnabledCapabilities(&rdna4, &dci, &effective);
+    CHECK(!effective.supportsFsr4Fp8);
+    CHECK(!effective.supportsFsr4Navi2);
+
+    UsVkChoiceAvailability fsr4Avail[USVK_FSR4_VARIANT_COUNT];
+    usvkEvaluateFsr4Variants(&rdna4, &assets, fsr4Avail);
+    CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_NAVI2].available);
+    CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_FP8].disabled);
+    CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_FP8].reason[0] != '\0');
+
+    return failures == 0 ? 0 : 1;
+}

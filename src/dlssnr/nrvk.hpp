@@ -20,7 +20,7 @@
 #if NR_INT4
 #include "nr_build_cfg.hpp"
 #endif
-#include "ffx_vk_memory_utils.h"
+#include "internal/usvk_backend_common.h"
 #include <vulkan/vulkan.h>
 #include "nr_pipeline_binary.hpp"
 

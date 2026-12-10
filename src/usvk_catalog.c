@@ -1,0 +1,538 @@
+/*
+ * Copyright (C) 2026 Q2RTX contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "usvk_catalog.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static bool str_case_eq(const char *a, const char *b)
+{
+    if (!a || !b)
+        return false;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
+            return false;
+        ++a;
+        ++b;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static const char *option_value_to_key(const UsVkOptionDescriptor *o, int value)
+{
+    if (!o || !o->choices || o->choiceCount == 0)
+        return NULL;
+    for (size_t i = 0; i < o->choiceCount; ++i) {
+        if (o->choices[i].value == value)
+            return o->choices[i].key;
+    }
+    for (size_t i = 0; i < o->choiceCount; ++i) {
+        if (o->choices[i].value == (int)o->defaultValue)
+            return o->choices[i].key;
+    }
+    return o->choices[0].key;
+}
+
+static int option_key_to_value(const UsVkOptionDescriptor *o, const char *str)
+{
+    if (!o || !o->choices || o->choiceCount == 0)
+        return 0;
+    if (!str || !str[0])
+        return (int)o->defaultValue;
+    for (size_t i = 0; i < o->choiceCount; ++i) {
+        if (o->choices[i].key && str_case_eq(str, o->choices[i].key))
+            return o->choices[i].value;
+    }
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0') {
+        for (size_t i = 0; i < o->choiceCount; ++i) {
+            if (o->choices[i].value == (int)parsed)
+                return o->choices[i].value;
+        }
+    }
+    return (int)o->defaultValue;
+}
+
+const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
+{
+    static const unsigned kAllTemporalOptions =
+        (1u << USVK_OPTION_QUALITY) |
+        (1u << USVK_OPTION_SHARPNESS);
+    static const unsigned kFsr3Options =
+        kAllTemporalOptions |
+        (1u << USVK_OPTION_REACTIVE_MASK);
+    static const unsigned kFsr4Options =
+        kAllTemporalOptions |
+        (1u << USVK_OPTION_FSR4_VARIANT) |
+        (1u << USVK_OPTION_REACTIVE_MASK);
+    static const unsigned kXessOptions =
+        kAllTemporalOptions |
+        (1u << USVK_OPTION_XESS_VARIANT);
+    static const unsigned kDlssOptions =
+        kAllTemporalOptions |
+        (1u << USVK_OPTION_DLSS_BACKEND) |
+        (1u << USVK_OPTION_DLSS_PRESET);
+    static const unsigned kSpatialOptions =
+        (1u << USVK_OPTION_QUALITY) |
+        (1u << USVK_OPTION_SHARPNESS);
+
+    static const UsVkScalerDescriptor kDescs[USVK_SCALER_COUNT] = {
+        {
+            USVK_SCALER_OFF, "off", "Off (Native)", "Off", "Native",
+            "Disable super-resolution upscaling.",
+            USVK_FAMILY_OFF, 0u, 0u
+        },
+        {
+            USVK_SCALER_FSR3, "fsr3", "AMD FSR 3.1.6 (SDK 2.4.0)", "FSR 3.1.6", "AMD",
+            "Temporal analytical upscaler with Lanczos/RCAS sharpening and reactive mask support.",
+            USVK_FAMILY_TEMPORAL_SPATIAL,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_REACTIVE_MASK | USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kFsr3Options
+        },
+        {
+            USVK_SCALER_FSR4, "fsr4", "AMD FSR 4.1.2 (Neural INT8 / FP8)", "FSR 4.1.2", "AMD",
+            "Neural temporal super resolution supporting RDNA2 INT8, Lite INT8, RDNA3 WMMA/INT8, and RDNA4 FP8.",
+            USVK_FAMILY_TEMPORAL_AI,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_REACTIVE_MASK | USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kFsr4Options
+        },
+        {
+            USVK_SCALER_XESS, "xess", "Intel XeSS 2.0.2 (DP4a U-Net / Spatial)", "XeSS 2.0.2", "Intel",
+            "Intel XeSS 2.0.2 DP4a U-Net temporal AI upscaler with cross-vendor spatial fallback.",
+            USVK_FAMILY_TEMPORAL_AI,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kXessOptions
+        },
+        {
+            USVK_SCALER_DLSS, "dlss", "NVIDIA DLSS 4.5 (Cross-Vendor Vulkan)", "DLSS 4.5", "NVIDIA",
+            "Cross-vendor Swin Transformer / DFN neural reconstruction or hardware-emulated DLSS pipeline.",
+            USVK_FAMILY_TEMPORAL_AI,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kDlssOptions
+        },
+        {
+            USVK_SCALER_SGSR2, "sgsr2", "Qualcomm SGSR 2 (Temporal)", "SGSR 2", "Qualcomm",
+            "Lightweight 2-pass temporal super-resolution compute pipeline.",
+            USVK_FAMILY_TEMPORAL_SPATIAL,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kSpatialOptions
+        },
+        {
+            USVK_SCALER_NIS, "nis", "NVIDIA Image Scaling v1.0.3 (Spatial)", "NIS 1.0.3", "NVIDIA",
+            "Fast single-pass spatial directional scaler and adaptive sharpener.",
+            USVK_FAMILY_SPATIAL,
+            USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kSpatialOptions
+        },
+        {
+            USVK_SCALER_AUTO, "auto", "Automatic (Best For GPU)", "Auto", "Universal",
+            "Automatically select the best supported upscaler and variant for this GPU and installed assets.",
+            USVK_FAMILY_AUTO,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_REACTIVE_MASK | USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kFsr4Options
+        }
+    };
+
+    if ((int)id < 0 || id >= USVK_SCALER_COUNT)
+        return NULL;
+    return &kDescs[id];
+}
+
+const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
+{
+    static const UsVkChoiceItem kQualityChoices[] = {
+        { "Native AA (1.0x)", USVK_QUALITY_NATIVE_AA, "native" },
+        { "Quality (1.5x)", USVK_QUALITY_QUALITY, "quality" },
+        { "Balanced (1.7x)", USVK_QUALITY_BALANCED, "balanced" },
+        { "Performance (2.0x)", USVK_QUALITY_PERFORMANCE, "performance" },
+        { "Ultra Performance (3.0x)", USVK_QUALITY_ULTRA_PERFORMANCE, "ultra_performance" },
+        { "Custom Scale", USVK_QUALITY_CUSTOM, "custom" }
+    };
+    static const UsVkChoiceItem kFsr4Variants[] = {
+        { "Auto (Best For GPU)", USVK_FSR4_VARIANT_AUTO, "auto" },
+        { "4.1.2 RDNA2 INT8 (Navi2)", USVK_FSR4_VARIANT_412_NAVI2, "412_i8_2" },
+        { "4.1.2 Lite INT8 (12-Pass)", USVK_FSR4_VARIANT_412_LITE, "412_lite_i8" },
+        { "4.1.2 RDNA3 WMMA/INT8", USVK_FSR4_VARIANT_412_RDNA3, "412_i8" },
+        { "4.1.2 RDNA4 FP8 (WMMA)", USVK_FSR4_VARIANT_412_FP8, "412_fp8" }
+    };
+    static const UsVkChoiceItem kXessVariants[] = {
+        { "Auto (Best Available)", USVK_XESS_VARIANT_AUTO, "auto" },
+        { "DP4a U-Net (Quality 540p-1080p)", USVK_XESS_VARIANT_DP4A_UNET, "dp4a_unet" },
+        { "Spatial Prototype", USVK_XESS_VARIANT_SPATIAL, "spatial" }
+    };
+    static const UsVkChoiceItem kDlssBackends[] = {
+        { "Auto (Best Available)", USVK_DLSS_BACKEND_AUTO, "auto" },
+        { "DLSS 4 Transformer K", USVK_DLSS_BACKEND_DLSS4_K, "dlss4_k" },
+        { "FSR 4.1.2 Emulated", USVK_DLSS_BACKEND_FSR4_EMULATED, "fsr4_emu" },
+        { "XeSS DP4a Emulated", USVK_DLSS_BACKEND_XESS_EMULATED, "xess_emu" },
+        { "FSR 3.1.6 Emulated", USVK_DLSS_BACKEND_FSR3_EMULATED, "fsr3_emu" },
+        { "Swin + DFN Spatial", USVK_DLSS_BACKEND_SWIN_DFN, "swin_dfn" }
+    };
+    static const UsVkChoiceItem kDlssPresets[] = {
+        { "Auto", USVK_DLSS_PRESET_AUTO, "auto" },
+        { "CNN Balanced", USVK_DLSS_PRESET_CNN_BALANCED, "cnn_balanced" },
+        { "Transformer K", USVK_DLSS_PRESET_TRANSFORMER_K, "transformer_k" },
+        { "Transformer Sharp", USVK_DLSS_PRESET_TRANSFORMER_SHARP, "transformer_sharp" }
+    };
+    static const UsVkChoiceItem kBoolChoices[] = {
+        { "Off", 0, "off" },
+        { "On", 1, "on" }
+    };
+
+    static const UsVkOptionDescriptor kOptions[USVK_OPTION_COUNT] = {
+        {
+            USVK_OPTION_QUALITY, "quality", "quality preset",
+            "Internal rendering resolution scaling preset.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_QUALITY_QUALITY, 0.0f,
+            (float)(USVK_QUALITY_COUNT - 1), 1.0f, kQualityChoices,
+            sizeof(kQualityChoices) / sizeof(kQualityChoices[0])
+        },
+        {
+            USVK_OPTION_SHARPNESS, "sharpness", "sharpness",
+            "Post-upscale sharpening strength (0.0 to 1.0).",
+            USVK_OPTION_TYPE_RANGE, 0.25f, 0.0f, 1.0f, 0.05f, NULL, 0u
+        },
+        {
+            USVK_OPTION_FSR4_VARIANT, "fsr4_variant", "FSR 4 model variant",
+            "Select FSR 4.1.2 neural model variant or Auto capability selection.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_FSR4_VARIANT_AUTO, 0.0f,
+            (float)(USVK_FSR4_VARIANT_COUNT - 1), 1.0f, kFsr4Variants,
+            sizeof(kFsr4Variants) / sizeof(kFsr4Variants[0])
+        },
+        {
+            USVK_OPTION_XESS_VARIANT, "xess_variant", "XeSS backend",
+            "Select XeSS DP4a U-Net model or spatial reconstruction.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_XESS_VARIANT_AUTO, 0.0f,
+            (float)(USVK_XESS_VARIANT_COUNT - 1), 1.0f, kXessVariants,
+            sizeof(kXessVariants) / sizeof(kXessVariants[0])
+        },
+        {
+            USVK_OPTION_DLSS_BACKEND, "dlss_backend", "DLSS backend",
+            "Select DLSS reconstruction or cross-vendor backend emulation.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_DLSS_BACKEND_AUTO, 0.0f,
+            (float)(USVK_DLSS_BACKEND_COUNT - 1), 1.0f, kDlssBackends,
+            sizeof(kDlssBackends) / sizeof(kDlssBackends[0])
+        },
+        {
+            USVK_OPTION_DLSS_PRESET, "dlss_preset", "DLSS preset",
+            "Transformer / CNN quality preset for DLSS.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_DLSS_PRESET_AUTO, 0.0f,
+            (float)(USVK_DLSS_PRESET_COUNT - 1), 1.0f, kDlssPresets,
+            sizeof(kDlssPresets) / sizeof(kDlssPresets[0])
+        },
+        {
+            USVK_OPTION_REACTIVE_MASK, "reactive_mask", "reactive mask",
+            "Supply particles/alpha reactive mask to reduce temporal ghosting.",
+            USVK_OPTION_TYPE_BOOL, 1.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
+        }
+    };
+
+    if ((int)id < 0 || id >= USVK_OPTION_COUNT)
+        return NULL;
+    return &kOptions[id];
+}
+
+const char *usvkScalerGetKey(UsVkScalerId id)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(id);
+    return d ? d->key : "off";
+}
+
+UsVkScalerId usvkScalerGetIdByKey(const char *str)
+{
+    if (!str || !str[0])
+        return USVK_SCALER_OFF;
+
+    for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
+        const UsVkScalerDescriptor *d = usvkScalerGetDescriptor((UsVkScalerId)i);
+        if (d && str_case_eq(str, d->key))
+            return d->id;
+    }
+
+    if (str_case_eq(str, "none") || str_case_eq(str, "native") ||
+        str_case_eq(str, "disabled"))
+        return USVK_SCALER_OFF;
+    if (str_case_eq(str, "fsr") || str_case_eq(str, "fsr31") ||
+        str_case_eq(str, "fsr315") || str_case_eq(str, "fsr316") ||
+        str_case_eq(str, "fsr3_1_6") || str_case_eq(str, "fsr3_1_5"))
+        return USVK_SCALER_FSR3;
+    if (str_case_eq(str, "fsr412") || str_case_eq(str, "fsr4_neural") ||
+        str_case_eq(str, "fsr4_1_2"))
+        return USVK_SCALER_FSR4;
+    if (str_case_eq(str, "intel_xess") || str_case_eq(str, "xess2"))
+        return USVK_SCALER_XESS;
+    if (str_case_eq(str, "nvidia_dlss") || str_case_eq(str, "d4r") ||
+        str_case_eq(str, "dlss4") || str_case_eq(str, "dlss45"))
+        return USVK_SCALER_DLSS;
+    if (str_case_eq(str, "qualcomm_sgsr2"))
+        return USVK_SCALER_SGSR2;
+    if (str_case_eq(str, "nvidia_nis"))
+        return USVK_SCALER_NIS;
+    if (str_case_eq(str, "unified"))
+        return USVK_SCALER_AUTO;
+
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0' && parsed >= 0 && parsed < USVK_SCALER_COUNT)
+        return (UsVkScalerId)parsed;
+    return USVK_SCALER_OFF;
+}
+
+bool usvkScalerHasOption(UsVkScalerId id, UsVkScalerOptionId option)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(id);
+    if (!d || (int)option < 0 || option >= USVK_OPTION_COUNT)
+        return false;
+    return (d->optionMask & (1u << (unsigned)option)) != 0u;
+}
+
+bool usvkScalerOptionVisible(UsVkScalerId id, UsVkScalerOptionId option)
+{
+    return id != USVK_SCALER_OFF && usvkScalerHasOption(id, option);
+}
+
+bool usvkScalerOptionValueValid(UsVkScalerId id, UsVkScalerOptionId option, float value)
+{
+    const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(option);
+    if (!o || !usvkScalerHasOption(id, option) || !isfinite(value) ||
+        value < o->minimum || value > o->maximum)
+        return false;
+    if (o->type == USVK_OPTION_TYPE_RANGE)
+        return true;
+    for (size_t i = 0; i < o->choiceCount; ++i) {
+        if (value == (float)o->choices[i].value)
+            return true;
+    }
+    return false;
+}
+
+bool usvkScalerOptionConfigurable(UsVkScalerId id, UsVkScalerOptionId option, unsigned readyMask)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(id);
+    if (!d || (readyMask & (1u << (unsigned)id)) == 0u)
+        return false;
+    return usvkScalerOptionVisible(id, option);
+}
+
+const char *usvkScalerOptionValueToKey(UsVkScalerOptionId option, int value)
+{
+    return option_value_to_key(usvkScalerOptionGetDescriptor(option), value);
+}
+
+int usvkScalerOptionKeyToValue(UsVkScalerOptionId option, const char *str)
+{
+    if (option == USVK_OPTION_FSR4_VARIANT && str) {
+        if (str_case_eq(str, "navi2") || str_case_eq(str, "rdna2") ||
+            str_case_eq(str, "i8_2") || str_case_eq(str, "412_navi2"))
+            return USVK_FSR4_VARIANT_412_NAVI2;
+        if (str_case_eq(str, "lite") || str_case_eq(str, "lite_i8") ||
+            str_case_eq(str, "412_lite"))
+            return USVK_FSR4_VARIANT_412_LITE;
+        if (str_case_eq(str, "rdna3") || str_case_eq(str, "i8") ||
+            str_case_eq(str, "412_rdna3"))
+            return USVK_FSR4_VARIANT_412_RDNA3;
+        if (str_case_eq(str, "fp8") || str_case_eq(str, "rdna4") ||
+            str_case_eq(str, "navi4") || str_case_eq(str, "412_fp8"))
+            return USVK_FSR4_VARIANT_412_FP8;
+    }
+    return option_key_to_value(usvkScalerOptionGetDescriptor(option), str);
+}
+
+float usvkQualityPresetGetUpscaleFactor(UsVkQualityPreset quality)
+{
+    switch (quality) {
+    case USVK_QUALITY_NATIVE_AA:         return 1.0f;
+    case USVK_QUALITY_QUALITY:           return 1.5f;
+    case USVK_QUALITY_BALANCED:          return 1.7f;
+    case USVK_QUALITY_PERFORMANCE:       return 2.0f;
+    case USVK_QUALITY_ULTRA_PERFORMANCE: return 3.0f;
+    case USVK_QUALITY_CUSTOM:            return 1.5f;
+    default:                             return 1.5f;
+    }
+}
+
+float usvkQualityPresetGetDefaultMipBias(UsVkQualityPreset quality)
+{
+    float factor = usvkQualityPresetGetUpscaleFactor(quality);
+    if (factor <= 1.0f)
+        return 0.0f;
+    return -log2f(factor) - 1.0f;
+}
+
+const char *usvkQualityPresetGetKey(UsVkQualityPreset quality)
+{
+    return usvkScalerOptionValueToKey(USVK_OPTION_QUALITY, (int)quality);
+}
+
+UsVkQualityPreset usvkQualityPresetFromKey(const char *str)
+{
+    if (str && (str_case_eq(str, "nativeaa") || str_case_eq(str, "dlaa")))
+        return USVK_QUALITY_NATIVE_AA;
+    if (str && (str_case_eq(str, "ultraperf") || str_case_eq(str, "ultra")))
+        return USVK_QUALITY_ULTRA_PERFORMANCE;
+    if (str && str_case_eq(str, "drs"))
+        return USVK_QUALITY_CUSTOM;
+    return (UsVkQualityPreset)usvkScalerOptionKeyToValue(USVK_OPTION_QUALITY, str);
+}
+
+const UsVkNrDescriptor *usvkNrGetDescriptor(UsVkNrModeId id)
+{
+    static const unsigned kAllNrOptions =
+        (1u << USVK_NR_OPTION_SCALE) |
+        (1u << USVK_NR_OPTION_INTENSITY) |
+        (1u << USVK_NR_OPTION_STYLE) |
+        (1u << USVK_NR_OPTION_TEMPORAL) |
+        (1u << USVK_NR_OPTION_TIER);
+
+    static const UsVkNrDescriptor kModes[USVK_NR_MODE_COUNT] = {
+        { USVK_NR_OFF, "off", "Off", "Disable DLSS 5 Neural Rendering post-processing.", 0u },
+        { USVK_NR_AUTO, "auto", "Silver Aardwold / Auto", "Card-agnostic DLSS 5 NR (CoopMat FP8, CoopMat FP16, or Wave32 Software MMA).", kAllNrOptions },
+        { USVK_NR_SMALL_FP8, "small_fp8", "Small FP8 (Hardware FP8)", "Lightweight FP8 model pack (requires hardware FP8 cooperative matrix).", kAllNrOptions }
+    };
+
+    if ((int)id < 0 || id >= USVK_NR_MODE_COUNT)
+        return NULL;
+    return &kModes[id];
+}
+
+const UsVkOptionDescriptor *usvkNrOptionGetDescriptor(UsVkNrOptionId id)
+{
+    static const UsVkChoiceItem kStyles[] = {
+        { "Default", USVK_NR_STYLE_DEFAULT, "default" },
+        { "Natural", USVK_NR_STYLE_NATURAL, "natural" },
+        { "Cinematic", USVK_NR_STYLE_CINEMATIC, "cinematic" }
+    };
+    static const UsVkChoiceItem kBoolChoices[] = {
+        { "Off", 0, "off" },
+        { "On", 1, "on" }
+    };
+    static const UsVkChoiceItem kTiers[] = {
+        { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
+        { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
+        { "CoopMat FP16 (RDNA3 / RTX / Arc)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
+        { "CoopMat FP8 (RDNA4 / RTX 50)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
+    };
+
+    static const UsVkOptionDescriptor kOptions[USVK_NR_OPTION_COUNT] = {
+        {
+            USVK_NR_OPTION_SCALE, "scale", "model scale (0=auto)",
+            "Internal neural working scale (0 = auto: 0.50 Wave32 / 1.00 CoopMat; manual 0.25..1.00).",
+            USVK_OPTION_TYPE_RANGE, 0.0f, 0.0f, 1.0f, 0.05f, NULL, 0u
+        },
+        {
+            USVK_NR_OPTION_INTENSITY, "intensity", "intensity",
+            "Blend strength between scene color and neural rendering output.",
+            USVK_OPTION_TYPE_RANGE, 1.0f, 0.0f, 1.0f, 0.05f, NULL, 0u
+        },
+        {
+            USVK_NR_OPTION_STYLE, "style", "style",
+            "Neural color and look preset: Default, Natural, or Cinematic.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_NR_STYLE_DEFAULT, 0.0f,
+            (float)(USVK_NR_STYLE_COUNT - 1), 1.0f, kStyles, 3u
+        },
+        {
+            USVK_NR_OPTION_TEMPORAL, "temporal", "temporal motion",
+            "Reuse previous frame features using motion vectors for temporal stability.",
+            USVK_OPTION_TYPE_BOOL, 1.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
+        },
+        {
+            USVK_NR_OPTION_TIER, "tier", "compute tier",
+            "Execution tier: Auto picks FP8 CoopMat, FP16 CoopMat, or Wave32 Software MMA.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_NR_TIER_AUTO, 0.0f,
+            (float)(USVK_NR_TIER_COUNT - 1), 1.0f, kTiers, 4u
+        }
+    };
+
+    if ((int)id < 0 || id >= USVK_NR_OPTION_COUNT)
+        return NULL;
+    return &kOptions[id];
+}
+
+const char *usvkNrGetKey(UsVkNrModeId id)
+{
+    const UsVkNrDescriptor *d = usvkNrGetDescriptor(id);
+    return d ? d->key : "off";
+}
+
+UsVkNrModeId usvkNrGetModeByKey(const char *str)
+{
+    if (!str || !str[0])
+        return USVK_NR_OFF;
+    for (int i = 0; i < USVK_NR_MODE_COUNT; ++i) {
+        const UsVkNrDescriptor *d = usvkNrGetDescriptor((UsVkNrModeId)i);
+        if (d && str_case_eq(str, d->key))
+            return d->id;
+    }
+    if (str_case_eq(str, "on"))
+        return USVK_NR_AUTO;
+    char *end = NULL;
+    long parsed = strtol(str, &end, 10);
+    if (end != str && *end == '\0' && parsed >= 0 && parsed < USVK_NR_MODE_COUNT)
+        return (UsVkNrModeId)parsed;
+    return USVK_NR_OFF;
+}
+
+bool usvkNrHasOption(UsVkNrModeId mode, UsVkNrOptionId option)
+{
+    const UsVkNrDescriptor *d = usvkNrGetDescriptor(mode);
+    if (!d || (int)option < 0 || option >= USVK_NR_OPTION_COUNT)
+        return false;
+    return (d->optionMask & (1u << (unsigned)option)) != 0u;
+}
+
+bool usvkNrOptionVisible(UsVkNrModeId mode, UsVkNrOptionId option)
+{
+    return mode != USVK_NR_OFF && usvkNrHasOption(mode, option);
+}
+
+bool usvkNrOptionValueValid(UsVkNrModeId mode, UsVkNrOptionId option, float value)
+{
+    const UsVkOptionDescriptor *o = usvkNrOptionGetDescriptor(option);
+    if (!o || !usvkNrHasOption(mode, option) || !isfinite(value) ||
+        value < o->minimum || value > o->maximum)
+        return false;
+    if (option == USVK_NR_OPTION_SCALE && value > 0.0f && value < 0.25f)
+        return false;
+    if (o->type == USVK_OPTION_TYPE_RANGE)
+        return true;
+    for (size_t i = 0; i < o->choiceCount; ++i) {
+        if (value == (float)o->choices[i].value)
+            return true;
+    }
+    return false;
+}
+
+bool usvkNrOptionConfigurable(UsVkNrModeId mode, UsVkNrOptionId option, unsigned readyModesMask)
+{
+    if (!usvkNrGetDescriptor(mode) || (readyModesMask & (1u << (unsigned)mode)) == 0u)
+        return false;
+    return usvkNrOptionVisible(mode, option);
+}
+
+const char *usvkNrOptionValueToKey(UsVkNrOptionId option, int value)
+{
+    return option_value_to_key(usvkNrOptionGetDescriptor(option), value);
+}
+
+int usvkNrOptionKeyToValue(UsVkNrOptionId option, const char *str)
+{
+    return option_key_to_value(usvkNrOptionGetDescriptor(option), str);
+}

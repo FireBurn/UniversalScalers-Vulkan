@@ -1,831 +1,217 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.20)
+project(UniversalScalers_Vulkan VERSION 2.0.0 LANGUAGES C CXX)
 
-project(UniversalScalers_Vulkan VERSION 1.0.0 LANGUAGES C CXX)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
-option(FFX_VK_PORTABLE_BUILD_TESTS "Build the portable FidelityFX Vulkan contract tests" ON)
-option(FFX_VK_PORTABLE_BUILD_PROBE "Build the Vulkan device capability probe" ON)
-option(FFX_VK_PORTABLE_BUILD_FSR3_HOST "Build the pinned AMD FSR 3.1.4 host scheduler" ON)
-option(FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND "Build the pinned AMD FSR 3.1.4 native Vulkan upscaler backend" ON)
-option(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD
-    "Compile the public SDK 2.3 FSR 3.1.5 host source as a standalone port scaffold" ON)
-option(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN
-    "Build the experimental source-v07 FSR4 INT8/DOT4 Vulkan provider" ON)
-option(FFX_VK_PORTABLE_BUILD_DLSS_NR
-    "Build the card-agnostic DLSS 5 Neural Rendering Vulkan backend" ON)
-option(FFX_VK_PORTABLE_INSTALL
-    "Install portable headers, libraries, and a CMake package" ON)
-option(FFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS
-    "Install a complete caller-supplied source-v07 FSR4 asset set with the package" OFF)
-set(FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR "" CACHE PATH
-    "Directory containing one complete source-v07 FSR4 model asset set")
-set(FFX_VK_PORTABLE_FSR4_V07_TEST_ASSET_DIR "" CACHE PATH
-    "Optional source-v07 FSR4 shader bundle used only by the layout test")
-
-# The reusable project never carries the source-v07 model payload by default.
-# When built as Q2RTX's subdirectory, make its locally supplied bundle useful
-# for the exhaustive layout test; an extracted/published standalone tree has
-# no parent asset directory and therefore omits that one payload-dependent
-# test instead of secretly relying on Q2RTX files.
-if(NOT FFX_VK_PORTABLE_FSR4_V07_TEST_ASSET_DIR)
-    set(_ffx_vk_q2rtx_fsr4_test_assets
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/fsr4_shaders")
-    if(EXISTS "${_ffx_vk_q2rtx_fsr4_test_assets}")
-        set(FFX_VK_PORTABLE_FSR4_V07_TEST_ASSET_DIR
-            "${_ffx_vk_q2rtx_fsr4_test_assets}")
-    endif()
-endif()
+option(USVK_BUILD_TESTS "Build UniversalScalers-Vulkan unit and GPU verification tests" ON)
+option(USVK_BUILD_PROBE "Build usvk_capability_probe tool" ON)
+option(USVK_BUILD_EXAMPLES "Build minimal consumer examples" OFF)
+option(USVK_INSTALL "Install UniversalScalers::Catalog and UniversalScalers::Vulkan targets" OFF)
+option(USVK_BUILD_DLSS_NR "Compile card-agnostic DLSS 5 Neural Rendering shaders and runtime" ON)
 
 find_package(Vulkan REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# This fixed public-SDK profile is an embedded portable-backend asset, not a
-# test-only development file. The generator updates this directory atomically.
+# ----------------------------------------------------------------------------
+# Target 1: UniversalScalers::Catalog (Pure C11, ZERO Vulkan dependency)
+# ----------------------------------------------------------------------------
+add_library(usvk_catalog STATIC src/usvk_catalog.c)
+add_library(UniversalScalers::Catalog ALIAS usvk_catalog)
+set_target_properties(usvk_catalog PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS OFF
+    EXPORT_NAME Catalog
+)
+target_include_directories(usvk_catalog PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(usvk_catalog PRIVATE $<$<PLATFORM_ID:Linux>:m>)
+if(NOT MSVC)
+    target_compile_options(usvk_catalog PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ----------------------------------------------------------------------------
+# Target 2: UniversalScalers::Vulkan (Unified Vulkan Upscalers + FrameGen + NR)
+# ----------------------------------------------------------------------------
+set(FFX_2_3_0_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0/Kits/FidelityFX")
 set(FFX_2_3_0_GENERATED_FSR3UPSCALER
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/ffx-2.3.0/vk/fsr3upscaler-q2-v2")
-set(FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION
+set(FFX_2_3_0_GENERATED_FSR3FRAMEGEN
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/ffx-2.3.0/vk/fsr3framegeneration-q2-v1")
 
-# The source-bearing v07 FSR4 model itself is intentionally not vendored into
-# this reusable module. This target supplies the small, provenance-neutral host
-# contract that selects one coherent generated shader/weight bundle.
-add_library(ffx_vulkan_fsr4_v07_assets STATIC
-    src/ffx_vk_fsr4_v07_schedule.c
-    src/ffx_vk_fsr4_v07_assets.c
+set(USVK_SDK2_SOURCES
+    "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
+    "${FFX_2_3_0_ROOT}/api/internal/ffx_message.cpp"
+    "${FFX_2_3_0_ROOT}/api/internal/ffx_object_management.cpp"
+    "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal/ffx_fsr3upscaler.cpp"
+    "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp"
+    "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_opticalflow.cpp"
+    src/usvk_fsr3_bridge.cpp
+    src/usvk_fsr3_upscaler.cpp
+    src/usvk_framegen.cpp
+    src/usvk_framegen_shaderblobs.cpp
 )
-add_library(ffx-vulkan::fsr4-v07-assets ALIAS ffx_vulkan_fsr4_v07_assets)
-add_library(UniversalScalers::fsr4-v07-assets ALIAS ffx_vulkan_fsr4_v07_assets)
-set_property(TARGET ffx_vulkan_fsr4_v07_assets PROPERTY
-    EXPORT_NAME fsr4-v07-assets)
-target_compile_features(ffx_vulkan_fsr4_v07_assets PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_fsr4_v07_assets PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+
+set(USVK_CORE_SOURCES
+    src/usvk_types.c
+    src/usvk_capabilities.c
+    src/usvk_fsr4.c
+    src/usvk_fsr4_assets.c
+    src/usvk_fsr4_provider.c
+    src/usvk_fsr4_schedule.c
+    src/usvk_upscaler.c
+    src/usvk_framegen_policy.c
+    src/usvk_fsr3_bundle.c
+    src/usvk_fsr3_catalog.c
+    src/usvk_fsr3_descriptor.c
+    src/usvk_fsr3_pipeline.c
+    src/usvk_fsr3_reflection.c
+    src/usvk_dlss.c
+    src/usvk_xess.c
+    src/usvk_xess_recovered.cpp
+    src/usvk_sgsr2.c
+    src/usvk_nis.c
+    ${USVK_SDK2_SOURCES}
 )
-if(MSVC)
-    target_compile_options(ffx_vulkan_fsr4_v07_assets PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_fsr4_v07_assets PRIVATE -Wall -Wextra -Wpedantic)
-endif()
 
-# The policy is intentionally smaller than a swapchain wrapper: it lets an
-# application retain ownership of platform WSI while sharing the invariants
-# required for a generated-then-real presentation pair.
-add_library(ffx_vulkan_framegeneration_presenter_policy STATIC
-    src/ffx_vk_framegeneration_presenter.c)
-add_library(ffx-vulkan::framegeneration-presenter-policy ALIAS
-    ffx_vulkan_framegeneration_presenter_policy)
-add_library(UniversalScalers::framegeneration-presenter-policy ALIAS
-    ffx_vulkan_framegeneration_presenter_policy)
-set_property(TARGET ffx_vulkan_framegeneration_presenter_policy PROPERTY
-    EXPORT_NAME framegeneration-presenter-policy)
-target_compile_features(ffx_vulkan_framegeneration_presenter_policy PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_framegeneration_presenter_policy PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_framegeneration_presenter_policy PUBLIC Vulkan::Vulkan)
-if(MSVC)
-    target_compile_options(ffx_vulkan_framegeneration_presenter_policy PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_framegeneration_presenter_policy PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-# Common, testable reset decisions keep an application's upscaler, denoiser,
-# and frame generator from disagreeing about camera or presentation gaps.
-add_library(ffx_vulkan_temporal_lifecycle STATIC
-    src/ffx_vk_temporal_lifecycle.c)
-add_library(ffx-vulkan::temporal-lifecycle ALIAS ffx_vulkan_temporal_lifecycle)
-add_library(UniversalScalers::temporal-lifecycle ALIAS ffx_vulkan_temporal_lifecycle)
-set_property(TARGET ffx_vulkan_temporal_lifecycle PROPERTY
-    EXPORT_NAME temporal-lifecycle)
-target_compile_features(ffx_vulkan_temporal_lifecycle PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_temporal_lifecycle PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_temporal_lifecycle PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_temporal_lifecycle PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_temporal_lifecycle PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-if(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN)
-    add_library(ffx_vulkan_fsr4_v07_vulkan STATIC
-        src/ffx_vk_fsr4_v07.c
-        src/ffx_vk_fsr4_v07_provider.c
-    )
-    add_library(ffx-vulkan::fsr4-v07-vulkan ALIAS
-        ffx_vulkan_fsr4_v07_vulkan)
-    add_library(UniversalScalers::fsr4-v07-vulkan ALIAS
-        ffx_vulkan_fsr4_v07_vulkan)
-    set_property(TARGET ffx_vulkan_fsr4_v07_vulkan PROPERTY
-        EXPORT_NAME fsr4-v07-vulkan)
-    target_compile_features(ffx_vulkan_fsr4_v07_vulkan PUBLIC c_std_11)
-    target_include_directories(ffx_vulkan_fsr4_v07_vulkan
-        PUBLIC
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:include>)
-    target_link_libraries(ffx_vulkan_fsr4_v07_vulkan
-        PUBLIC ffx-vulkan::fsr4-v07-assets Vulkan::Vulkan)
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(ffx_vulkan_fsr4_v07_vulkan PUBLIC m)
-    endif()
-    if(MSVC)
-        target_compile_options(ffx_vulkan_fsr4_v07_vulkan PRIVATE /W4)
-    else()
-        target_compile_options(ffx_vulkan_fsr4_v07_vulkan PRIVATE
-            -Wall -Wextra -Wpedantic)
-    endif()
-endif()
-
-add_library(ffx_vulkan_portable STATIC
-    src/ffx_vk_portable.c
-    src/ffx_vk_fsr3_3_1_5_reflection.c
-    src/ffx_vk_fsr3_3_1_5_catalog.c
-    src/ffx_vk_fsr3_3_1_5_pipeline.c
-    src/ffx_vk_fsr3_3_1_5_bundle.c
-    src/ffx_vk_fsr3_3_1_5_descriptor.c
-)
-add_library(ffx-vulkan::portable ALIAS ffx_vulkan_portable)
-add_library(UniversalScalers::portable ALIAS ffx_vulkan_portable)
-set_property(TARGET ffx_vulkan_portable PROPERTY EXPORT_NAME portable)
-
-target_compile_features(ffx_vulkan_portable PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_portable
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
-    PRIVATE
-        "${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-)
-target_link_libraries(ffx_vulkan_portable PUBLIC Vulkan::Vulkan)
-
-if(MSVC)
-    target_compile_options(ffx_vulkan_portable PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_portable PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# Provider-neutral validation for Ray Regeneration-style decoupled denoisers.
-# It validates provider inputs and output/checkerboard dispatch bindings, but
-# AMD's signed neural RR provider remains a separate DX12/RDNA4 runtime.
-add_library(ffx_vulkan_rayregeneration_contract STATIC
-    src/ffx_vk_rayregeneration_contract.c)
-add_library(ffx-vulkan::rayregeneration-contract ALIAS
-    ffx_vulkan_rayregeneration_contract)
-add_library(UniversalScalers::rayregeneration-contract ALIAS
-    ffx_vulkan_rayregeneration_contract)
-set_property(TARGET ffx_vulkan_rayregeneration_contract PROPERTY
-    EXPORT_NAME rayregeneration-contract)
-target_compile_features(ffx_vulkan_rayregeneration_contract PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_rayregeneration_contract PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_rayregeneration_contract
-    PUBLIC ffx-vulkan::portable)
-if(MSVC)
-    target_compile_options(ffx_vulkan_rayregeneration_contract PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_rayregeneration_contract PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-# Provider-neutral validation for the public Radiance Caching host buffers.
-# It intentionally has no neural kernels or model payloads; a signed AMD
-# provider remains a separate DX12/RDNA4 runtime.
-add_library(ffx_vulkan_radiancecache_contract STATIC
-    src/ffx_vk_radiancecache_contract.c)
-add_library(ffx-vulkan::radiancecache-contract ALIAS
-    ffx_vulkan_radiancecache_contract)
-add_library(UniversalScalers::radiancecache-contract ALIAS
-    ffx_vulkan_radiancecache_contract)
-set_property(TARGET ffx_vulkan_radiancecache_contract PROPERTY
-    EXPORT_NAME radiancecache-contract)
-target_compile_features(ffx_vulkan_radiancecache_contract PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_radiancecache_contract PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_radiancecache_contract
-    PUBLIC ffx-vulkan::portable)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_radiancecache_contract PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_radiancecache_contract PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_radiancecache_contract PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-# Provider-neutral validation for DLSS (including d4r for RDNA3/4) and
-# DLSS 5 Neural Rendering. It validates host inputs, GPU architecture,
-# and VRAM interop handles before dispatch.
-add_library(ffx_vulkan_dlss_contract STATIC
-    src/ffx_vk_dlss_contract.c)
-add_library(ffx-vulkan::dlss-contract ALIAS
-    ffx_vulkan_dlss_contract)
-add_library(UniversalScalers::dlss-contract ALIAS
-    ffx_vulkan_dlss_contract)
-set_property(TARGET ffx_vulkan_dlss_contract PROPERTY
-    EXPORT_NAME dlss-contract)
-target_compile_features(ffx_vulkan_dlss_contract PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_dlss_contract PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_dlss_contract
-    PUBLIC ffx-vulkan::portable)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_dlss_contract PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_dlss_contract PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_dlss_contract PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-# Provider-neutral Vulkan contract for Intel XeSS 2 / 3 Super Resolution.
-# Models the 14-dispatch U-Net convolutional pipeline, 13 neural weight layers,
-# and DP4a cross-vendor execution path.
-add_library(ffx_vulkan_xess_contract STATIC
-    src/ffx_vk_xess_contract.c)
-add_library(ffx-vulkan::xess-contract ALIAS
-    ffx_vulkan_xess_contract)
-add_library(UniversalScalers::xess-contract ALIAS
-    ffx_vulkan_xess_contract)
-set_property(TARGET ffx_vulkan_xess_contract PROPERTY
-    EXPORT_NAME xess-contract)
-target_compile_features(ffx_vulkan_xess_contract PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_xess_contract PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_xess_contract
-    PUBLIC ffx-vulkan::portable)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_xess_contract PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_xess_contract PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_xess_contract PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-add_library(ffx_vulkan_xess_recovered STATIC src/ffx_vk_xess_recovered.cpp)
-add_library(ffx-vulkan::xess-recovered ALIAS ffx_vulkan_xess_recovered)
-add_library(UniversalScalers::xess-recovered ALIAS ffx_vulkan_xess_recovered)
-set_property(TARGET ffx_vulkan_xess_recovered PROPERTY EXPORT_NAME xess-recovered)
-target_compile_features(ffx_vulkan_xess_recovered PRIVATE cxx_std_17)
-target_include_directories(ffx_vulkan_xess_recovered PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_xess_recovered PUBLIC Vulkan::Vulkan)
-if(MSVC)
-    target_compile_options(ffx_vulkan_xess_recovered PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_xess_recovered PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2) 2-pass temporal compute
-# upscaler (BSD-3-Clause, card-agnostic Vulkan 1.2).
-add_library(ffx_vulkan_sgsr2 STATIC
-    src/ffx_vk_sgsr2.c)
-add_library(ffx-vulkan::sgsr2 ALIAS
-    ffx_vulkan_sgsr2)
-add_library(UniversalScalers::sgsr2 ALIAS
-    ffx_vulkan_sgsr2)
-set_property(TARGET ffx_vulkan_sgsr2 PROPERTY
-    EXPORT_NAME sgsr2)
-target_compile_features(ffx_vulkan_sgsr2 PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_sgsr2 PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_sgsr2
-    PUBLIC
-        ffx-vulkan::portable
-        Vulkan::Vulkan)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_sgsr2 PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_sgsr2 PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_sgsr2 PRIVATE -Wall -Wextra)
-endif()
-
-# NVIDIA Image Scaling v1.0.3 (NIS) single-pass directional spatial upscaler
-# and adaptive sharpener (MIT, card-agnostic Vulkan 1.2).
-add_library(ffx_vulkan_nis STATIC
-    src/ffx_vk_nis.c)
-add_library(ffx-vulkan::nis ALIAS
-    ffx_vulkan_nis)
-add_library(UniversalScalers::nis ALIAS
-    ffx_vulkan_nis)
-set_property(TARGET ffx_vulkan_nis PROPERTY
-    EXPORT_NAME nis)
-target_compile_features(ffx_vulkan_nis PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_nis PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_nis
-    PUBLIC
-        ffx-vulkan::portable
-        Vulkan::Vulkan)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_nis PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_nis PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_nis PRIVATE -Wall -Wextra)
-endif()
-
-# Unified Super Resolution umbrella API. Automatically queries GPU vendor and
-# feature tier, auto-selects optimal upscaler (DLSS/d4r, FSR4, XeSS, FSR3),
-# and provides a 1-line integration path for any Vulkan engine.
-add_library(ffx_vulkan_unified_sr STATIC
-    src/ffx_vk_unified_sr.c)
-add_library(ffx-vulkan::unified-sr ALIAS
-    ffx_vulkan_unified_sr)
-add_library(UniversalScalers::unified-sr ALIAS
-    ffx_vulkan_unified_sr)
-set_property(TARGET ffx_vulkan_unified_sr PROPERTY
-    EXPORT_NAME unified-sr)
-target_compile_features(ffx_vulkan_unified_sr PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_unified_sr PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_unified_sr
-    PUBLIC
-        ffx-vulkan::portable
-        ffx-vulkan::dlss-contract
-        ffx-vulkan::xess-contract
-        ffx-vulkan::sgsr2
-        ffx-vulkan::nis)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_unified_sr PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_unified_sr PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_unified_sr PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-# Provider-neutral Vulkan contract for AMD ML Frame Generation 4.0.1 (FSR 4 MLFG).
-# Models neural bidirectional motion estimation, multi-frame interpolation ratios
-# (2x, 3x, 4x), hardware execution tiers (INT8, FP8/WMMA), and presentation contracts.
-add_library(ffx_vulkan_mlframegen_contract STATIC
-    src/ffx_vk_mlframegen_contract.c)
-add_library(ffx-vulkan::mlframegen-contract ALIAS
-    ffx_vulkan_mlframegen_contract)
-add_library(UniversalScalers::mlframegen-contract ALIAS
-    ffx_vulkan_mlframegen_contract)
-set_property(TARGET ffx_vulkan_mlframegen_contract PROPERTY
-    EXPORT_NAME mlframegen-contract)
-target_compile_features(ffx_vulkan_mlframegen_contract PUBLIC c_std_11)
-target_include_directories(ffx_vulkan_mlframegen_contract PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>)
-target_link_libraries(ffx_vulkan_mlframegen_contract
-    PUBLIC ffx-vulkan::portable)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(ffx_vulkan_mlframegen_contract PUBLIC m)
-endif()
-if(MSVC)
-    target_compile_options(ffx_vulkan_mlframegen_contract PRIVATE /W4)
-else()
-    target_compile_options(ffx_vulkan_mlframegen_contract PRIVATE
-        -Wall -Wextra -Wpedantic)
-endif()
-
-
-if(FFX_VK_PORTABLE_BUILD_FSR3_HOST)
-    set(FFX_1_1_4_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-1.1.4/sdk")
-    add_library(ffx_vulkan_fsr3_host_1_1_4 STATIC
-        "${FFX_1_1_4_ROOT}/src/shared/ffx_assert.cpp"
-        "${FFX_1_1_4_ROOT}/src/shared/ffx_message.cpp"
-        "${FFX_1_1_4_ROOT}/src/shared/ffx_object_management.cpp"
-        "${FFX_1_1_4_ROOT}/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp"
-        "${FFX_1_1_4_ROOT}/src/components/opticalflow/ffx_opticalflow.cpp"
-        "${FFX_1_1_4_ROOT}/src/components/frameinterpolation/ffx_frameinterpolation.cpp"
-        "${FFX_1_1_4_ROOT}/src/components/fsr3/ffx_fsr3.cpp"
-    )
-    add_library(ffx-vulkan::fsr3-host-1.1.4 ALIAS ffx_vulkan_fsr3_host_1_1_4)
-    add_library(UniversalScalers::fsr3-host-1.1.4 ALIAS ffx_vulkan_fsr3_host_1_1_4)
-    set_property(TARGET ffx_vulkan_fsr3_host_1_1_4 PROPERTY
-        EXPORT_NAME fsr3-host-1.1.4)
-    set_target_properties(ffx_vulkan_fsr3_host_1_1_4 PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_include_directories(ffx_vulkan_fsr3_host_1_1_4
-        PUBLIC $<BUILD_INTERFACE:${FFX_1_1_4_ROOT}/include>
-        PRIVATE
-            "${FFX_1_1_4_ROOT}/src/shared"
-            "${FFX_1_1_4_ROOT}/src/components"
-    )
-    if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(ffx_vulkan_fsr3_host_1_1_4 PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-        )
-    endif()
-endif()
-
-if(FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND)
-    if(NOT FFX_VK_PORTABLE_BUILD_FSR3_HOST)
-        message(FATAL_ERROR "FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND requires FFX_VK_PORTABLE_BUILD_FSR3_HOST")
-    endif()
-
-    set(FFX_1_1_4_GENERATED_FSR3UPSCALER
-        "${CMAKE_CURRENT_SOURCE_DIR}/generated/ffx-1.1.4/vk/fsr3upscaler")
-    set(FFX_1_1_4_GENERATED_FSR3FRAMEGENERATION
-        "${CMAKE_CURRENT_SOURCE_DIR}/generated/ffx-1.1.4/vk/fsr3framegeneration")
-    add_library(ffx_vulkan_fsr3_vk_backend_1_1_4 STATIC
-        "${FFX_1_1_4_ROOT}/src/backends/vk/ffx_vk.cpp"
-        "${FFX_1_1_4_ROOT}/src/backends/shared/ffx_shader_blobs.cpp"
-        "${FFX_1_1_4_ROOT}/src/backends/shared/blob_accessors/ffx_fsr3upscaler_shaderblobs.cpp"
-        "${FFX_1_1_4_ROOT}/src/backends/shared/blob_accessors/ffx_frameinterpolation_shaderblobs.cpp"
-        "${FFX_1_1_4_ROOT}/src/backends/shared/blob_accessors/ffx_opticalflow_shaderblobs.cpp"
-        "${FFX_1_1_4_ROOT}/src/shared/ffx_breadcrumbs_list.cpp"
-    )
-    add_library(ffx-vulkan::fsr3-vk-backend-1.1.4 ALIAS ffx_vulkan_fsr3_vk_backend_1_1_4)
-    add_library(UniversalScalers::fsr3-vk-backend-1.1.4 ALIAS ffx_vulkan_fsr3_vk_backend_1_1_4)
-    set_property(TARGET ffx_vulkan_fsr3_vk_backend_1_1_4 PROPERTY
-        EXPORT_NAME fsr3-vk-backend-1.1.4)
-    set_target_properties(ffx_vulkan_fsr3_vk_backend_1_1_4 PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_compile_definitions(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE
-        FFX_FSR3UPSCALER=1
-        FFX_FI=1
-        FFX_OF=1
-    )
-    target_include_directories(ffx_vulkan_fsr3_vk_backend_1_1_4
-        PUBLIC $<BUILD_INTERFACE:${FFX_1_1_4_ROOT}/include>
-        PRIVATE
-            "${FFX_1_1_4_ROOT}/src/shared"
-            "${FFX_1_1_4_ROOT}/src/components"
-            "${FFX_1_1_4_ROOT}/src/backends/shared"
-            "${FFX_1_1_4_ROOT}/src/backends/shared/blob_accessors"
-            "${FFX_1_1_4_GENERATED_FSR3UPSCALER}"
-            "${FFX_1_1_4_GENERATED_FSR3FRAMEGENERATION}"
-    )
-    target_link_libraries(ffx_vulkan_fsr3_vk_backend_1_1_4
-        PUBLIC ffx-vulkan::fsr3-host-1.1.4 Vulkan::Vulkan
-    )
-    if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-        )
-    endif()
-
-    target_sources(ffx_vulkan_portable PRIVATE
-        src/ffx_vk_fsr3_portable.cpp
-    )
-    set_target_properties(ffx_vulkan_portable PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_compile_definitions(ffx_vulkan_portable PRIVATE
-        FFX_VK_PORTABLE_HAS_FSR3_UPSCALER=1
-    )
-    # The portable implementation uses AMD's backend headers internally, but
-    # consumers use only ffx_vk_portable.h and must not inherit a source-tree
-    # include path from an installed package.
-    target_include_directories(ffx_vulkan_portable PRIVATE
-        "${FFX_1_1_4_ROOT}/include")
-    target_link_libraries(ffx_vulkan_portable PRIVATE
-        ffx-vulkan::fsr3-vk-backend-1.1.4
-    )
-endif()
-
-# SDK 2.3's upscaler is deliberately compiled as an object-only scaffold at
-# this stage.  Its public FfxInterface ABI differs from the 1.1.4 Vulkan
-# backend, and its generated shader tables are DX12-oriented.  Object
-# compilation catches source/API drift without pretending that it is already
-# safe to link against the proven 1.1.4 Vulkan path.
-if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
-    set(FFX_2_3_0_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0/Kits/FidelityFX")
-    # SDK 1.1.4 and SDK 2.3 export the same unversioned C ABI symbols
-    # (ffxFsr3UpscalerContextCreate et al.).  Q2RTX deliberately links the
-    # proven 1.1.4 implementation beside this newer public-SDK experiment, so
-    # make the complete 3.1.5 closure private at link time.  This is not an
-    # API rename for consumers: ffx_vk_fsr3_3_1_5_bridge.h remains the stable,
-    # opaque, versioned interface.
-    set(FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS
-        ffxAssertReport=ffxVk315AssertReport
-        ffxAssertSetPrintingCallback=ffxVk315AssertSetPrintingCallback
-        ffxFsr3UpscalerContextCreate=ffxVk315Fsr3UpscalerContextCreate
-        ffxFsr3UpscalerContextDestroy=ffxVk315Fsr3UpscalerContextDestroy
-        ffxFsr3UpscalerContextDispatch=ffxVk315Fsr3UpscalerContextDispatch
-        ffxFsr3UpscalerContextGenerateReactiveMask=ffxVk315Fsr3UpscalerContextGenerateReactiveMask
-        ffxFsr3UpscalerContextGetGpuMemoryUsage=ffxVk315Fsr3UpscalerContextGetGpuMemoryUsage
-        ffxFsr3UpscalerGetGpuMemoryUsage=ffxVk315Fsr3UpscalerGetGpuMemoryUsage
-        ffxFsr3UpscalerGetJitterOffset=ffxVk315Fsr3UpscalerGetJitterOffset
-        ffxFsr3UpscalerGetJitterPhaseCount=ffxVk315Fsr3UpscalerGetJitterPhaseCount
-        ffxFsr3UpscalerGetRenderResolutionFromQualityMode=ffxVk315Fsr3UpscalerGetRenderResolutionFromQualityMode
-        ffxFsr3UpscalerGetSharedResourceDescriptions=ffxVk315Fsr3UpscalerGetSharedResourceDescriptions
-        ffxFsr3UpscalerGetUpscaleRatioFromQualityMode=ffxVk315Fsr3UpscalerGetUpscaleRatioFromQualityMode
-        ffxFsr3UpscalerResourceIsNull=ffxVk315Fsr3UpscalerResourceIsNull
-        ffxFsr3UpscalerSetConstant=ffxVk315Fsr3UpscalerSetConstant
-        ffxFsr3UpscalerSetGlobalDebugMessage=ffxVk315Fsr3UpscalerSetGlobalDebugMessage
-        frameInterpolationGetPermutationBlobByIndex=ffxVk316FrameInterpolationGetPermutationBlobByIndex
-        frameInterpolationIsWave64=ffxVk316FrameInterpolationIsWave64
-        opticalflowGetPermutationBlobByIndex=ffxVk316OpticalflowGetPermutationBlobByIndex
-        opticalflowIsWave64=ffxVk316OpticalflowIsWave64
-        ffxFrameInterpolationContextCreate=ffxVk316FrameInterpolationContextCreate
-        ffxFrameInterpolationContextDestroy=ffxVk316FrameInterpolationContextDestroy
-        ffxFrameInterpolationContextEnqueueRefreshPipelineRequest=ffxVk316FrameInterpolationContextEnqueueRefreshPipelineRequest
-        ffxFrameInterpolationContextGetGpuMemoryUsage=ffxVk316FrameInterpolationContextGetGpuMemoryUsage
-        ffxFrameInterpolationDispatch=ffxVk316FrameInterpolationDispatch
-        ffxFrameInterpolationGetGpuMemoryUsage=ffxVk316FrameInterpolationGetGpuMemoryUsage
-        ffxFrameInterpolationGetSharedResourceDescriptions=ffxVk316FrameInterpolationGetSharedResourceDescriptions
-        ffxFrameInterpolationPrepare=ffxVk316FrameInterpolationPrepare
-        ffxFrameInterpolationResourceIsNull=ffxVk316FrameInterpolationResourceIsNull
-        ffxFrameInterpolationSetGlobalDebugMessage=ffxVk316FrameInterpolationSetGlobalDebugMessage
-        ffxOpticalflowContextCreate=ffxVk316OpticalflowContextCreate
-        ffxOpticalflowContextDestroy=ffxVk316OpticalflowContextDestroy
-        ffxOpticalflowContextDispatch=ffxVk316OpticalflowContextDispatch
-        ffxOpticalflowContextGetGpuMemoryUsage=ffxVk316OpticalflowContextGetGpuMemoryUsage
-        ffxOpticalflowGetGpuMemoryUsage=ffxVk316OpticalflowGetGpuMemoryUsage
-        ffxOpticalflowGetSharedResourceDescriptions=ffxVk316OpticalflowGetSharedResourceDescriptions
-        ffxOpticalflowResourceIsNull=ffxVk316OpticalflowResourceIsNull
-        ffxSharedContextGetGpuMemoryUsage=ffxVk316SharedContextGetGpuMemoryUsage
-        ffxPrintMessage=ffxVk315PrintMessage
-        ffxSafeReleaseCopyResource=ffxVk315SafeReleaseCopyResource
-        ffxSafeReleasePipeline=ffxVk315SafeReleasePipeline
-        ffxSafeReleaseResource=ffxVk315SafeReleaseResource
-        ffxSetPrintMessageCallback=ffxVk315SetPrintMessageCallback
-    )
-    add_library(ffx_vulkan_fsr3_host_3_1_5_scaffold OBJECT
-        "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
-        "${FFX_2_3_0_ROOT}/api/internal/ffx_message.cpp"
-        "${FFX_2_3_0_ROOT}/api/internal/ffx_object_management.cpp"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal/ffx_fsr3upscaler.cpp"
-    )
-    add_library(ffx-vulkan::fsr3-host-3.1.5-scaffold ALIAS
-        ffx_vulkan_fsr3_host_3_1_5_scaffold)
-    add_library(UniversalScalers::fsr3-host-3.1.5-scaffold ALIAS
-        ffx_vulkan_fsr3_host_3_1_5_scaffold)
-    set_target_properties(ffx_vulkan_fsr3_host_3_1_5_scaffold PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_compile_definitions(ffx_vulkan_fsr3_host_3_1_5_scaffold PRIVATE
-        FFX_VK_PORTABLE_NO_WATERMARK=1
-        ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS}
-    )
-    target_include_directories(ffx_vulkan_fsr3_host_3_1_5_scaffold PRIVATE
-        "${FFX_2_3_0_ROOT}/api/include"
-        "${FFX_2_3_0_ROOT}/api/internal"
-        "${FFX_2_3_0_ROOT}/upscalers/include"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-    )
-    if(MSVC)
-        target_compile_options(ffx_vulkan_fsr3_host_3_1_5_scaffold PRIVATE /W4)
-    else()
-        target_compile_options(ffx_vulkan_fsr3_host_3_1_5_scaffold PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-            -Wall -Wextra -Wpedantic)
-    endif()
-
-    # FI/OF use the same public SDK core helpers as the upscaler but must not
-    # pull the upscaler scheduler itself into their host-graph executable: it
-    # would require its independent shader-blob callback.  Keep a small core
-    # object set for the FI/OF scheduler gate.  It deliberately has the same
-    # private helper namespace and is only ever linked into a separate test or
-    # a future 3.1.6 backend target.
-    add_library(ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold OBJECT
-        "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
-        "${FFX_2_3_0_ROOT}/api/internal/ffx_message.cpp"
-        "${FFX_2_3_0_ROOT}/api/internal/ffx_object_management.cpp"
-    )
-    set_target_properties(ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_compile_definitions(ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold PRIVATE
-        FFX_VK_PORTABLE_NO_WATERMARK=1
-        ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS}
-    )
-    target_include_directories(ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold PRIVATE
-        "${FFX_2_3_0_ROOT}/api/include"
-        "${FFX_2_3_0_ROOT}/api/internal"
-        "${FFX_2_3_0_ROOT}/upscalers/include"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-    )
-    if(MSVC)
-        target_compile_options(ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold PRIVATE /W4)
-    else()
-        target_compile_options(ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-            -Wall -Wextra -Wpedantic)
-    endif()
-
-    # Keep the newer FI/OF source port separate from the linked upscaler
-    # scaffold.  Both source files deliberately refer to their own generated
-    # shader-blob accessors, which must not be faked merely to make the
-    # upscaler graph test link.  This object-only target is the first strict
-    # portability gate while the genuine Vulkan shader catalogue is built.
-    add_library(ffx_vulkan_fsr3_framegen_3_1_6_scaffold OBJECT
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_opticalflow.cpp"
-        src/ffx_vk_fsr3_3_1_6_framegen_shaderblobs.cpp
-    )
-    add_library(ffx-vulkan::fsr3-framegen-3.1.6-scaffold ALIAS
-        ffx_vulkan_fsr3_framegen_3_1_6_scaffold)
-    add_library(UniversalScalers::fsr3-framegen-3.1.6-scaffold ALIAS
-        ffx_vulkan_fsr3_framegen_3_1_6_scaffold)
-    set_target_properties(ffx_vulkan_fsr3_framegen_3_1_6_scaffold PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_compile_definitions(ffx_vulkan_fsr3_framegen_3_1_6_scaffold PRIVATE
-        FFX_VK_PORTABLE_NO_WATERMARK=1
-        ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS}
-    )
-    target_include_directories(ffx_vulkan_fsr3_framegen_3_1_6_scaffold PRIVATE
-        "${FFX_2_3_0_ROOT}/api/include"
-        "${FFX_2_3_0_ROOT}/api/internal"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-        "${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}"
-    )
-    if(MSVC)
-        target_compile_options(ffx_vulkan_fsr3_framegen_3_1_6_scaffold PRIVATE /W4)
-    else()
-        target_compile_options(ffx_vulkan_fsr3_framegen_3_1_6_scaffold PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-            -Wall -Wextra -Wpedantic)
-    endif()
-
-    add_library(ffx_vulkan_fsr3_vk_backend_3_1_5 STATIC
-        src/ffx_vk_fsr3_3_1_5_bridge.cpp
-        src/ffx_vk_fsr3_3_1_5_upscaler.cpp
-        $<TARGET_OBJECTS:ffx_vulkan_fsr3_host_3_1_5_scaffold>
-    )
-    add_library(ffx-vulkan::fsr3-vk-backend-3.1.5 ALIAS
-        ffx_vulkan_fsr3_vk_backend_3_1_5)
-    add_library(UniversalScalers::fsr3-vk-backend-3.1.5 ALIAS
-        ffx_vulkan_fsr3_vk_backend_3_1_5)
-    set_property(TARGET ffx_vulkan_fsr3_vk_backend_3_1_5 PROPERTY
-        EXPORT_NAME fsr3-vk-backend-3.1.5)
-    set_target_properties(ffx_vulkan_fsr3_vk_backend_3_1_5 PROPERTIES
-        CXX_STANDARD 20
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
-    )
-    target_include_directories(ffx_vulkan_fsr3_vk_backend_3_1_5 PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        "${FFX_2_3_0_ROOT}/api/include"
-        "${FFX_2_3_0_ROOT}/api/internal"
-        "${FFX_2_3_0_ROOT}/upscalers/include"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
-    )
-    target_include_directories(ffx_vulkan_fsr3_vk_backend_3_1_5 PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<BUILD_INTERFACE:${FFX_2_3_0_ROOT}/api/include>
-        $<INSTALL_INTERFACE:include>)
-    target_link_libraries(ffx_vulkan_fsr3_vk_backend_3_1_5
-        PUBLIC ffx-vulkan::portable Vulkan::Vulkan
-    )
-    target_compile_definitions(ffx_vulkan_fsr3_vk_backend_3_1_5 PRIVATE
-        ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS})
-    if(MSVC)
-        target_compile_options(ffx_vulkan_fsr3_vk_backend_3_1_5 PRIVATE /W4)
-    else()
-        target_compile_options(ffx_vulkan_fsr3_vk_backend_3_1_5 PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-            -Wall -Wextra -Wpedantic)
-    endif()
-
-    # A separate reusable 3.1.6 FI/OF library.  It owns the SDK 2.3 core
-    # closure because the 3.1.5 upscaler scaffold carries the same private
-    # helpers and cannot be linked beside it without duplicate definitions.
-    add_library(ffx_vulkan_fsr3_vk_framegeneration_3_1_6 STATIC
-        src/ffx_vk_fsr3_3_1_5_bridge.cpp
-        src/ffx_vk_fsr3_3_1_6_framegen.cpp
-        $<TARGET_OBJECTS:ffx_vulkan_fsr3_framegen_3_1_6_scaffold>
-        $<TARGET_OBJECTS:ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold>
-    )
-    add_library(ffx-vulkan::fsr3-vk-framegeneration-3.1.6 ALIAS
-        ffx_vulkan_fsr3_vk_framegeneration_3_1_6)
-    add_library(UniversalScalers::fsr3-vk-framegeneration-3.1.6 ALIAS
-        ffx_vulkan_fsr3_vk_framegeneration_3_1_6)
-    set_property(TARGET ffx_vulkan_fsr3_vk_framegeneration_3_1_6 PROPERTY
-        EXPORT_NAME fsr3-vk-framegeneration-3.1.6)
-    set_target_properties(ffx_vulkan_fsr3_vk_framegeneration_3_1_6 PROPERTIES
-        CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-    target_include_directories(ffx_vulkan_fsr3_vk_framegeneration_3_1_6
-        PUBLIC
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:include>
-        PRIVATE
-            "${FFX_2_3_0_ROOT}/api/include"
-            "${FFX_2_3_0_ROOT}/api/internal"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-            "${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}")
-    target_link_libraries(ffx_vulkan_fsr3_vk_framegeneration_3_1_6
-        PUBLIC ffx-vulkan::portable Vulkan::Vulkan)
-    target_compile_definitions(ffx_vulkan_fsr3_vk_framegeneration_3_1_6 PRIVATE
-        ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS})
-    if(MSVC)
-        target_compile_options(ffx_vulkan_fsr3_vk_framegeneration_3_1_6 PRIVATE /W4)
-    else()
-        target_compile_options(ffx_vulkan_fsr3_vk_framegeneration_3_1_6 PRIVATE
-            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-            -Wall -Wextra -Wpedantic)
-    endif()
-endif()
-
-if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/dlssnr_shaders")
-    add_custom_target(ffx_vk_dlssnr_shaders
+if(USVK_BUILD_DLSS_NR)
+    set(USVK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/dlssnr_shaders")
+    add_custom_target(usvk_dlssnr_shaders
         COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/dlssnr/compile_dlssnr_shaders.py"
             --shader-root "${CMAKE_CURRENT_SOURCE_DIR}/shaders/dlssnr"
-            --out-dir "${FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR}"
+            --out-dir "${USVK_DLSS_NR_SHADER_OUTPUT_DIR}"
             --tiers auto
             --jobs 2
         COMMENT "Compiling card-agnostic DLSS 5 NR Vulkan SPIR-V shaders (jobs=2)"
         VERBATIM
     )
-
-    add_library(ffx_vulkan_dlss_nr STATIC
-        src/ffx_vk_dlss_nr.cpp
+    list(APPEND USVK_CORE_SOURCES
+        src/usvk_dlss_nr.cpp
         src/dlssnr/nr_runtime.cpp
         src/dlssnr/nr_native_plan.cpp
     )
-    add_library(ffx-vulkan::dlss-nr ALIAS ffx_vulkan_dlss_nr)
-    add_library(UniversalScalers::dlss-nr ALIAS ffx_vulkan_dlss_nr)
-    set_property(TARGET ffx_vulkan_dlss_nr PROPERTY EXPORT_NAME dlss-nr)
-    add_dependencies(ffx_vulkan_dlss_nr ffx_vk_dlssnr_shaders)
-    set_target_properties(ffx_vulkan_dlss_nr PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED YES
-        CXX_EXTENSIONS NO
+endif()
+
+add_library(usvk_vulkan STATIC ${USVK_CORE_SOURCES})
+add_library(UniversalScalers::Vulkan ALIAS usvk_vulkan)
+set_target_properties(usvk_vulkan PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS OFF
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED YES
+    CXX_EXTENSIONS OFF
+    EXPORT_NAME Vulkan
+)
+
+target_include_directories(usvk_vulkan
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/dlssnr"
+        "${FFX_2_3_0_ROOT}/api/include"
+        "${FFX_2_3_0_ROOT}/api/internal"
+        "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
+        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
+        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
+        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
+        "${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
+        "${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
+)
+
+target_link_libraries(usvk_vulkan
+    PUBLIC
+        UniversalScalers::Catalog
+        Vulkan::Vulkan
+    PRIVATE
+        $<$<PLATFORM_ID:Linux>:m>
+        $<$<PLATFORM_ID:Linux>:pthread>
+)
+
+set(USVK_FFX_PRIVATE_DEFS
+    FFX_VK_PORTABLE_NO_WATERMARK=1
+    ffxAssertReport=usvkFfx316AssertReport
+    ffxAssertSetPrintingCallback=usvkFfx316AssertSetPrintingCallback
+    ffxFsr3UpscalerContextCreate=usvkFfx316Fsr3UpscalerContextCreate
+    ffxFsr3UpscalerContextDestroy=usvkFfx316Fsr3UpscalerContextDestroy
+    ffxFsr3UpscalerContextDispatch=usvkFfx316Fsr3UpscalerContextDispatch
+    ffxFsr3UpscalerContextGenerateReactiveMask=usvkFfx316Fsr3UpscalerContextGenerateReactiveMask
+    ffxFsr3UpscalerContextGetGpuMemoryUsage=usvkFfx316Fsr3UpscalerContextGetGpuMemoryUsage
+    ffxFsr3UpscalerGetGpuMemoryUsage=usvkFfx316Fsr3UpscalerGetGpuMemoryUsage
+    fsr3UpscalerGetPermutationBlobByIndex=usvkFfx316Fsr3UpscalerGetPermutationBlobByIndex
+    fsr3UpscalerIsWave64=usvkFfx316Fsr3UpscalerIsWave64
+    ffxFsr3UpscalerGetJitterOffset=usvkFfx316Fsr3UpscalerGetJitterOffset
+    ffxFsr3UpscalerGetJitterPhaseCount=usvkFfx316Fsr3UpscalerGetJitterPhaseCount
+    ffxFsr3UpscalerGetRenderResolutionFromQualityMode=usvkFfx316Fsr3UpscalerGetRenderResolutionFromQualityMode
+    ffxFsr3UpscalerGetSharedResourceDescriptions=usvkFfx316Fsr3UpscalerGetSharedResourceDescriptions
+    ffxFsr3UpscalerGetUpscaleRatioFromQualityMode=usvkFfx316Fsr3UpscalerGetUpscaleRatioFromQualityMode
+    ffxFsr3UpscalerResourceIsNull=usvkFfx316Fsr3UpscalerResourceIsNull
+    ffxFsr3UpscalerSetConstant=usvkFfx316Fsr3UpscalerSetConstant
+    ffxFsr3UpscalerSetGlobalDebugMessage=usvkFfx316Fsr3UpscalerSetGlobalDebugMessage
+    frameInterpolationGetPermutationBlobByIndex=usvkFfx316FrameInterpolationGetPermutationBlobByIndex
+    frameInterpolationIsWave64=usvkFfx316FrameInterpolationIsWave64
+    opticalflowGetPermutationBlobByIndex=usvkFfx316OpticalflowGetPermutationBlobByIndex
+    opticalflowIsWave64=usvkFfx316OpticalflowIsWave64
+    ffxFrameInterpolationContextCreate=usvkFfx316FrameInterpolationContextCreate
+    ffxFrameInterpolationContextDestroy=usvkFfx316FrameInterpolationContextDestroy
+    ffxFrameInterpolationContextEnqueueRefreshPipelineRequest=usvkFfx316FrameInterpolationContextEnqueueRefreshPipelineRequest
+    ffxFrameInterpolationContextGetGpuMemoryUsage=usvkFfx316FrameInterpolationContextGetGpuMemoryUsage
+    ffxFrameInterpolationDispatch=usvkFfx316FrameInterpolationDispatch
+    ffxFrameInterpolationGetGpuMemoryUsage=usvkFfx316FrameInterpolationGetGpuMemoryUsage
+    ffxFrameInterpolationGetSharedResourceDescriptions=usvkFfx316FrameInterpolationGetSharedResourceDescriptions
+    ffxFrameInterpolationPrepare=usvkFfx316FrameInterpolationPrepare
+    ffxFrameInterpolationResourceIsNull=usvkFfx316FrameInterpolationResourceIsNull
+    ffxFrameInterpolationSetGlobalDebugMessage=usvkFfx316FrameInterpolationSetGlobalDebugMessage
+    ffxOpticalflowContextCreate=usvkFfx316OpticalflowContextCreate
+    ffxOpticalflowContextDestroy=usvkFfx316OpticalflowContextDestroy
+    ffxOpticalflowContextDispatch=usvkFfx316OpticalflowContextDispatch
+    ffxOpticalflowContextGetGpuMemoryUsage=usvkFfx316OpticalflowContextGetGpuMemoryUsage
+    ffxOpticalflowGetGpuMemoryUsage=usvkFfx316OpticalflowGetGpuMemoryUsage
+    ffxOpticalflowGetSharedResourceDescriptions=usvkFfx316OpticalflowGetSharedResourceDescriptions
+    ffxOpticalflowResourceIsNull=usvkFfx316OpticalflowResourceIsNull
+    ffxSharedContextGetGpuMemoryUsage=usvkFfx316SharedContextGetGpuMemoryUsage
+    ffxPrintMessage=usvkFfx316PrintMessage
+    ffxSafeReleaseCopyResource=usvkFfx316SafeReleaseCopyResource
+    ffxSafeReleasePipeline=usvkFfx316SafeReleasePipeline
+    ffxSafeReleaseResource=usvkFfx316SafeReleaseResource
+    ffxSetPrintMessageCallback=usvkFfx316SetPrintMessageCallback
+)
+
+set_source_files_properties(${USVK_SDK2_SOURCES} PROPERTIES
+    COMPILE_DEFINITIONS "${USVK_FFX_PRIVATE_DEFS}"
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/usvk_win32_compat.hpp"
+)
+
+if(NOT MSVC)
+    target_compile_options(usvk_vulkan PRIVATE -Wall -Wextra)
+    set_source_files_properties(
+        "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
+        "${FFX_2_3_0_ROOT}/api/internal/ffx_message.cpp"
+        "${FFX_2_3_0_ROOT}/api/internal/ffx_object_management.cpp"
+        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal/ffx_fsr3upscaler.cpp"
+        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp"
+        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_opticalflow.cpp"
+        PROPERTIES COMPILE_FLAGS
+        "-Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-ignored-qualifiers -Wno-extra-semi"
     )
-    target_include_directories(ffx_vulkan_dlss_nr
-        PUBLIC
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:include>
-        PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/src"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/dlssnr"
-    )
-    target_compile_definitions(ffx_vulkan_dlss_nr PRIVATE
-        NR_INT4=0
-        NR_GEMM_WIDE_MT=64
-        NR_GEMM_WIDE_NT=256
-        NR_GEMM_PROJ_MT=32
-        NR_GEMM_PROJ_NT=128
-        NR_PROJW_MIN_TOKENS=768
-        NR_GEMM_REMAP_HOST=1
-        NR_FFWD_WGW=4
-        NR_FFWD_GMAJOR=1
-        NR_UPSVIEW_VEC=1
-        NR_REPACK_VEC=1
-        NR_WIDE_UPS_MASK=7
-        NR_PERSIST_DF=1
-        NR_DS_FUSE=15
-        NR_DECUPS_VEC=16
-        NR_DECQ_SMALL=1
-        NR_PERSIST_DS_MASK=7
-        NR_PERSIST_UPS_MASK=7
-        NR_REPACK_FOLD=1
-        NR_STRAG_PCT=25
-        NR_PERSIST_ONE_MASK=6
-        NR_NOISE_FIELD=1
-        NR_FFWD_FM2_MIN_TOKENS=2560
-        NR_POST_ALPHA=1
-        NR_TCHAIN_TILES=1
-        FFX_VK_DLSS_NR_DEFAULT_SHADER_DIR="${FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR}"
-    )
-    target_link_libraries(ffx_vulkan_dlss_nr
-        PUBLIC ffx-vulkan::portable Vulkan::Vulkan
-        PRIVATE $<$<PLATFORM_ID:Linux>:pthread>
+endif()
+
+if(USVK_BUILD_DLSS_NR)
+    add_dependencies(usvk_vulkan usvk_dlssnr_shaders)
+    set_source_files_properties(
+        src/usvk_dlss_nr.cpp
+        src/dlssnr/nr_runtime.cpp
+        src/dlssnr/nr_native_plan.cpp
+        PROPERTIES COMPILE_DEFINITIONS
+        "NR_INT4=0;NR_GEMM_WIDE_MT=64;NR_GEMM_WIDE_NT=256;NR_GEMM_PROJ_MT=32;NR_GEMM_PROJ_NT=128;NR_PROJW_MIN_TOKENS=768;NR_GEMM_REMAP_HOST=1;NR_FFWD_WGW=4;NR_FFWD_GMAJOR=1;NR_UPSVIEW_VEC=1;NR_REPACK_VEC=1;NR_WIDE_UPS_MASK=7;NR_PERSIST_DF=1;NR_DS_FUSE=15;NR_DECUPS_VEC=16;NR_DECQ_SMALL=1;NR_PERSIST_DS_MASK=7;NR_PERSIST_UPS_MASK=7;NR_REPACK_FOLD=1;NR_STRAG_PCT=25;NR_PERSIST_ONE_MASK=6;NR_NOISE_FIELD=1;NR_FFWD_FM2_MIN_TOKENS=2560;NR_POST_ALPHA=1;NR_TCHAIN_TILES=1;USVK_DLSS_NR_DEFAULT_SHADER_DIR=\"${USVK_DLSS_NR_SHADER_OUTPUT_DIR}\""
     )
     if(NOT MSVC)
-        target_compile_options(ffx_vulkan_dlss_nr PRIVATE -Wall -Wextra)
         set_source_files_properties(
             src/dlssnr/nr_runtime.cpp
             src/dlssnr/nr_native_plan.cpp
@@ -835,816 +221,256 @@ if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
     endif()
 endif()
 
-# Convenience integration surface for a Vulkan application that vendors this
-# project.  It deliberately expresses availability through its transitive
-# targets instead of hiding version selection behind a global runtime switch:
-# hosts can link the individual effect targets when they want a smaller
-# closure, or this one when they expose the complete tested FSR3/FSR4 menu.
-add_library(ffx_vulkan_effects INTERFACE)
-add_library(ffx-vulkan::effects ALIAS ffx_vulkan_effects)
-add_library(UniversalScalers::effects ALIAS ffx_vulkan_effects)
-set_property(TARGET ffx_vulkan_effects PROPERTY EXPORT_NAME effects)
-target_link_libraries(ffx_vulkan_effects INTERFACE
-    ffx-vulkan::portable
-    ffx-vulkan::rayregeneration-contract
-    ffx-vulkan::radiancecache-contract
-    ffx-vulkan::dlss-contract
-    ffx-vulkan::xess-contract
-    ffx-vulkan::xess-recovered
-    ffx-vulkan::sgsr2
-    ffx-vulkan::nis
-    ffx-vulkan::mlframegen-contract
-    ffx-vulkan::unified-sr
-    ffx-vulkan::fsr4-v07-assets
-    ffx-vulkan::framegeneration-presenter-policy
-    ffx-vulkan::temporal-lifecycle)
-if(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN)
-    target_link_libraries(ffx_vulkan_effects INTERFACE
-        ffx-vulkan::fsr4-v07-vulkan)
-endif()
-if(FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND)
-    target_link_libraries(ffx_vulkan_effects INTERFACE
-        ffx-vulkan::fsr3-vk-backend-1.1.4)
-endif()
-if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
-    target_link_libraries(ffx_vulkan_effects INTERFACE
-        ffx-vulkan::fsr3-vk-backend-3.1.5
-        ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
-endif()
-if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
-    target_link_libraries(ffx_vulkan_effects INTERFACE
-        ffx-vulkan::dlss-nr)
+# ----------------------------------------------------------------------------
+# Tools & Examples
+# ----------------------------------------------------------------------------
+if(USVK_BUILD_PROBE)
+    add_executable(usvk_capability_probe tools/capability_probe.c)
+    target_link_libraries(usvk_capability_probe PRIVATE UniversalScalers::Vulkan)
+    set_target_properties(usvk_capability_probe PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED YES
+        C_EXTENSIONS OFF
+    )
 endif()
 
-if(FFX_VK_PORTABLE_INSTALL)
-    include(CMakePackageConfigHelpers)
-    include(GNUInstallDirs)
+if(USVK_BUILD_EXAMPLES)
+    add_executable(usvk_minimal_upscaler examples/minimal_upscaler/minimal_upscaler.c)
+    target_link_libraries(usvk_minimal_upscaler PRIVATE UniversalScalers::Vulkan)
+    set_target_properties(usvk_minimal_upscaler PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED YES
+        C_EXTENSIONS OFF
+    )
+endif()
 
-    # The reusable provider owns no model payload by default. A distributor
-    # that has a compatible source-v07 asset bundle may opt in explicitly; do
-    # not allow a partial directory to turn into a misleading installed demo.
-    if(FFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS)
-        if(NOT FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR)
-            message(FATAL_ERROR
-                "FFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS requires "
-                "FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR")
-        endif()
-        if(NOT EXISTS "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}/LICENSE-FSR4-v07.txt")
-            message(FATAL_ERROR
-                "FSR4 v07 asset directory lacks LICENSE-FSR4-v07.txt: "
-                "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}")
-        endif()
-        set(FFX_VK_FSR4_INSTALL_FILES
-            "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}/LICENSE-FSR4-v07.txt")
-        # These shared shaders and the aggregate manifest are selected by the
-        # asset API in addition to the per-model payloads below.
-        foreach(FFX_VK_FSR4_SHARED_FILE
-                fsr4_initializers.bin fsr4_pre_weights.bin
-                fsr4_shader_manifest.json rcas.spv spd_auto_exposure.spv)
-            if(NOT EXISTS
-               "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}/${FFX_VK_FSR4_SHARED_FILE}")
-                message(FATAL_ERROR
-                    "FSR4 v07 asset directory lacks ${FFX_VK_FSR4_SHARED_FILE}: "
-                    "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}")
-            endif()
-            list(APPEND FFX_VK_FSR4_INSTALL_FILES
-                "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}/${FFX_VK_FSR4_SHARED_FILE}")
-        endforeach()
-        foreach(FFX_VK_FSR4_MODEL native quality balanced performance ultraperf drs)
-            set(FFX_VK_FSR4_PREFIX
-                "${FFX_VK_PORTABLE_FSR4_V07_ASSET_DIR}/fsr4_model_v07_i8_${FFX_VK_FSR4_MODEL}")
-            foreach(FFX_VK_FSR4_REQUIRED_SUFFIX
-                    initializers.bin pre_weights.bin shader_manifest.json)
-                if(NOT EXISTS "${FFX_VK_FSR4_PREFIX}_${FFX_VK_FSR4_REQUIRED_SUFFIX}")
-                    message(FATAL_ERROR
-                        "FSR4 v07 asset directory lacks "
-                        "${FFX_VK_FSR4_PREFIX}_${FFX_VK_FSR4_REQUIRED_SUFFIX}")
-                endif()
-            endforeach()
-            file(GLOB FFX_VK_FSR4_MODEL_SPIRV
-                "${FFX_VK_FSR4_PREFIX}_*.spv")
-            if(NOT FFX_VK_FSR4_MODEL_SPIRV)
-                message(FATAL_ERROR
-                    "FSR4 v07 asset directory lacks model SPIR-V for "
-                    "${FFX_VK_FSR4_MODEL}")
-            endif()
-            list(APPEND FFX_VK_FSR4_INSTALL_FILES
-                "${FFX_VK_FSR4_PREFIX}_initializers.bin"
-                "${FFX_VK_FSR4_PREFIX}_pre_weights.bin"
-                "${FFX_VK_FSR4_PREFIX}_shader_manifest.json"
-                ${FFX_VK_FSR4_MODEL_SPIRV})
-        endforeach()
-        # Do not copy the directory wholesale: callers can keep alternate or
-        # obsolete blobs beside a valid bundle. The package carries only the
-        # required shared and model-prefixed, manifest-checked payload.
-        install(FILES ${FFX_VK_FSR4_INSTALL_FILES}
-            DESTINATION "${CMAKE_INSTALL_DATADIR}/ffx-vulkan/fsr4-v07")
-    endif()
-
-    # Export every stable, versioned public target.  The SDK source files are
-    # compiled into these archives, so consumers only need this package's
-    # headers and Vulkan; they do not need Q2RTX or a source-tree path.
-    set(FFX_VK_PORTABLE_INSTALL_TARGETS
-        ffx_vulkan_portable
-        ffx_vulkan_rayregeneration_contract
-        ffx_vulkan_radiancecache_contract
-        ffx_vulkan_dlss_contract
-        ffx_vulkan_xess_contract
-        ffx_vulkan_xess_recovered
-        ffx_vulkan_sgsr2
-        ffx_vulkan_nis
-        ffx_vulkan_mlframegen_contract
-        ffx_vulkan_unified_sr
-        ffx_vulkan_fsr4_v07_assets
-        ffx_vulkan_framegeneration_presenter_policy
-        ffx_vulkan_temporal_lifecycle
-        ffx_vulkan_effects)
-    if(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN)
-        list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
-            ffx_vulkan_fsr4_v07_vulkan)
-    endif()
-    if(FFX_VK_PORTABLE_BUILD_FSR3_HOST)
-        list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
-            ffx_vulkan_fsr3_host_1_1_4)
-    endif()
-    if(FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND)
-        list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
-            ffx_vulkan_fsr3_vk_backend_1_1_4)
-    endif()
-    if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
-        list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
-            ffx_vulkan_fsr3_vk_backend_3_1_5
-            ffx_vulkan_fsr3_vk_framegeneration_3_1_6)
-    endif()
-    if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
-        list(APPEND FFX_VK_PORTABLE_INSTALL_TARGETS
-            ffx_vulkan_dlss_nr)
-        install(DIRECTORY "${FFX_VK_DLSS_NR_SHADER_OUTPUT_DIR}/"
-            DESTINATION "${CMAKE_INSTALL_DATADIR}/ffx-vulkan/dlssnr_shaders")
-        install(DIRECTORY tools/dlssnr/
-            DESTINATION "${CMAKE_INSTALL_DATADIR}/ffx-vulkan/tools/dlssnr")
-    endif()
-
-    install(TARGETS ${FFX_VK_PORTABLE_INSTALL_TARGETS}
-        EXPORT ffx-vulkan-targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    # Export targets under both legacy ffx-vulkan and UniversalScalers_Vulkan namespaces
-    install(EXPORT ffx-vulkan-targets
-        FILE ffx-vulkan-targets.cmake
-        NAMESPACE ffx-vulkan::
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ffx-vulkan)
-    install(EXPORT ffx-vulkan-targets
-        FILE UniversalScalers_Vulkan-targets.cmake
+# ----------------------------------------------------------------------------
+# Install / Export (ONLY UniversalScalers::Catalog and UniversalScalers::Vulkan)
+# ----------------------------------------------------------------------------
+if(USVK_INSTALL)
+    install(TARGETS usvk_catalog usvk_vulkan
+        EXPORT UniversalScalers_Vulkan-targets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT UniversalScalers_Vulkan-targets
         NAMESPACE UniversalScalers::
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan)
-
-    # Legacy ffx-vulkan package config
-    configure_package_config_file(
-        cmake/ffx-vulkan-config.cmake.in
-        ${CMAKE_CURRENT_BINARY_DIR}/ffx-vulkan-config.cmake
-        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ffx-vulkan)
-    write_basic_package_version_file(
-        ${CMAKE_CURRENT_BINARY_DIR}/ffx-vulkan-config-version.cmake
-        VERSION ${PROJECT_VERSION}
-        COMPATIBILITY SameMajorVersion)
-    install(FILES
-        ${CMAKE_CURRENT_BINARY_DIR}/ffx-vulkan-config.cmake
-        ${CMAKE_CURRENT_BINARY_DIR}/ffx-vulkan-config-version.cmake
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/ffx-vulkan)
-
-    # UniversalScalers_Vulkan package config
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
+    )
     configure_package_config_file(
         cmake/UniversalScalers_Vulkan-config.cmake.in
-        ${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config.cmake
-        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan)
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
+    )
     write_basic_package_version_file(
-        ${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config-version.cmake
-        VERSION ${PROJECT_VERSION}
-        COMPATIBILITY SameMajorVersion)
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config-version.cmake"
+        VERSION "${PROJECT_VERSION}"
+        COMPATIBILITY SameMajorVersion
+    )
     install(FILES
-        ${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config.cmake
-        ${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config-version.cmake
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan)
-
-    # Standalone release packaging (CPack)
-    set(CPACK_PACKAGE_NAME "UniversalScalers-Vulkan")
-    set(CPACK_PACKAGE_VENDOR "FireBurn")
-    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Universal Multi-Vendor Vulkan Super Resolution and Frame Generation Framework (AMD FSR 4/3, Intel XeSS, NVIDIA DLSS)")
-    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-    set(CPACK_PACKAGE_INSTALL_DIRECTORY "UniversalScalers-Vulkan")
-    set(CPACK_GENERATOR "TGZ;ZIP")
-    set(CPACK_SOURCE_GENERATOR "TGZ;ZIP")
-    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.txt")
-    set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
-    include(CPack)
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config-version.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
+    )
 endif()
 
-if(FFX_VK_PORTABLE_BUILD_TESTS)
+# ----------------------------------------------------------------------------
+# Tests
+# ----------------------------------------------------------------------------
+if(USVK_BUILD_TESTS)
     enable_testing()
-    add_executable(ffx_vk_xess_recovered_c_test
-        examples/installed-full-stack/xess_c_contract.c)
-    target_compile_features(ffx_vk_xess_recovered_c_test PRIVATE c_std_11)
-    target_compile_definitions(ffx_vk_xess_recovered_c_test PRIVATE FFX_XESS_C_CONTRACT_STANDALONE=1)
-    target_link_libraries(ffx_vk_xess_recovered_c_test PRIVATE ffx-vulkan::xess-recovered)
-    set_property(TARGET ffx_vk_xess_recovered_c_test PROPERTY LINKER_LANGUAGE CXX)
-    add_test(NAME ffx_vk_xess_recovered_c COMMAND ffx_vk_xess_recovered_c_test)
-    add_executable(ffx_vk_xess_recovered_blob_test tests/xess_recovered_blob_test.c)
-    target_compile_features(ffx_vk_xess_recovered_blob_test PRIVATE c_std_11)
-    target_link_libraries(ffx_vk_xess_recovered_blob_test PRIVATE ffx-vulkan::xess-recovered)
-    set_property(TARGET ffx_vk_xess_recovered_blob_test PROPERTY LINKER_LANGUAGE CXX)
-    add_test(NAME ffx_vk_xess_recovered_blob COMMAND ffx_vk_xess_recovered_blob_test)
-    add_test(NAME ffx_vk_xess_conversion_source
-        COMMAND "${CMAKE_COMMAND}" "-DFFX_VK_MODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/xess_conversion_source.cmake")
 
-    # An installed package must be consumable without the source tree. Keep
-    # this top-level-only: when Q2RTX vendors the project its own install tree
-    # and test driver are outside this reusable package's ownership.
-    if(FFX_VK_PORTABLE_INSTALL AND
-       CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-        set(FFX_VK_INSTALLED_CONSUMER_ASSET_ARGUMENTS)
-        if(FFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS)
-            list(APPEND FFX_VK_INSTALLED_CONSUMER_ASSET_ARGUMENTS
-                -DFFX_VK_PACKAGE_EXPECT_FSR4_V07_ASSETS=ON)
+    function(usvk_add_c_test name src)
+        cmake_parse_arguments(ARG "INTERNAL" "" "LIBS" ${ARGN})
+        add_executable(${name} ${src})
+        set_target_properties(${name} PROPERTIES
+            C_STANDARD 11
+            C_STANDARD_REQUIRED YES
+            C_EXTENSIONS OFF
+        )
+        if(ARG_LIBS)
+            target_link_libraries(${name} PRIVATE ${ARG_LIBS})
+        else()
+            target_link_libraries(${name} PRIVATE UniversalScalers::Vulkan)
         endif()
-        add_test(NAME ffx_vk_installed_full_stack_consumer
-            COMMAND "${CMAKE_COMMAND}"
-                "-DFFX_VK_PACKAGE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
-                "-DFFX_VK_PACKAGE_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
-                ${FFX_VK_INSTALLED_CONSUMER_ASSET_ARGUMENTS}
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/installed_full_stack_consumer.cmake")
-        set_tests_properties(ffx_vk_installed_full_stack_consumer PROPERTIES
-            RUN_SERIAL TRUE)
-    endif()
+        if(ARG_INTERNAL)
+            target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        endif()
+        add_test(NAME ${name} COMMAND ${name})
+    endfunction()
 
-    add_executable(ffx_vk_rayregeneration_contract_test
-        tests/rayregeneration_contract_test.c)
-    target_link_libraries(ffx_vk_rayregeneration_contract_test PRIVATE
-        ffx-vulkan::rayregeneration-contract)
-    add_test(NAME ffx_vk_rayregeneration_contract
-        COMMAND ffx_vk_rayregeneration_contract_test)
-
-    add_executable(ffx_vk_radiancecache_contract_test
-        tests/radiancecache_contract_test.c)
-    target_link_libraries(ffx_vk_radiancecache_contract_test PRIVATE
-        ffx-vulkan::radiancecache-contract)
-    add_test(NAME ffx_vk_radiancecache_contract
-        COMMAND ffx_vk_radiancecache_contract_test)
-
-    add_executable(ffx_vk_dlss_contract_test
-        tests/dlss_contract_test.c)
-    target_link_libraries(ffx_vk_dlss_contract_test PRIVATE
-        ffx-vulkan::dlss-contract)
-    add_test(NAME ffx_vk_dlss_contract
-        COMMAND ffx_vk_dlss_contract_test)
-
-    add_executable(ffx_vk_xess_contract_test
-        tests/xess_contract_test.c)
-    target_link_libraries(ffx_vk_xess_contract_test PRIVATE
-        ffx-vulkan::xess-contract)
-    add_test(NAME ffx_vk_xess_contract
-        COMMAND ffx_vk_xess_contract_test)
-
-    add_executable(ffx_vk_unified_sr_test
-        tests/unified_sr_test.c)
-    target_link_libraries(ffx_vk_unified_sr_test PRIVATE
-        ffx-vulkan::unified-sr)
-    add_test(NAME ffx_vk_unified_sr
-        COMMAND ffx_vk_unified_sr_test)
-
-    # The catalog is also usable by a host UI without Vulkan or the renderer.
-    add_executable(ffx_vk_scaler_catalog_test tests/scaler_catalog_test.c)
-    target_include_directories(ffx_vk_scaler_catalog_test PRIVATE include)
-    target_compile_features(ffx_vk_scaler_catalog_test PRIVATE c_std_11)
-    add_test(NAME ffx_vk_scaler_catalog COMMAND ffx_vk_scaler_catalog_test)
-
-    add_executable(ffx_vk_all_scalers_test
-        tests/all_scalers_test.c)
-    target_link_libraries(ffx_vk_all_scalers_test PRIVATE
-        ffx-vulkan::unified-sr
-        ffx-vulkan::fsr4-v07-assets
-        ffx-vulkan::framegeneration-presenter-policy
-        ffx-vulkan::rayregeneration-contract)
-    add_test(NAME ffx_vk_all_scalers
-        COMMAND ffx_vk_all_scalers_test)
-
-    add_executable(ffx_vk_unified_sr_sample
-        examples/unified_sr_sample/unified_sr_minimal_sample.c)
-    target_compile_features(ffx_vk_unified_sr_sample PRIVATE c_std_11)
-    target_link_libraries(ffx_vk_unified_sr_sample PRIVATE
-        ffx-vulkan::unified-sr)
-    add_test(NAME ffx_vk_unified_sr_sample
-        COMMAND ffx_vk_unified_sr_sample)
-
-    add_executable(ffx_vk_mlframegen_contract_test
-        tests/mlframegen_contract_test.c)
-    target_link_libraries(ffx_vk_mlframegen_contract_test PRIVATE
-        ffx-vulkan::mlframegen-contract)
-    add_test(NAME ffx_vk_mlframegen_contract
-        COMMAND ffx_vk_mlframegen_contract_test)
-
-    add_executable(ffx_vk_temporal_lifecycle_test
-        tests/temporal_lifecycle_test.c)
-    target_link_libraries(ffx_vk_temporal_lifecycle_test PRIVATE
-        ffx-vulkan::temporal-lifecycle)
-    add_test(NAME ffx_vk_temporal_lifecycle
-        COMMAND ffx_vk_temporal_lifecycle_test)
-
-    add_executable(ffx_vk_memory_type_selection_test
-        tests/memory_type_selection_test.c)
-    target_include_directories(ffx_vk_memory_type_selection_test PRIVATE include)
-    target_compile_features(ffx_vk_memory_type_selection_test PRIVATE c_std_11)
-    target_link_libraries(ffx_vk_memory_type_selection_test PRIVATE Vulkan::Vulkan)
-    add_test(NAME ffx_vk_memory_type_selection
-        COMMAND ffx_vk_memory_type_selection_test)
-
-    add_executable(ffx_vk_sgsr2_test
-        tests/sgsr2_test.c)
-    target_compile_features(ffx_vk_sgsr2_test PRIVATE c_std_11)
-    target_link_libraries(ffx_vk_sgsr2_test PRIVATE
-        ffx-vulkan::sgsr2
-        Vulkan::Vulkan)
-    add_test(NAME ffx_vk_sgsr2_test
-        COMMAND ffx_vk_sgsr2_test)
-    set_tests_properties(ffx_vk_sgsr2_test PROPERTIES SKIP_RETURN_CODE 77)
-
-    add_executable(ffx_vk_nis_test
-        tests/nis_test.c)
-    target_compile_features(ffx_vk_nis_test PRIVATE c_std_11)
-    target_link_libraries(ffx_vk_nis_test PRIVATE
-        ffx-vulkan::nis
-        Vulkan::Vulkan)
-    add_test(NAME ffx_vk_nis_test
-        COMMAND ffx_vk_nis_test)
-    set_tests_properties(ffx_vk_nis_test PROPERTIES SKIP_RETURN_CODE 77)
-
-    if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
-        add_executable(ffx_vk_dlss_nr_test tests/dlss_nr_test.cpp)
-        set_target_properties(ffx_vk_dlss_nr_test PROPERTIES
+    function(usvk_add_cpp_test name src)
+        cmake_parse_arguments(ARG "INTERNAL;SERIAL" "" "LIBS" ${ARGN})
+        add_executable(${name} ${src})
+        set_target_properties(${name} PROPERTIES
             CXX_STANDARD 17
             CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
+            CXX_EXTENSIONS OFF
         )
-        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/dlss_models")
-            target_compile_definitions(ffx_vk_dlss_nr_test PRIVATE
-                FFX_VK_DLSS_NR_TEST_MODEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/dlss_models")
+        if(ARG_LIBS)
+            target_link_libraries(${name} PRIVATE ${ARG_LIBS})
+        else()
+            target_link_libraries(${name} PRIVATE UniversalScalers::Vulkan)
         endif()
-        target_link_libraries(ffx_vk_dlss_nr_test PRIVATE
-            ffx-vulkan::dlss-nr
-            Vulkan::Vulkan)
-        add_test(NAME ffx_vk_dlss_nr_test
-            COMMAND ffx_vk_dlss_nr_test)
-        set_tests_properties(ffx_vk_dlss_nr_test PROPERTIES
-            RUN_SERIAL TRUE
-            SKIP_RETURN_CODE 77)
+        if(ARG_INTERNAL)
+            target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        endif()
+        add_test(NAME ${name} COMMAND ${name})
+        if(ARG_SERIAL)
+            set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+        endif()
+    endfunction()
+
+    usvk_add_c_test(usvk_catalog_test tests/usvk_catalog_test.c LIBS UniversalScalers::Catalog)
+    usvk_add_c_test(usvk_types_test tests/usvk_types_test.c)
+    usvk_add_c_test(usvk_capabilities_test tests/usvk_capabilities_test.c)
+    usvk_add_c_test(usvk_fsr4_assets_test tests/usvk_fsr4_assets_test.c)
+
+    usvk_add_c_test(usvk_upscaler_test tests/usvk_upscaler_test.c)
+    set_tests_properties(usvk_upscaler_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    usvk_add_c_test(usvk_framegen_policy_test tests/usvk_framegen_policy_test.c)
+
+    usvk_add_cpp_test(usvk_framegen_smoke_rgba8_test tests/usvk_framegen_smoke_test.cpp SERIAL)
+    usvk_add_cpp_test(usvk_framegen_smoke_rgba16f_test tests/usvk_framegen_smoke_test.cpp SERIAL)
+    target_compile_definitions(usvk_framegen_smoke_rgba16f_test PRIVATE FSR316_SMOKE_RGBA16F=1)
+    usvk_add_cpp_test(usvk_framegen_smoke_motion_test tests/usvk_framegen_smoke_test.cpp SERIAL)
+    target_compile_definitions(usvk_framegen_smoke_motion_test PRIVATE FSR316_SMOKE_Q2RTX_MOTION=1)
+    usvk_add_cpp_test(usvk_framegen_smoke_scrgb_test tests/usvk_framegen_smoke_test.cpp SERIAL)
+    target_compile_definitions(usvk_framegen_smoke_scrgb_test PRIVATE FSR316_SMOKE_SCRGB=1)
+
+    usvk_add_c_test(usvk_sgsr2_test tests/usvk_sgsr2_test.c INTERNAL)
+    set_tests_properties(usvk_sgsr2_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    usvk_add_c_test(usvk_nis_test tests/usvk_nis_test.c INTERNAL)
+    set_tests_properties(usvk_nis_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    usvk_add_c_test(usvk_dlss_test tests/usvk_dlss_test.c INTERNAL)
+    set_tests_properties(usvk_dlss_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    usvk_add_c_test(usvk_xess_test tests/usvk_xess_test.c INTERNAL)
+    usvk_add_c_test(usvk_xess_recovered_test tests/usvk_xess_recovered_test.c INTERNAL)
+    set_tests_properties(usvk_xess_recovered_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    usvk_add_c_test(usvk_fsr3_bundle_test tests/usvk_fsr3_bundle_test.c INTERNAL)
+    target_include_directories(usvk_fsr3_bundle_test PRIVATE "${FFX_2_3_0_GENERATED_FSR3UPSCALER}")
+    target_compile_definitions(usvk_fsr3_bundle_test PRIVATE
+        FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
+    )
+    usvk_add_c_test(usvk_fsr3_reflection_test tests/usvk_fsr3_reflection_test.c INTERNAL)
+    target_include_directories(usvk_fsr3_reflection_test PRIVATE "${FFX_2_3_0_GENERATED_FSR3UPSCALER}")
+    target_compile_definitions(usvk_fsr3_reflection_test PRIVATE
+        FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
+        FSR3_316_FRAMEGEN_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
+    )
+    usvk_add_cpp_test(usvk_fsr3_bridge_test tests/usvk_fsr3_bridge_test.cpp INTERNAL SERIAL)
+    set_target_properties(usvk_fsr3_bridge_test PROPERTIES CXX_STANDARD 20)
+    target_include_directories(usvk_fsr3_bridge_test PRIVATE
+        "${FFX_2_3_0_ROOT}/api/include"
+        "${FFX_2_3_0_ROOT}/api/internal"
+        "${FFX_2_3_0_ROOT}/upscalers/include"
+        "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
+        "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
+        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
+        "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
+        "${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
+    )
+    target_compile_definitions(usvk_fsr3_bridge_test PRIVATE ${USVK_FFX_PRIVATE_DEFS})
+    if(NOT MSVC)
+        target_compile_options(usvk_fsr3_bridge_test PRIVATE
+            -include "${CMAKE_CURRENT_SOURCE_DIR}/src/usvk_win32_compat.hpp"
+        )
     endif()
 
-    add_test(NAME ffx_vk_public_headers_self_contained
+    if(USVK_BUILD_DLSS_NR)
+        usvk_add_cpp_test(usvk_dlss_nr_test tests/usvk_dlss_nr_test.cpp SERIAL)
+        target_compile_definitions(usvk_dlss_nr_test PRIVATE
+            USVK_DLSS_NR_TEST_MODEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/dlss_models"
+        )
+    endif()
+
+    if(USVK_BUILD_EXAMPLES)
+        add_test(NAME usvk_minimal_upscaler_test COMMAND usvk_minimal_upscaler)
+    endif()
+
+    find_path(VULKAN_INCLUDE_DIR NAMES vulkan/vulkan.h)
+    add_test(NAME usvk_public_headers_self_contained
         COMMAND "${CMAKE_COMMAND}"
             "-DINCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/include"
-            "-DVULKAN_INCLUDE_DIR=${Vulkan_INCLUDE_DIRS}"
+            "-DVULKAN_INCLUDE_DIR=${VULKAN_INCLUDE_DIR}"
             "-DC_COMPILER=${CMAKE_C_COMPILER}"
             "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_public_headers.cmake")
-
-    add_test(NAME ffx_vk_docs_and_tools
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_public_headers.cmake"
+    )
+    add_test(NAME usvk_docs_and_tools
         COMMAND "${CMAKE_COMMAND}"
             "-DMODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_and_tools.cmake")
-
-    add_test(NAME ffx_vk_fsr3_vendored_hashes
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_docs_and_tools.cmake"
+    )
+    add_test(NAME usvk_xess_conversion_source
         COMMAND "${CMAKE_COMMAND}"
-            "-DMANIFEST=${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-1.1.4/CURRENT_SHA256SUMS"
-            "-DBASE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-1.1.4"
-            -DEXPECTED_COUNT=122
+            "-DFFX_VK_MODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/xess_conversion_source.cmake"
+    )
+    add_test(NAME usvk_normalize_spirv_bindings
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_normalize_spirv_bindings.py"
+    )
+
+    add_test(NAME usvk_vendored_ffx_2_3_0_hashes
+        COMMAND "${CMAKE_COMMAND}"
+            "-DMANIFEST=${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0/CURRENT_SHA256SUMS"
+            "-DBASE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0"
+            -DEXPECTED_COUNT=166
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
+    )
+    add_test(NAME usvk_fsr3_generated_hashes
+        COMMAND "${CMAKE_COMMAND}"
+            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3UPSCALER}/SHA256SUMS"
+            "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
+            -DEXPECTED_COUNT=11
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
+    )
+    add_test(NAME usvk_framegen_source_hashes
+        COMMAND "${CMAKE_COMMAND}"
+            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/SOURCE_SHA256SUMS"
+            "-DBASE_DIR=${FFX_2_3_0_ROOT}"
+            -DEXPECTED_COUNT=18
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
+    )
+    add_test(NAME usvk_framegen_generated_hashes
+        COMMAND "${CMAKE_COMMAND}"
+            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/SHA256SUMS"
+            "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
+            -DEXPECTED_COUNT=18
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
+    )
+    add_test(NAME usvk_framegen_embedded_hashes
+        COMMAND "${CMAKE_COMMAND}"
+            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/EMBEDDED_SOURCE_SHA256SUMS"
+            "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
+            -DEXPECTED_COUNT=18
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
     )
 
-    if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
-        add_test(NAME ffx_vk_fsr3_3_1_5_vendored_hashes
-            COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0/CURRENT_SHA256SUMS"
-                "-DBASE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0"
-                -DEXPECTED_COUNT=166
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-        )
-
-        add_executable(ffx_vk_fsr3_3_1_5_header_test tests/fsr3_3_1_5_header_test.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_5_header_test PROPERTIES
-            CXX_STANDARD 20
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_include_directories(ffx_vk_fsr3_3_1_5_header_test PRIVATE
-            "${FFX_2_3_0_ROOT}/api/include"
-            "${FFX_2_3_0_ROOT}/api/internal"
-            "${FFX_2_3_0_ROOT}/upscalers/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-        )
-        add_test(NAME ffx_vk_fsr3_3_1_5_header_test
-            COMMAND ffx_vk_fsr3_3_1_5_header_test)
-
-        add_executable(ffx_vk_fsr3_3_1_5_host_graph_test
-            tests/fsr3_3_1_5_host_graph_test.cpp
-            $<TARGET_OBJECTS:ffx_vulkan_fsr3_host_3_1_5_scaffold>)
-        set_target_properties(ffx_vk_fsr3_3_1_5_host_graph_test PROPERTIES
-            CXX_STANDARD 20
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_compile_definitions(ffx_vk_fsr3_3_1_5_host_graph_test PRIVATE
-            FFX_VK_PORTABLE_NO_WATERMARK=1
-            ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS})
-        target_include_directories(ffx_vk_fsr3_3_1_5_host_graph_test PRIVATE
-            "${FFX_2_3_0_ROOT}/api/include"
-            "${FFX_2_3_0_ROOT}/api/internal"
-            "${FFX_2_3_0_ROOT}/upscalers/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
-        )
-        add_test(NAME ffx_vk_fsr3_3_1_5_host_graph_test
-            COMMAND ffx_vk_fsr3_3_1_5_host_graph_test)
-
-        # Exercise the real fixed-profile blob accessors used by the imported
-        # 3.1.6 FI/OF scheduler.  Keep this separately linked from the host
-        # scaffold: a scheduler/backend bridge is still a later milestone.
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_blob_test
-            tests/fsr3_3_1_6_framegen_blob_test.cpp
-            src/ffx_vk_fsr3_3_1_6_framegen_shaderblobs.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_blob_test PROPERTIES
-            CXX_STANDARD 20
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_blob_test PRIVATE
-            FFX_VK_PORTABLE_NO_WATERMARK=1
-            ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS})
-        target_include_directories(ffx_vk_fsr3_3_1_6_framegen_blob_test PRIVATE
-            "${FFX_2_3_0_ROOT}/api/include"
-            "${FFX_2_3_0_ROOT}/api/internal"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-            "${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}"
-        )
-        if(MSVC)
-            target_compile_options(ffx_vk_fsr3_3_1_6_framegen_blob_test PRIVATE /W4)
-        else()
-            target_compile_options(ffx_vk_fsr3_3_1_6_framegen_blob_test PRIVATE
-                -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-                -Wall -Wextra -Wpedantic)
-        endif()
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_blob_test
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_blob_test)
-
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_host_graph_test
-            tests/fsr3_3_1_6_framegen_host_graph_test.cpp
-            $<TARGET_OBJECTS:ffx_vulkan_fsr3_framegen_3_1_6_scaffold>
-            $<TARGET_OBJECTS:ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold>)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_host_graph_test PROPERTIES
-            CXX_STANDARD 20
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_host_graph_test PRIVATE
-            FFX_VK_PORTABLE_NO_WATERMARK=1
-            ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS})
-        target_include_directories(ffx_vk_fsr3_3_1_6_framegen_host_graph_test PRIVATE
-            "${FFX_2_3_0_ROOT}/api/include"
-            "${FFX_2_3_0_ROOT}/api/internal"
-            "${FFX_2_3_0_ROOT}/upscalers/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-            "${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}"
-        )
-        if(MSVC)
-            target_compile_options(ffx_vk_fsr3_3_1_6_framegen_host_graph_test PRIVATE /W4)
-        else()
-            target_compile_options(ffx_vk_fsr3_3_1_6_framegen_host_graph_test PRIVATE
-                -include "${CMAKE_CURRENT_SOURCE_DIR}/src/ffx_1_1_4_portability.hpp"
-                -Wall -Wextra -Wpedantic)
-        endif()
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_host_graph_test
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_host_graph_test)
-
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_pipeline_test
-            tests/fsr3_3_1_6_framegen_pipeline_test.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_pipeline_test PROPERTIES
-            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-        target_include_directories(ffx_vk_fsr3_3_1_6_framegen_pipeline_test PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/include"
-            "${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}")
-        target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_pipeline_test PRIVATE
-            ffx-vulkan::portable Vulkan::Vulkan)
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_pipeline_test
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_pipeline_test)
-        set_tests_properties(ffx_vk_fsr3_3_1_6_framegen_pipeline_test PROPERTIES
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
-
-        add_test(NAME ffx_vk_fsr3_3_1_5_generated_hashes
+    find_program(USVK_SPIRV_VAL spirv-val)
+    if(USVK_SPIRV_VAL)
+        add_test(NAME usvk_fsr3_spirv_val
             COMMAND "${CMAKE_COMMAND}"
                 "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3UPSCALER}/SHA256SUMS"
                 "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
+                "-DVALIDATOR=${USVK_SPIRV_VAL}"
                 -DEXPECTED_COUNT=11
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv_manifest.cmake"
         )
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_source_hashes
+        add_test(NAME usvk_framegen_spirv_val
             COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}/SOURCE_SHA256SUMS"
-                "-DBASE_DIR=${FFX_2_3_0_ROOT}"
+                "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/SHA256SUMS"
+                "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
+                "-DVALIDATOR=${USVK_SPIRV_VAL}"
                 -DEXPECTED_COUNT=18
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv_manifest.cmake"
         )
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_generated_hashes
-            COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}/SHA256SUMS"
-                "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}"
-                -DEXPECTED_COUNT=18
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-        )
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_embedded_hashes
-            COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}/EMBEDDED_SOURCE_SHA256SUMS"
-                "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}"
-                -DEXPECTED_COUNT=18
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-        )
-        find_program(FFX_VK_3_1_5_SPIRV_VAL spirv-val)
-        if(FFX_VK_3_1_5_SPIRV_VAL)
-        add_test(NAME ffx_vk_fsr3_3_1_5_spirv_val
-                COMMAND "${CMAKE_COMMAND}"
-                    "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3UPSCALER}/SHA256SUMS"
-                    "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-                    "-DVALIDATOR=${FFX_VK_3_1_5_SPIRV_VAL}"
-                    -DEXPECTED_COUNT=11
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv_manifest.cmake"
-            )
-            add_test(NAME ffx_vk_fsr3_3_1_6_framegen_spirv_val
-                COMMAND "${CMAKE_COMMAND}"
-                    "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}/SHA256SUMS"
-                    "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}"
-                    "-DVALIDATOR=${FFX_VK_3_1_5_SPIRV_VAL}"
-                    -DEXPECTED_COUNT=18
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv_manifest.cmake"
-            )
-        endif()
-
-        add_executable(ffx_vk_fsr3_3_1_5_reflection_test
-            tests/fsr3_3_1_5_reflection_test.c)
-        target_compile_definitions(ffx_vk_fsr3_3_1_5_reflection_test PRIVATE
-            FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-            FSR3_316_FRAMEGEN_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}")
-        target_link_libraries(ffx_vk_fsr3_3_1_5_reflection_test PRIVATE
-            ffx-vulkan::portable)
-        add_test(NAME ffx_vk_fsr3_3_1_5_reflection_test
-            COMMAND ffx_vk_fsr3_3_1_5_reflection_test)
-        add_executable(ffx_vk_fsr3_3_1_5_catalog_test tests/fsr3_3_1_5_catalog_test.c)
-        target_link_libraries(ffx_vk_fsr3_3_1_5_catalog_test PRIVATE ffx-vulkan::portable)
-        add_test(NAME ffx_vk_fsr3_3_1_5_catalog_test COMMAND ffx_vk_fsr3_3_1_5_catalog_test)
-
-        add_executable(ffx_vk_fsr3_3_1_5_bundle_test tests/fsr3_3_1_5_bundle_test.c)
-        target_compile_definitions(ffx_vk_fsr3_3_1_5_bundle_test PRIVATE
-            FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}")
-        target_link_libraries(ffx_vk_fsr3_3_1_5_bundle_test PRIVATE ffx-vulkan::portable)
-        add_test(NAME ffx_vk_fsr3_3_1_5_bundle_test COMMAND ffx_vk_fsr3_3_1_5_bundle_test)
-
-        add_executable(ffx_vk_fsr3_3_1_5_pipeline_test tests/fsr3_3_1_5_pipeline_test.c)
-        target_compile_definitions(ffx_vk_fsr3_3_1_5_pipeline_test PRIVATE
-            FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}")
-        target_link_libraries(ffx_vk_fsr3_3_1_5_pipeline_test PRIVATE ffx-vulkan::portable)
-        add_test(NAME ffx_vk_fsr3_3_1_5_pipeline_test COMMAND ffx_vk_fsr3_3_1_5_pipeline_test)
-        set_tests_properties(ffx_vk_fsr3_3_1_5_pipeline_test PROPERTIES
-            RUN_SERIAL TRUE
-            SKIP_RETURN_CODE 77)
-        add_executable(ffx_vk_fsr3_3_1_5_bridge_test
-            tests/fsr3_3_1_5_bridge_test.cpp
-            $<TARGET_OBJECTS:ffx_vulkan_fsr3_framegen_3_1_6_scaffold>
-            $<TARGET_OBJECTS:ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold>)
-        set_target_properties(ffx_vk_fsr3_3_1_5_bridge_test PROPERTIES
-            CXX_STANDARD 20
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO)
-        target_include_directories(ffx_vk_fsr3_3_1_5_bridge_test PRIVATE
-            "${FFX_2_3_0_ROOT}/api/include"
-            "${FFX_2_3_0_ROOT}/api/internal"
-            "${FFX_2_3_0_ROOT}/upscalers/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
-            "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
-            "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-            "${FFX_2_3_0_GENERATED_FSR3FRAMEGENERATION}")
-        target_compile_definitions(ffx_vk_fsr3_3_1_5_bridge_test PRIVATE
-            ${FFX_3_1_5_PRIVATE_SYMBOL_DEFINITIONS})
-        target_link_libraries(ffx_vk_fsr3_3_1_5_bridge_test PRIVATE
-            ffx-vulkan::fsr3-vk-backend-3.1.5)
-        add_test(NAME ffx_vk_fsr3_3_1_5_bridge_test COMMAND ffx_vk_fsr3_3_1_5_bridge_test)
-        set_tests_properties(ffx_vk_fsr3_3_1_5_bridge_test PROPERTIES
-            RUN_SERIAL TRUE
-            SKIP_RETURN_CODE 77)
-
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_api_smoke
-            tests/fsr3_3_1_6_framegen_api_smoke.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_api_smoke PROPERTIES
-            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-        target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_api_smoke PRIVATE
-            ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_api_smoke PRIVATE
-                FSR316_SMOKE_COUNT_OBJECTS=1)
-            target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_api_smoke PRIVATE
-                ${CMAKE_DL_LIBS})
-        endif()
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_api_smoke
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_api_smoke)
-        set_tests_properties(ffx_vk_fsr3_3_1_6_framegen_api_smoke PROPERTIES
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
-
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke
-            tests/fsr3_3_1_6_framegen_api_smoke.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke PROPERTIES
-            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-        target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke PRIVATE
-            FSR316_SMOKE_FLOAT16=1)
-        target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke PRIVATE
-            ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke)
-        set_tests_properties(ffx_vk_fsr3_3_1_6_framegen_rgba16f_api_smoke PROPERTIES
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
-
-        # Q2RTX keeps normalized motion in FLAT_MOTION.RG and depth derivatives
-        # in BA.  Exercise that exact sampled-input format as well as its
-        # RGBA16F HDRless scene/output presentation image.
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke
-            tests/fsr3_3_1_6_framegen_api_smoke.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke PROPERTIES
-            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-        target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke PRIVATE
-            FSR316_SMOKE_FLOAT16=1
-            FSR316_SMOKE_MOTION_RGBA16F=1)
-        target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke PRIVATE
-            ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke)
-        set_tests_properties(ffx_vk_fsr3_3_1_6_framegen_q2rtx_motion_api_smoke PROPERTIES
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
-
-        add_executable(ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke
-            tests/fsr3_3_1_6_framegen_api_smoke.cpp)
-        set_target_properties(ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke PROPERTIES
-            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
-        target_compile_definitions(ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke PRIVATE
-            FSR316_SMOKE_FLOAT16=1
-            FSR316_SMOKE_MOTION_RGBA16F=1
-            FSR316_SMOKE_SCRGB=1)
-        target_link_libraries(ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke PRIVATE
-            ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
-        add_test(NAME ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke
-            COMMAND ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke)
-        set_tests_properties(ffx_vk_fsr3_3_1_6_framegen_scrgb_api_smoke PROPERTIES
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
     endif()
-
-    add_executable(ffx_vk_contract_test tests/contract_test.c)
-    target_link_libraries(ffx_vk_contract_test PRIVATE ffx-vulkan::portable)
-    add_test(NAME ffx_vk_contract_test COMMAND ffx_vk_contract_test)
-
-    add_executable(ffx_vk_fsr4_v07_assets_test
-        tests/fsr4_v07_assets_test.c)
-    target_link_libraries(ffx_vk_fsr4_v07_assets_test PRIVATE
-        ffx-vulkan::fsr4-v07-assets)
-    add_test(NAME ffx_vk_fsr4_v07_assets_test COMMAND ffx_vk_fsr4_v07_assets_test)
-
-    if(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN)
-        add_executable(ffx_vk_fsr4_v07_lifetime_test
-            tests/fsr4_v07_lifetime_test.c)
-        target_link_libraries(ffx_vk_fsr4_v07_lifetime_test PRIVATE
-            ffx-vulkan::fsr4-v07-vulkan)
-        add_test(NAME ffx_vk_fsr4_v07_lifetime_test
-            COMMAND ffx_vk_fsr4_v07_lifetime_test)
-        set_tests_properties(ffx_vk_fsr4_v07_lifetime_test PROPERTIES
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
-
-        if(FFX_VK_PORTABLE_FSR4_V07_TEST_ASSET_DIR AND
-           EXISTS "${FFX_VK_PORTABLE_FSR4_V07_TEST_ASSET_DIR}")
-            add_executable(ffx_vk_fsr4_v07_spirv_layout_test
-                tests/fsr4_v07_spirv_layout_test.c)
-            target_compile_definitions(ffx_vk_fsr4_v07_spirv_layout_test PRIVATE
-                FFX_VK_FSR4_V07_TEST_ASSET_DIR="${FFX_VK_PORTABLE_FSR4_V07_TEST_ASSET_DIR}")
-            target_link_libraries(ffx_vk_fsr4_v07_spirv_layout_test PRIVATE
-                ffx-vulkan::fsr4-v07-vulkan
-                ffx-vulkan::fsr4-v07-assets)
-            add_test(NAME ffx_vk_fsr4_v07_spirv_layout_test
-                COMMAND ffx_vk_fsr4_v07_spirv_layout_test)
-        else()
-            message(STATUS
-                "Skipping FSR4 v07 SPIR-V layout test: no external source-v07 asset bundle")
-        endif()
-    endif()
-
-    add_executable(ffx_vk_framegeneration_presenter_policy_test
-        tests/framegeneration_presenter_policy_test.c)
-    target_link_libraries(ffx_vk_framegeneration_presenter_policy_test PRIVATE
-        ffx-vulkan::framegeneration-presenter-policy)
-    add_test(NAME ffx_vk_framegeneration_presenter_policy_test
-        COMMAND ffx_vk_framegeneration_presenter_policy_test)
-
-    if(FFX_VK_PORTABLE_BUILD_FSR3_HOST)
-        add_executable(ffx_vk_fsr3_host_test tests/fsr3_host_test.cpp)
-        set_target_properties(ffx_vk_fsr3_host_test PROPERTIES
-            CXX_STANDARD 17
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_link_libraries(ffx_vk_fsr3_host_test PRIVATE ffx-vulkan::fsr3-host-1.1.4)
-        add_test(NAME ffx_vk_fsr3_host_test COMMAND ffx_vk_fsr3_host_test)
-    endif()
-
-    if(FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND)
-        add_executable(ffx_vk_fsr3_shader_blob_test tests/fsr3_shader_blob_test.cpp)
-        set_target_properties(ffx_vk_fsr3_shader_blob_test PROPERTIES
-            CXX_STANDARD 17
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_include_directories(ffx_vk_fsr3_shader_blob_test PRIVATE
-            "${FFX_1_1_4_ROOT}/src/backends/shared"
-        )
-        target_link_libraries(ffx_vk_fsr3_shader_blob_test PRIVATE
-            ffx-vulkan::fsr3-vk-backend-1.1.4
-        )
-        add_test(NAME ffx_vk_fsr3_shader_blob_test COMMAND ffx_vk_fsr3_shader_blob_test)
-
-        add_test(NAME ffx_vk_fsr3_generated_hashes
-            COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_1_1_4_GENERATED_FSR3UPSCALER}/SHA256SUMS"
-                "-DBASE_DIR=${FFX_1_1_4_GENERATED_FSR3UPSCALER}"
-                -DEXPECTED_COUNT=200
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-        )
-
-        add_executable(ffx_vk_fsr3_backend_smoke tests/fsr3_vk_backend_smoke.cpp)
-        set_target_properties(ffx_vk_fsr3_backend_smoke PROPERTIES
-            CXX_STANDARD 17
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_link_libraries(ffx_vk_fsr3_backend_smoke PRIVATE
-            ffx-vulkan::fsr3-vk-backend-1.1.4
-            ffx-vulkan::portable
-        )
-        add_test(NAME ffx_vk_fsr3_backend_smoke COMMAND ffx_vk_fsr3_backend_smoke)
-        set_tests_properties(ffx_vk_fsr3_backend_smoke PROPERTIES
-            RUN_SERIAL TRUE
-            SKIP_RETURN_CODE 77
-        )
-
-        add_executable(ffx_vk_fsr3_portable_api_smoke tests/fsr3_vk_backend_smoke.cpp)
-        set_target_properties(ffx_vk_fsr3_portable_api_smoke PROPERTIES
-            CXX_STANDARD 17
-            CXX_STANDARD_REQUIRED YES
-            CXX_EXTENSIONS NO
-        )
-        target_compile_definitions(ffx_vk_fsr3_portable_api_smoke PRIVATE
-            FFX_VK_PORTABLE_ONLY=1
-        )
-        target_link_libraries(ffx_vk_fsr3_portable_api_smoke PRIVATE
-            ffx-vulkan::portable
-        )
-        add_test(NAME ffx_vk_fsr3_portable_api_smoke COMMAND ffx_vk_fsr3_portable_api_smoke)
-        set_tests_properties(ffx_vk_fsr3_portable_api_smoke PROPERTIES
-            RUN_SERIAL TRUE
-            SKIP_RETURN_CODE 77
-        )
-
-        find_program(FFX_VK_SPIRV_VAL spirv-val)
-        if(FFX_VK_SPIRV_VAL)
-            add_test(NAME ffx_vk_fsr3_spirv_val
-                COMMAND "${CMAKE_COMMAND}"
-                    "-DDUMPER=$<TARGET_FILE:ffx_vk_fsr3_shader_blob_test>"
-                    "-DVALIDATOR=${FFX_VK_SPIRV_VAL}"
-                    "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/fsr3upscaler-spv"
-                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv.cmake"
-            )
-
-        add_test(NAME ffx_vk_fsr3_framegen_generated_hashes
-            COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_1_1_4_GENERATED_FSR3FRAMEGENERATION}/SHA256SUMS"
-                "-DBASE_DIR=${FFX_1_1_4_GENERATED_FSR3FRAMEGENERATION}"
-                -DEXPECTED_COUNT=164
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-        )
-        endif()
-    endif()
-endif()
-
-if(FFX_VK_PORTABLE_BUILD_PROBE)
-    add_executable(ffx_vk_capability_probe tools/capability_probe.c)
-    target_link_libraries(ffx_vk_capability_probe PRIVATE
-        ffx-vulkan::unified-sr
-        ffx-vulkan::fsr4-v07-assets)
 endif()

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Verifies key scripts and headers documented in README.md and INTEGRATION_GUIDE.md
-# exist inside the standalone UniversalScalers-Vulkan tree.
+# Verifies key scripts, docs, and public v2.0.0 headers exist.
 
 if(NOT DEFINED MODULE_DIR)
     message(FATAL_ERROR "MODULE_DIR is required")
@@ -9,18 +8,21 @@ endif()
 set(REQUIRED_FILES
     "README.md"
     "INTEGRATION_GUIDE.md"
+    "UPSTREAM.md"
     "NOTICE.md"
     "CMakeLists.txt"
+    "tools/capability_probe.c"
     "tools/extract_fsr412_vk.py"
     "tools/dlssnr/extract_model.sh"
     "tools/dlssnr/compile_dlssnr_shaders.py"
-    "include/ffx_vk_all_scalers.h"
-    "include/ffx_vk_dlss_nr.h"
-    "include/ffx_vk_unified_sr.h"
-    "include/ffx_vk_scaler_catalog.h"
-    "include/ffx_vk_memory_utils.h"
-    "include/ffx_vk_sgsr2.h"
-    "include/ffx_vk_nis.h"
+    "include/usvk.h"
+    "include/usvk_catalog.h"
+    "include/usvk_types.h"
+    "include/usvk_capabilities.h"
+    "include/usvk_fsr4.h"
+    "include/usvk_upscaler.h"
+    "include/usvk_framegen.h"
+    "include/usvk_neural_render.h"
 )
 
 foreach(rel ${REQUIRED_FILES})
