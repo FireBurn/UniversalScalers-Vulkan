@@ -80,6 +80,33 @@ static bool create_test_image(
     return vkCreateImageView(dev, &vci, NULL, &out->view) == VK_SUCCESS;
 }
 
+static float fp16_to_f32(uint16_t h)
+{
+    uint32_t sign = (uint32_t)(h >> 15) << 31;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x3FFu;
+    uint32_t bits;
+    if (exp == 0u) {
+        if (mant == 0u) {
+            bits = sign;
+        } else {
+            exp = 127u - 14u;
+            while ((mant & 0x400u) == 0u) {
+                mant <<= 1;
+                --exp;
+            }
+            bits = sign | (exp << 23) | ((mant & 0x3FFu) << 13);
+        }
+    } else if (exp == 31u) {
+        bits = sign | 0x7F800000u | (mant << 13);
+    } else {
+        bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
+    }
+    float out;
+    memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
 static void destroy_test_image(VkDevice dev, TestImage *img)
 {
     if (img->view) vkDestroyImageView(dev, img->view, NULL);
@@ -175,7 +202,33 @@ int main(void)
         return 1;
     }
 
-    /* Staging readback buffer (4 bytes/pixel? R16G16B16A16_SFLOAT is 8 bytes/pixel, let's just check dispatch + 4-frame ping-pong). */
+    /* Staging readback buffer (8 bytes/pixel for RGBA16F output). */
+    VkDeviceSize readbackBytes = (VkDeviceSize)outW * (VkDeviceSize)outH * 8u;
+    VkBufferCreateInfo bci = {0};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = readbackBytes;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VkBuffer readbackBuf = VK_NULL_HANDLE;
+    VkDeviceMemory readbackMem = VK_NULL_HANDLE;
+    if (vkCreateBuffer(dev, &bci, NULL, &readbackBuf) != VK_SUCCESS)
+        return 1;
+    VkMemoryRequirements rbReqs = {0};
+    vkGetBufferMemoryRequirements(dev, readbackBuf, &rbReqs);
+    uint32_t rbMemIdx = ffxVkSelectMemoryTypeIndex(
+        &mp, rbReqs.memoryTypeBits,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        VK_FALSE, NULL);
+    if (rbMemIdx == UINT32_MAX)
+        return 1;
+    VkMemoryAllocateInfo rbMai = {0};
+    rbMai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    rbMai.allocationSize = rbReqs.size;
+    rbMai.memoryTypeIndex = rbMemIdx;
+    if (vkAllocateMemory(dev, &rbMai, NULL, &readbackMem) != VK_SUCCESS ||
+        vkBindBufferMemory(dev, readbackBuf, readbackMem, 0u) != VK_SUCCESS)
+        return 1;
+
     VkCommandPoolCreateInfo cpci = {0};
     cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cpci.queueFamilyIndex = chosenQ;
@@ -197,7 +250,8 @@ int main(void)
     sgsrCi.deviceInfo.instance = instance;
     sgsrCi.deviceInfo.physicalDevice = chosenGpu;
     sgsrCi.deviceInfo.device = dev;
-    sgsrCi.maxRenderSize = (FfxVkPortableExtent2D){inW, inH};
+    /* Match Q2RTX: maxRenderSize = display extent while dispatching smaller renderSize. */
+    sgsrCi.maxRenderSize = (FfxVkPortableExtent2D){outW, outH};
     sgsrCi.maxDisplaySize = (FfxVkPortableExtent2D){outW, outH};
 
     FfxVkSgsr2Context *ctx = NULL;
@@ -263,6 +317,24 @@ int main(void)
         pOut.state = FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS;
     }
 
+    {
+        VkImageMemoryBarrier rb = {0};
+        rb.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        rb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        rb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        rb.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        rb.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        rb.image = output.image;
+        rb.subresourceRange = rng;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0u, 0u, NULL, 0u, NULL, 1u, &rb);
+        VkBufferImageCopy region = {0};
+        region.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+        region.imageExtent = (VkExtent3D){outW, outH, 1u};
+        vkCmdCopyImageToBuffer(cmd, output.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            readbackBuf, 1u, &region);
+    }
+
     vkEndCommandBuffer(cmd);
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -274,7 +346,36 @@ int main(void)
         return 1;
     }
 
+    uint16_t *mapped = NULL;
+    if (vkMapMemory(dev, readbackMem, 0u, readbackBytes, 0u, (void **)&mapped) != VK_SUCCESS || !mapped) {
+        fprintf(stderr, "Failed to map SGSR2 readback buffer\n");
+        return 1;
+    }
+    const uint32_t sampleCoords[2][2] = {{16u, 16u}, {112u, 112u}};
+    const float expected[3] = {0.6f, 0.3f, 0.2f};
+    for (int s = 0; s < 2; ++s) {
+        uint32_t x = sampleCoords[s][0];
+        uint32_t y = sampleCoords[s][1];
+        size_t base = ((size_t)y * outW + x) * 4u;
+        float rgb[3] = {
+            fp16_to_f32(mapped[base + 0u]),
+            fp16_to_f32(mapped[base + 1u]),
+            fp16_to_f32(mapped[base + 2u]),
+        };
+        for (int c = 0; c < 3; ++c) {
+            if (!isfinite(rgb[c]) || fabsf(rgb[c] - expected[c]) > 0.08f) {
+                fprintf(stderr, "SGSR2 subrect readback mismatch at (%u,%u) ch=%d: got %.4f expected %.4f\n",
+                    x, y, c, rgb[c], expected[c]);
+                vkUnmapMemory(dev, readbackMem);
+                return 1;
+            }
+        }
+    }
+    vkUnmapMemory(dev, readbackMem);
+
     ffxVkSgsr2Destroy(ctx);
+    vkDestroyBuffer(dev, readbackBuf, NULL);
+    vkFreeMemory(dev, readbackMem, NULL);
     vkDestroyCommandPool(dev, cmdPool, NULL);
     destroy_test_image(dev, &color);
     destroy_test_image(dev, &depth);

@@ -57,10 +57,15 @@ void main() {
     ivec2 baseCoord = ivec2(floor(inPixel));
     vec2 f = fract(inPixel);
 
+    ivec2 maxCoord = ivec2(pc.inputExtent) - 1;
+    ivec2 c00 = clamp(baseCoord, ivec2(0), maxCoord);
+    ivec2 c10 = clamp(baseCoord + ivec2(1, 0), ivec2(0), maxCoord);
+    ivec2 c01 = clamp(baseCoord + ivec2(0, 1), ivec2(0), maxCoord);
+    ivec2 c11 = clamp(baseCoord + ivec2(1, 1), ivec2(0), maxCoord);
+
     /* Fetch local window center sample into shared memory for cooperative evaluation */
-    ivec2 loadCoord = clamp(baseCoord, ivec2(0), ivec2(pc.inputExtent) - 1);
-    s_colorTokens[localID.y][localID.x] = texelFetch(s_ColorIn, loadCoord, 0).rgb;
-    s_depthTokens[localID.y][localID.x] = texelFetch(s_DepthIn, loadCoord, 0).r;
+    s_colorTokens[localID.y][localID.x] = texelFetch(s_ColorIn, c00, 0).rgb;
+    s_depthTokens[localID.y][localID.x] = texelFetch(s_DepthIn, c00, 0).r;
     barrier();
 
     if (outCoord.x >= pc.outputExtent.x || outCoord.y >= pc.outputExtent.y)
@@ -69,13 +74,24 @@ void main() {
     vec4 wx = CatmullRom(f.x);
     vec4 wy = CatmullRom(f.y);
 
+    /* Smooth bilinear reference prevents single-pixel center snapping across subpixel phases. */
+    vec3 col00 = s_colorTokens[localID.y][localID.x];
+    vec3 col10 = texelFetch(s_ColorIn, c10, 0).rgb;
+    vec3 col01 = texelFetch(s_ColorIn, c01, 0).rgb;
+    vec3 col11 = texelFetch(s_ColorIn, c11, 0).rgb;
+    vec3 centerColor = mix(mix(col00, col10, f.x), mix(col01, col11, f.x), f.y);
+
+    float dep00 = s_depthTokens[localID.y][localID.x];
+    float dep10 = texelFetch(s_DepthIn, c10, 0).r;
+    float dep01 = texelFetch(s_DepthIn, c01, 0).r;
+    float dep11 = texelFetch(s_DepthIn, c11, 0).r;
+    float centerDepth = mix(mix(dep00, dep10, f.x), mix(dep01, dep11, f.x), f.y);
+    float centerLuma = Luminance(centerColor);
+
     /* Swin Transformer 8x8 Windowed Attention Reconstruction Pass:
      * Compute multi-tap spatial attention weights modulated by depth and feature similarity. */
     vec3 colorAcc = vec3(0.0);
     float weightAcc = 0.0;
-    float centerDepth = s_depthTokens[localID.y][localID.x];
-    vec3 centerColor = s_colorTokens[localID.y][localID.x];
-    float centerLuma = Luminance(centerColor);
 
     /* Local 2x2 bounding box for anti-ringing clamp */
     vec3 minColor = centerColor;
