@@ -55,10 +55,10 @@ The unified API classifies GPUs into four capability tiers:
 ## 3. Integrating with CMake
 
 ### Option A: Submodule / Vendored Directory
-Link `ffx-vulkan::effects` to pull in all upscalers (`unified-sr`, `sgsr2`, `nis`, `dlss-contract`, `xess-contract`, `fsr4-v07-vulkan`, `fsr3-vk-backend-3.1.5`, `fsr3-vk-framegeneration-3.1.6`), or link `ffx-vulkan::unified-sr` for the minimal unified SR umbrella:
+Link `UniversalScalers::effects` to pull in all upscalers (`unified-sr`, `dlss-nr`, `sgsr2`, `nis`, `dlss-contract`, `xess-contract`, `fsr4-v07-vulkan`, `fsr3-vk-backend-3.1.5`, `fsr3-vk-framegeneration-3.1.6`), or link `UniversalScalers::unified-sr` for the minimal unified SR umbrella (`ffx-vulkan::*` aliases are also preserved for backwards compatibility):
 ```cmake
-add_subdirectory(extern/ffx-vulkan)
-target_link_libraries(MyGameEngine PRIVATE ffx-vulkan::effects)
+add_subdirectory(extern/UniversalScalers-Vulkan)
+target_link_libraries(MyGameEngine PRIVATE UniversalScalers::effects)
 ```
 
 For host settings UI integration, include `<ffx_vk_all_scalers.h>` and `<ffx_vk_scaler_catalog.h>`. Use `ffxVkScalerAvailableMaskFromCaps(&srContext.capabilities)` to enable applicable menu entries and `ffxVkScalerOptionConfigurable(model, option, values, availableMask)` to show only the options relevant to the currently selected upscaler (such as `FFX_VK_SCALER_OPTION_DLSS_PRESET` for DLSS 4.5 or `FFX_VK_SCALER_OPTION_SHARPNESS` for NIS/FSR). All public headers include explicit C11 standard headers (`<stdbool.h>`, `<stdint.h>`) and internal Vulkan allocations route through `ffxVkSelectMemoryTypeIndex` (`ffx_vk_memory_utils.h`) so UMA, protected-memory, and `VK_AMD_device_coherent_memory` systems are handled safely.
@@ -72,13 +72,13 @@ FetchContent_Declare(
     GIT_TAG        main
 )
 FetchContent_MakeAvailable(UniversalScalers_Vulkan)
-target_link_libraries(MyGameEngine PRIVATE ffx-vulkan::unified-sr)
+target_link_libraries(MyGameEngine PRIVATE UniversalScalers::unified-sr)
 ```
 
 ### Option C: System / Installed Package
 ```cmake
-find_package(ffx-vulkan CONFIG REQUIRED)
-target_link_libraries(MyGameEngine PRIVATE ffx-vulkan::unified-sr)
+find_package(UniversalScalers_Vulkan CONFIG REQUIRED)
+target_link_libraries(MyGameEngine PRIVATE UniversalScalers::unified-sr)
 ```
 
 ---
@@ -249,9 +249,9 @@ All libraries are covered by automated unit and integration tests:
 
 ```bash
 # Build standalone tests in strict C11 mode
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF -DFFX_VK_PORTABLE_BUILD_TESTS=ON
-cmake --build build/ffx-vulkan -j$(nproc)
+cmake -S extern/UniversalScalers-Vulkan -B build/UniversalScalers-Vulkan -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF -DFFX_VK_PORTABLE_BUILD_TESTS=ON
+cmake --build build/UniversalScalers-Vulkan -j$(nproc)
 
 # Run test suite
-ctest --test-dir build/ffx-vulkan --output-on-failure
+ctest --test-dir build/UniversalScalers-Vulkan --output-on-failure
 ```

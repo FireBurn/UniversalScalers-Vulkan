@@ -52,6 +52,7 @@ add_library(ffx_vulkan_fsr4_v07_assets STATIC
     src/ffx_vk_fsr4_v07_assets.c
 )
 add_library(ffx-vulkan::fsr4-v07-assets ALIAS ffx_vulkan_fsr4_v07_assets)
+add_library(UniversalScalers::fsr4-v07-assets ALIAS ffx_vulkan_fsr4_v07_assets)
 set_property(TARGET ffx_vulkan_fsr4_v07_assets PROPERTY
     EXPORT_NAME fsr4-v07-assets)
 target_compile_features(ffx_vulkan_fsr4_v07_assets PUBLIC c_std_11)
@@ -72,6 +73,8 @@ add_library(ffx_vulkan_framegeneration_presenter_policy STATIC
     src/ffx_vk_framegeneration_presenter.c)
 add_library(ffx-vulkan::framegeneration-presenter-policy ALIAS
     ffx_vulkan_framegeneration_presenter_policy)
+add_library(UniversalScalers::framegeneration-presenter-policy ALIAS
+    ffx_vulkan_framegeneration_presenter_policy)
 set_property(TARGET ffx_vulkan_framegeneration_presenter_policy PROPERTY
     EXPORT_NAME framegeneration-presenter-policy)
 target_compile_features(ffx_vulkan_framegeneration_presenter_policy PUBLIC c_std_11)
@@ -91,6 +94,7 @@ endif()
 add_library(ffx_vulkan_temporal_lifecycle STATIC
     src/ffx_vk_temporal_lifecycle.c)
 add_library(ffx-vulkan::temporal-lifecycle ALIAS ffx_vulkan_temporal_lifecycle)
+add_library(UniversalScalers::temporal-lifecycle ALIAS ffx_vulkan_temporal_lifecycle)
 set_property(TARGET ffx_vulkan_temporal_lifecycle PROPERTY
     EXPORT_NAME temporal-lifecycle)
 target_compile_features(ffx_vulkan_temporal_lifecycle PUBLIC c_std_11)
@@ -113,6 +117,8 @@ if(FFX_VK_PORTABLE_BUILD_FSR4_V07_VULKAN)
         src/ffx_vk_fsr4_v07_provider.c
     )
     add_library(ffx-vulkan::fsr4-v07-vulkan ALIAS
+        ffx_vulkan_fsr4_v07_vulkan)
+    add_library(UniversalScalers::fsr4-v07-vulkan ALIAS
         ffx_vulkan_fsr4_v07_vulkan)
     set_property(TARGET ffx_vulkan_fsr4_v07_vulkan PROPERTY
         EXPORT_NAME fsr4-v07-vulkan)
@@ -143,6 +149,7 @@ add_library(ffx_vulkan_portable STATIC
     src/ffx_vk_fsr3_3_1_5_descriptor.c
 )
 add_library(ffx-vulkan::portable ALIAS ffx_vulkan_portable)
+add_library(UniversalScalers::portable ALIAS ffx_vulkan_portable)
 set_property(TARGET ffx_vulkan_portable PROPERTY EXPORT_NAME portable)
 
 target_compile_features(ffx_vulkan_portable PUBLIC c_std_11)
@@ -168,6 +175,8 @@ add_library(ffx_vulkan_rayregeneration_contract STATIC
     src/ffx_vk_rayregeneration_contract.c)
 add_library(ffx-vulkan::rayregeneration-contract ALIAS
     ffx_vulkan_rayregeneration_contract)
+add_library(UniversalScalers::rayregeneration-contract ALIAS
+    ffx_vulkan_rayregeneration_contract)
 set_property(TARGET ffx_vulkan_rayregeneration_contract PROPERTY
     EXPORT_NAME rayregeneration-contract)
 target_compile_features(ffx_vulkan_rayregeneration_contract PUBLIC c_std_11)
@@ -189,6 +198,8 @@ endif()
 add_library(ffx_vulkan_radiancecache_contract STATIC
     src/ffx_vk_radiancecache_contract.c)
 add_library(ffx-vulkan::radiancecache-contract ALIAS
+    ffx_vulkan_radiancecache_contract)
+add_library(UniversalScalers::radiancecache-contract ALIAS
     ffx_vulkan_radiancecache_contract)
 set_property(TARGET ffx_vulkan_radiancecache_contract PROPERTY
     EXPORT_NAME radiancecache-contract)
@@ -215,6 +226,8 @@ add_library(ffx_vulkan_dlss_contract STATIC
     src/ffx_vk_dlss_contract.c)
 add_library(ffx-vulkan::dlss-contract ALIAS
     ffx_vulkan_dlss_contract)
+add_library(UniversalScalers::dlss-contract ALIAS
+    ffx_vulkan_dlss_contract)
 set_property(TARGET ffx_vulkan_dlss_contract PROPERTY
     EXPORT_NAME dlss-contract)
 target_compile_features(ffx_vulkan_dlss_contract PUBLIC c_std_11)
@@ -240,6 +253,8 @@ add_library(ffx_vulkan_xess_contract STATIC
     src/ffx_vk_xess_contract.c)
 add_library(ffx-vulkan::xess-contract ALIAS
     ffx_vulkan_xess_contract)
+add_library(UniversalScalers::xess-contract ALIAS
+    ffx_vulkan_xess_contract)
 set_property(TARGET ffx_vulkan_xess_contract PROPERTY
     EXPORT_NAME xess-contract)
 target_compile_features(ffx_vulkan_xess_contract PUBLIC c_std_11)
@@ -260,6 +275,7 @@ endif()
 
 add_library(ffx_vulkan_xess_recovered STATIC src/ffx_vk_xess_recovered.cpp)
 add_library(ffx-vulkan::xess-recovered ALIAS ffx_vulkan_xess_recovered)
+add_library(UniversalScalers::xess-recovered ALIAS ffx_vulkan_xess_recovered)
 set_property(TARGET ffx_vulkan_xess_recovered PROPERTY EXPORT_NAME xess-recovered)
 target_compile_features(ffx_vulkan_xess_recovered PRIVATE cxx_std_17)
 target_include_directories(ffx_vulkan_xess_recovered PUBLIC
@@ -277,6 +293,8 @@ endif()
 add_library(ffx_vulkan_sgsr2 STATIC
     src/ffx_vk_sgsr2.c)
 add_library(ffx-vulkan::sgsr2 ALIAS
+    ffx_vulkan_sgsr2)
+add_library(UniversalScalers::sgsr2 ALIAS
     ffx_vulkan_sgsr2)
 set_property(TARGET ffx_vulkan_sgsr2 PROPERTY
     EXPORT_NAME sgsr2)
@@ -303,6 +321,8 @@ add_library(ffx_vulkan_nis STATIC
     src/ffx_vk_nis.c)
 add_library(ffx-vulkan::nis ALIAS
     ffx_vulkan_nis)
+add_library(UniversalScalers::nis ALIAS
+    ffx_vulkan_nis)
 set_property(TARGET ffx_vulkan_nis PROPERTY
     EXPORT_NAME nis)
 target_compile_features(ffx_vulkan_nis PUBLIC c_std_11)
@@ -328,6 +348,8 @@ endif()
 add_library(ffx_vulkan_unified_sr STATIC
     src/ffx_vk_unified_sr.c)
 add_library(ffx-vulkan::unified-sr ALIAS
+    ffx_vulkan_unified_sr)
+add_library(UniversalScalers::unified-sr ALIAS
     ffx_vulkan_unified_sr)
 set_property(TARGET ffx_vulkan_unified_sr PROPERTY
     EXPORT_NAME unified-sr)
@@ -358,6 +380,8 @@ endif()
 add_library(ffx_vulkan_mlframegen_contract STATIC
     src/ffx_vk_mlframegen_contract.c)
 add_library(ffx-vulkan::mlframegen-contract ALIAS
+    ffx_vulkan_mlframegen_contract)
+add_library(UniversalScalers::mlframegen-contract ALIAS
     ffx_vulkan_mlframegen_contract)
 set_property(TARGET ffx_vulkan_mlframegen_contract PROPERTY
     EXPORT_NAME mlframegen-contract)
@@ -390,6 +414,7 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_HOST)
         "${FFX_1_1_4_ROOT}/src/components/fsr3/ffx_fsr3.cpp"
     )
     add_library(ffx-vulkan::fsr3-host-1.1.4 ALIAS ffx_vulkan_fsr3_host_1_1_4)
+    add_library(UniversalScalers::fsr3-host-1.1.4 ALIAS ffx_vulkan_fsr3_host_1_1_4)
     set_property(TARGET ffx_vulkan_fsr3_host_1_1_4 PROPERTY
         EXPORT_NAME fsr3-host-1.1.4)
     set_target_properties(ffx_vulkan_fsr3_host_1_1_4 PROPERTIES
@@ -428,6 +453,7 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_VK_BACKEND)
         "${FFX_1_1_4_ROOT}/src/shared/ffx_breadcrumbs_list.cpp"
     )
     add_library(ffx-vulkan::fsr3-vk-backend-1.1.4 ALIAS ffx_vulkan_fsr3_vk_backend_1_1_4)
+    add_library(UniversalScalers::fsr3-vk-backend-1.1.4 ALIAS ffx_vulkan_fsr3_vk_backend_1_1_4)
     set_property(TARGET ffx_vulkan_fsr3_vk_backend_1_1_4 PROPERTY
         EXPORT_NAME fsr3-vk-backend-1.1.4)
     set_target_properties(ffx_vulkan_fsr3_vk_backend_1_1_4 PROPERTIES
@@ -546,6 +572,8 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
     )
     add_library(ffx-vulkan::fsr3-host-3.1.5-scaffold ALIAS
         ffx_vulkan_fsr3_host_3_1_5_scaffold)
+    add_library(UniversalScalers::fsr3-host-3.1.5-scaffold ALIAS
+        ffx_vulkan_fsr3_host_3_1_5_scaffold)
     set_target_properties(ffx_vulkan_fsr3_host_3_1_5_scaffold PROPERTIES
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED YES
@@ -621,6 +649,8 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
     )
     add_library(ffx-vulkan::fsr3-framegen-3.1.6-scaffold ALIAS
         ffx_vulkan_fsr3_framegen_3_1_6_scaffold)
+    add_library(UniversalScalers::fsr3-framegen-3.1.6-scaffold ALIAS
+        ffx_vulkan_fsr3_framegen_3_1_6_scaffold)
     set_target_properties(ffx_vulkan_fsr3_framegen_3_1_6_scaffold PROPERTIES
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED YES
@@ -651,6 +681,8 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
         $<TARGET_OBJECTS:ffx_vulkan_fsr3_host_3_1_5_scaffold>
     )
     add_library(ffx-vulkan::fsr3-vk-backend-3.1.5 ALIAS
+        ffx_vulkan_fsr3_vk_backend_3_1_5)
+    add_library(UniversalScalers::fsr3-vk-backend-3.1.5 ALIAS
         ffx_vulkan_fsr3_vk_backend_3_1_5)
     set_property(TARGET ffx_vulkan_fsr3_vk_backend_3_1_5 PROPERTY
         EXPORT_NAME fsr3-vk-backend-3.1.5)
@@ -694,6 +726,8 @@ if(FFX_VK_PORTABLE_BUILD_FSR3_3_1_5_SCAFFOLD)
         $<TARGET_OBJECTS:ffx_vulkan_fsr3_sdk_core_3_1_5_scaffold>
     )
     add_library(ffx-vulkan::fsr3-vk-framegeneration-3.1.6 ALIAS
+        ffx_vulkan_fsr3_vk_framegeneration_3_1_6)
+    add_library(UniversalScalers::fsr3-vk-framegeneration-3.1.6 ALIAS
         ffx_vulkan_fsr3_vk_framegeneration_3_1_6)
     set_property(TARGET ffx_vulkan_fsr3_vk_framegeneration_3_1_6 PROPERTY
         EXPORT_NAME fsr3-vk-framegeneration-3.1.6)
@@ -742,6 +776,7 @@ if(FFX_VK_PORTABLE_BUILD_DLSS_NR)
         src/dlssnr/nr_native_plan.cpp
     )
     add_library(ffx-vulkan::dlss-nr ALIAS ffx_vulkan_dlss_nr)
+    add_library(UniversalScalers::dlss-nr ALIAS ffx_vulkan_dlss_nr)
     set_property(TARGET ffx_vulkan_dlss_nr PROPERTY EXPORT_NAME dlss-nr)
     add_dependencies(ffx_vulkan_dlss_nr ffx_vk_dlssnr_shaders)
     set_target_properties(ffx_vulkan_dlss_nr PROPERTIES
@@ -807,6 +842,7 @@ endif()
 # closure, or this one when they expose the complete tested FSR3/FSR4 menu.
 add_library(ffx_vulkan_effects INTERFACE)
 add_library(ffx-vulkan::effects ALIAS ffx_vulkan_effects)
+add_library(UniversalScalers::effects ALIAS ffx_vulkan_effects)
 set_property(TARGET ffx_vulkan_effects PROPERTY EXPORT_NAME effects)
 target_link_libraries(ffx_vulkan_effects INTERFACE
     ffx-vulkan::portable

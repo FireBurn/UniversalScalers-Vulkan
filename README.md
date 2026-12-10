@@ -181,35 +181,35 @@ For all FSR3 paths, either vendor this directory (including `upstream/` and
 `generated/`) and use `add_subdirectory`:
 
 ```cmake
-add_subdirectory(extern/ffx-vulkan)
+add_subdirectory(extern/UniversalScalers-Vulkan)
 target_link_libraries(my_renderer PRIVATE
-    ffx-vulkan::portable
-    ffx-vulkan::rayregeneration-contract
-    ffx-vulkan::radiancecache-contract
-    ffx-vulkan::fsr3-vk-framegeneration-3.1.6
-    ffx-vulkan::framegeneration-presenter-policy
-    ffx-vulkan::fsr4-v07-vulkan)
+    UniversalScalers::portable
+    UniversalScalers::rayregeneration-contract
+    UniversalScalers::radiancecache-contract
+    UniversalScalers::fsr3-vk-framegeneration-3.1.6
+    UniversalScalers::framegeneration-presenter-policy
+    UniversalScalers::fsr4-v07-vulkan)
 ```
 
-For a host that wants the complete tested FSR3+FSR4 feature closure, link the
-convenience `ffx-vulkan::effects` target instead. It is demonstrated by the
+For a host that wants the complete tested feature closure, link the
+convenience `UniversalScalers::effects` target instead. It is demonstrated by the
 independent [full-stack contract](examples/full-stack):
 
 ```sh
-cmake -S extern/ffx-vulkan/examples/full-stack -B build/ffx-full-stack
-cmake --build build/ffx-full-stack
-./build/ffx-full-stack/ffx_vk_full_stack_contract
+cmake -S extern/UniversalScalers-Vulkan/examples/full-stack -B build/us-full-stack
+cmake --build build/us-full-stack
+./build/us-full-stack/ffx_vk_full_stack_contract
 ```
 
 or install the complete static-library package and link the same target from a
 clean C++ consumer:
 
 ```sh
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan
-cmake --build build/ffx-vulkan
-cmake --install build/ffx-vulkan --prefix /opt/ffx-vulkan
-cmake -S extern/ffx-vulkan/examples/installed-full-stack -B build/consumer \
-  -DCMAKE_PREFIX_PATH=/opt/ffx-vulkan
+cmake -S extern/UniversalScalers-Vulkan -B build/UniversalScalers-Vulkan
+cmake --build build/UniversalScalers-Vulkan
+cmake --install build/UniversalScalers-Vulkan --prefix /opt/UniversalScalers-Vulkan
+cmake -S extern/UniversalScalers-Vulkan/examples/installed-full-stack -B build/consumer \
+  -DCMAKE_PREFIX_PATH=/opt/UniversalScalers-Vulkan
 cmake --build build/consumer
 ./build/consumer/ffx_vk_installed_full_stack_contract
 ```
@@ -313,11 +313,11 @@ The dependency-complete FSR4-v07 subset can also be installed as a CMake
 package:
 
 ```sh
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan
-cmake --build build/ffx-vulkan --target ffx_vulkan_fsr4_v07_vulkan
-cmake --install build/ffx-vulkan --prefix /opt/ffx-vulkan
-cmake -S extern/ffx-vulkan/examples/consumer -B build/consumer \
-  -DCMAKE_PREFIX_PATH=/opt/ffx-vulkan
+cmake -S extern/UniversalScalers-Vulkan -B build/UniversalScalers-Vulkan
+cmake --build build/UniversalScalers-Vulkan --target ffx_vulkan_fsr4_v07_vulkan
+cmake --install build/UniversalScalers-Vulkan --prefix /opt/UniversalScalers-Vulkan
+cmake -S extern/UniversalScalers-Vulkan/examples/consumer -B build/consumer \
+  -DCMAKE_PREFIX_PATH=/opt/UniversalScalers-Vulkan
 cmake --build build/consumer
 ```
 
@@ -335,11 +335,11 @@ The reusable library deliberately carries no model data by default. A package
 builder with a compatible, licensed source-v07 bundle can make that explicit:
 
 ```sh
-cmake -S extern/ffx-vulkan -B build/ffx-vulkan \
+cmake -S extern/UniversalScalers-Vulkan -B build/UniversalScalers-Vulkan \
   -DFFX_VK_PORTABLE_INSTALL_FSR4_V07_ASSETS=ON \
   -DFFX_VK_PORTABLE_FSR4_V07_ASSET_DIR=/path/to/fsr4_shaders
-cmake --build build/ffx-vulkan
-cmake --install build/ffx-vulkan --prefix /opt/ffx-vulkan
+cmake --build build/UniversalScalers-Vulkan
+cmake --install build/UniversalScalers-Vulkan --prefix /opt/UniversalScalers-Vulkan
 ```
 
 Configuration fails unless the notice plus every native/quality/balanced/

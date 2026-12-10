@@ -19,7 +19,9 @@ intentionally absent and the redistributable suite contains 35 tests. Supply
 when that bundle is lawful to use; the exhaustive layout test then raises the
 count to 36.
 
-From the Q2RTX checkout, create a review branch for the new repository:
+Note: Q2RTX now consumes this repository as a git submodule at
+`extern/UniversalScalers-Vulkan` (rather than an inline `extern/ffx-vulkan`
+subtree). For historical subtree reference, an older inline split used:
 
 ```sh
 git subtree split --prefix=extern/ffx-vulkan -b ffx-vulkan-release
