@@ -6,7 +6,7 @@
  *
  * Qualcomm Snapdragon Game Super Resolution 2 (SGSR 2) — Pass 1 (Convert)
  * Linearizes depth, computes 3x3 silhouette/disocclusion depth factor & dilated
- * motion vectors, applies invertible tone mapping + YCoCg 11-11-10 quantization.
+ * motion vectors, applies invertible tone mapping + FP16 YCoCg storage.
  */
 
 #extension GL_EXT_samplerless_texture_functions : enable
@@ -36,7 +36,7 @@ layout(set = 0, binding = 1) uniform sampler2D InputColor;
 layout(set = 0, binding = 2) uniform sampler2D InputDepth;
 layout(set = 0, binding = 3) uniform sampler2D InputMotion;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D MotionDepthClipAlphaBuffer;
-layout(set = 0, binding = 5, r32ui) uniform writeonly uimage2D YCoCgColor;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D YCoCgColor;
 
 #define SGSR2_FLAG_DEPTH_INVERTED 1u
 
@@ -47,14 +47,6 @@ float LinearizeDepth(float d, float nearZ, float farZ, bool inverted)
         return (nearZ * farZ) / max(mix(nearZ, farZ, z), 1e-6);
     }
     return (nearZ * farZ) / max(mix(farZ, nearZ, z), 1e-6);
-}
-
-uint EncodeYCoCg111110(vec3 ycocg)
-{
-    uint y11  = uint(clamp(ycocg.x, 0.0, 1.0) * 2047.0 + 0.5);
-    uint co11 = uint(clamp(ycocg.y + 0.5, 0.0, 1.0) * 2047.0 + 0.5);
-    uint cg10 = uint(clamp(ycocg.z + 0.5, 0.0, 1.0) * 1023.0 + 0.5);
-    return (y11 << 21u) | ((co11 & 2047u) << 10u) | (cg10 & 1023u);
 }
 
 void main()
@@ -126,5 +118,5 @@ void main()
     float y  = t + cg;
 
     imageStore(MotionDepthClipAlphaBuffer, ipos, vec4(sgsrMotion, depthFactor, colorMaxOut));
-    imageStore(YCoCgColor, ipos, uvec4(EncodeYCoCg111110(vec3(y, co, cg)), 0u, 0u, 0u));
+    imageStore(YCoCgColor, ipos, vec4(y, co, cg, 0.0));
 }

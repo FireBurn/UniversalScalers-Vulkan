@@ -188,13 +188,13 @@ int main(void)
     VkPhysicalDeviceMemoryProperties mp = {0};
     vkGetPhysicalDeviceMemoryProperties(chosenGpu, &mp);
 
-    const uint32_t inW = 64u, inH = 64u, outW = 128u, outH = 128u;
+    const uint32_t outW = 128u, outH = 128u;
     TestImage color = {0}, depth = {0}, motion = {0}, output = {0};
-    if (!create_test_image(dev, &mp, inW, inH, VK_FORMAT_R16G16B16A16_SFLOAT,
+    if (!create_test_image(dev, &mp, outW, outH, VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &color) ||
-        !create_test_image(dev, &mp, inW, inH, VK_FORMAT_R32_SFLOAT,
+        !create_test_image(dev, &mp, outW, outH, VK_FORMAT_R32_SFLOAT,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &depth) ||
-        !create_test_image(dev, &mp, inW, inH, VK_FORMAT_R16G16_SFLOAT,
+        !create_test_image(dev, &mp, outW, outH, VK_FORMAT_R16G16_SFLOAT,
             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &motion) ||
         !create_test_image(dev, &mp, outW, outH, VK_FORMAT_R16G16B16A16_SFLOAT,
             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &output)) {
@@ -260,118 +260,165 @@ int main(void)
         return 1;
     }
 
-    VkCommandBufferBeginInfo cbbi = {0};
-    cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    vkBeginCommandBuffer(cmd, &cbbi);
+    const VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    const FfxVkPortableImage pColor = {sizeof(pColor), color.image, VK_FORMAT_R16G16B16A16_SFLOAT, {outW, outH}, 1u, 1u, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ, color.view};
+    const FfxVkPortableImage pDepth = {sizeof(pDepth), depth.image, VK_FORMAT_R32_SFLOAT, {outW, outH}, 1u, 1u, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ, depth.view};
+    const FfxVkPortableImage pMotion = {sizeof(pMotion), motion.image, VK_FORMAT_R16G16_SFLOAT, {outW, outH}, 1u, 1u, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ, motion.view};
 
-    VkImage imgs[3] = {color.image, depth.image, motion.image};
-    VkClearColorValue clearVals[3] = {
-        {{0.6f, 0.3f, 0.2f, 1.0f}},
-        {{0.5f, 0.0f, 0.0f, 0.0f}},
-        {{0.0f, 0.0f, 0.0f, 0.0f}},
+    struct {
+        const char *name;
+        uint32_t renderW;
+        uint32_t renderH;
+        float rgb[3];
+        float preExposure;
+        int frames;
+        VkBool32 sameCamera;
+        float tol;
+        bool fullScan;
+    } cases[3] = {
+        {"subrect_2x", 64u, 64u, {0.6f, 0.3f, 0.2f}, 1.0f, 4, VK_TRUE, 0.08f, false},
+        {"dark_hdr_1p5x", 85u, 85u, {0.04f, 0.02f, 0.004f}, 128.0f, 4, VK_FALSE, 0.006f, true},
+        {"pure_black_1p5x", 85u, 85u, {0.0f, 0.0f, 0.0f}, 128.0f, 2, VK_FALSE, 1e-4f, true},
     };
-    VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-    for (int i = 0; i < 3; ++i) {
-        VkImageMemoryBarrier b = {0};
-        b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        b.image = imgs[i];
-        b.subresourceRange = rng;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            0u, 0u, NULL, 0u, NULL, 1u, &b);
-        vkCmdClearColorImage(cmd, imgs[i], VK_IMAGE_LAYOUT_GENERAL, &clearVals[i], 1u, &rng);
-        b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            0u, 0u, NULL, 0u, NULL, 1u, &b);
-    }
+    const float jitterTable[4][2] = {
+        {0.0f, -0.1667f}, {-0.25f, 0.1667f}, {0.25f, -0.3889f}, {-0.375f, 0.0f}
+    };
 
-    FfxVkPortableImage pColor = {sizeof(pColor), color.image, VK_FORMAT_R16G16B16A16_SFLOAT, {inW, inH}, 1u, 1u, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ, color.view};
-    FfxVkPortableImage pDepth = {sizeof(pDepth), depth.image, VK_FORMAT_R32_SFLOAT, {inW, inH}, 1u, 1u, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ, depth.view};
-    FfxVkPortableImage pMotion = {sizeof(pMotion), motion.image, VK_FORMAT_R16G16_SFLOAT, {inW, inH}, 1u, 1u, VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_GENERIC_READ, motion.view};
-    FfxVkPortableImage pOut = {sizeof(pOut), output.image, VK_FORMAT_R16G16B16A16_SFLOAT, {outW, outH}, 1u, 1u, VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_ASPECT_COLOR_BIT, FFX_VK_PORTABLE_RESOURCE_STATE_UNDEFINED, output.view};
+    for (int ci = 0; ci < 3; ++ci) {
+        vkResetCommandBuffer(cmd, 0u);
+        VkCommandBufferBeginInfo cbbi = {0};
+        cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        vkBeginCommandBuffer(cmd, &cbbi);
 
-    for (int f = 0; f < 4; ++f) {
-        FfxVkSgsr2DispatchInfo di = {0};
-        di.structSize = sizeof(di);
-        di.commandBuffer = cmd;
-        di.color = pColor;
-        di.depth = pDepth;
-        di.motionVectors = pMotion;
-        di.output = pOut;
-        di.renderSize = (FfxVkPortableExtent2D){inW, inH};
-        di.displaySize = (FfxVkPortableExtent2D){outW, outH};
-        di.motionVectorScale = (FfxVkPortableFloat2){(float)inW, (float)inH};
-        di.preExposure = 1.0f;
-        di.cameraNear = 0.1f;
-        di.cameraFar = 1000.0f;
-        di.reset = (f == 0) ? VK_TRUE : VK_FALSE;
-        di.sameCameraFrame = (f >= 2) ? VK_TRUE : VK_FALSE;
-        if (ffxVkSgsr2Dispatch(ctx, &di) != FFX_VK_PORTABLE_OK) {
-            fprintf(stderr, "ffxVkSgsr2Dispatch failed at frame %d\n", f);
-            return 1;
-        }
-        pOut.state = FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS;
-    }
-
-    {
-        VkImageMemoryBarrier rb = {0};
-        rb.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        rb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        rb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        rb.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        rb.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        rb.image = output.image;
-        rb.subresourceRange = rng;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            0u, 0u, NULL, 0u, NULL, 1u, &rb);
-        VkBufferImageCopy region = {0};
-        region.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-        region.imageExtent = (VkExtent3D){outW, outH, 1u};
-        vkCmdCopyImageToBuffer(cmd, output.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-            readbackBuf, 1u, &region);
-    }
-
-    vkEndCommandBuffer(cmd);
-    VkSubmitInfo si = {0};
-    si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    si.commandBufferCount = 1u;
-    si.pCommandBuffers = &cmd;
-    if (vkQueueSubmit(queue, 1u, &si, VK_NULL_HANDLE) != VK_SUCCESS ||
-        vkQueueWaitIdle(queue) != VK_SUCCESS) {
-        fprintf(stderr, "Vulkan queue execution failed\n");
-        return 1;
-    }
-
-    uint16_t *mapped = NULL;
-    if (vkMapMemory(dev, readbackMem, 0u, readbackBytes, 0u, (void **)&mapped) != VK_SUCCESS || !mapped) {
-        fprintf(stderr, "Failed to map SGSR2 readback buffer\n");
-        return 1;
-    }
-    const uint32_t sampleCoords[2][2] = {{16u, 16u}, {112u, 112u}};
-    const float expected[3] = {0.6f, 0.3f, 0.2f};
-    for (int s = 0; s < 2; ++s) {
-        uint32_t x = sampleCoords[s][0];
-        uint32_t y = sampleCoords[s][1];
-        size_t base = ((size_t)y * outW + x) * 4u;
-        float rgb[3] = {
-            fp16_to_f32(mapped[base + 0u]),
-            fp16_to_f32(mapped[base + 1u]),
-            fp16_to_f32(mapped[base + 2u]),
+        VkImage imgs[3] = {color.image, depth.image, motion.image};
+        VkClearColorValue clearVals[3] = {
+            {{cases[ci].rgb[0], cases[ci].rgb[1], cases[ci].rgb[2], 1.0f}},
+            {{0.5f, 0.0f, 0.0f, 0.0f}},
+            {{0.0f, 0.0f, 0.0f, 0.0f}},
         };
-        for (int c = 0; c < 3; ++c) {
-            if (!isfinite(rgb[c]) || fabsf(rgb[c] - expected[c]) > 0.08f) {
-                fprintf(stderr, "SGSR2 subrect readback mismatch at (%u,%u) ch=%d: got %.4f expected %.4f\n",
-                    x, y, c, rgb[c], expected[c]);
-                vkUnmapMemory(dev, readbackMem);
+        for (int i = 0; i < 3; ++i) {
+            VkImageMemoryBarrier b = {0};
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            b.image = imgs[i];
+            b.subresourceRange = rng;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0u, 0u, NULL, 0u, NULL, 1u, &b);
+            vkCmdClearColorImage(cmd, imgs[i], VK_IMAGE_LAYOUT_GENERAL, &clearVals[i], 1u, &rng);
+            b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                0u, 0u, NULL, 0u, NULL, 1u, &b);
+        }
+
+        FfxVkPortableImage pOut = {sizeof(pOut), output.image, VK_FORMAT_R16G16B16A16_SFLOAT, {outW, outH}, 1u, 1u, VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+            FFX_VK_PORTABLE_RESOURCE_STATE_UNDEFINED, output.view};
+
+        for (int f = 0; f < cases[ci].frames; ++f) {
+            FfxVkSgsr2DispatchInfo di = {0};
+            di.structSize = sizeof(di);
+            di.commandBuffer = cmd;
+            di.color = pColor;
+            di.depth = pDepth;
+            di.motionVectors = pMotion;
+            di.output = pOut;
+            di.renderSize = (FfxVkPortableExtent2D){cases[ci].renderW, cases[ci].renderH};
+            di.displaySize = (FfxVkPortableExtent2D){outW, outH};
+            di.jitterOffset = cases[ci].sameCamera
+                ? (FfxVkPortableFloat2){0.0f, 0.0f}
+                : (FfxVkPortableFloat2){jitterTable[f & 3][0], jitterTable[f & 3][1]};
+            di.motionVectorScale = (FfxVkPortableFloat2){(float)cases[ci].renderW, (float)cases[ci].renderH};
+            di.preExposure = cases[ci].preExposure;
+            di.cameraNear = 0.1f;
+            di.cameraFar = 1000.0f;
+            di.reset = (f == 0) ? VK_TRUE : VK_FALSE;
+            di.sameCameraFrame = (cases[ci].sameCamera && f >= 2) ? VK_TRUE : VK_FALSE;
+            if (ffxVkSgsr2Dispatch(ctx, &di) != FFX_VK_PORTABLE_OK) {
+                fprintf(stderr, "ffxVkSgsr2Dispatch failed at %s frame %d\n", cases[ci].name, f);
                 return 1;
             }
+            pOut.state = FFX_VK_PORTABLE_RESOURCE_STATE_UNORDERED_ACCESS;
         }
+
+        {
+            VkImageMemoryBarrier rb = {0};
+            rb.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            rb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            rb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            rb.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            rb.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            rb.image = output.image;
+            rb.subresourceRange = rng;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0u, 0u, NULL, 0u, NULL, 1u, &rb);
+            VkBufferImageCopy region = {0};
+            region.imageSubresource = (VkImageSubresourceLayers){VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+            region.imageExtent = (VkExtent3D){outW, outH, 1u};
+            vkCmdCopyImageToBuffer(cmd, output.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                readbackBuf, 1u, &region);
+        }
+
+        vkEndCommandBuffer(cmd);
+        VkSubmitInfo si = {0};
+        si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        si.commandBufferCount = 1u;
+        si.pCommandBuffers = &cmd;
+        if (vkQueueSubmit(queue, 1u, &si, VK_NULL_HANDLE) != VK_SUCCESS ||
+            vkQueueWaitIdle(queue) != VK_SUCCESS) {
+            fprintf(stderr, "Vulkan queue execution failed at %s\n", cases[ci].name);
+            return 1;
+        }
+
+        uint16_t *mapped = NULL;
+        if (vkMapMemory(dev, readbackMem, 0u, readbackBytes, 0u, (void **)&mapped) != VK_SUCCESS || !mapped) {
+            fprintf(stderr, "Failed to map SGSR2 readback buffer\n");
+            return 1;
+        }
+        if (cases[ci].fullScan) {
+            for (uint32_t y = 0u; y < outH; ++y) {
+                for (uint32_t x = 0u; x < outW; ++x) {
+                    size_t base = ((size_t)y * outW + x) * 4u;
+                    float rgb[3] = {
+                        fp16_to_f32(mapped[base + 0u]),
+                        fp16_to_f32(mapped[base + 1u]),
+                        fp16_to_f32(mapped[base + 2u]),
+                    };
+                    for (int c = 0; c < 3; ++c) {
+                        if (!isfinite(rgb[c]) || fabsf(rgb[c] - cases[ci].rgb[c]) > cases[ci].tol) {
+                            fprintf(stderr, "SGSR2 %s mismatch at (%u,%u) ch=%d: got %.5f expected %.5f\n",
+                                cases[ci].name, x, y, c, rgb[c], cases[ci].rgb[c]);
+                            vkUnmapMemory(dev, readbackMem);
+                            return 1;
+                        }
+                    }
+                }
+            }
+        } else {
+            const uint32_t sampleCoords[2][2] = {{16u, 16u}, {112u, 112u}};
+            for (int s = 0; s < 2; ++s) {
+                uint32_t x = sampleCoords[s][0];
+                uint32_t y = sampleCoords[s][1];
+                size_t base = ((size_t)y * outW + x) * 4u;
+                float rgb[3] = {
+                    fp16_to_f32(mapped[base + 0u]),
+                    fp16_to_f32(mapped[base + 1u]),
+                    fp16_to_f32(mapped[base + 2u]),
+                };
+                for (int c = 0; c < 3; ++c) {
+                    if (!isfinite(rgb[c]) || fabsf(rgb[c] - cases[ci].rgb[c]) > cases[ci].tol) {
+                        fprintf(stderr, "SGSR2 %s mismatch at (%u,%u) ch=%d: got %.4f expected %.4f\n",
+                            cases[ci].name, x, y, c, rgb[c], cases[ci].rgb[c]);
+                        vkUnmapMemory(dev, readbackMem);
+                        return 1;
+                    }
+                }
+            }
+        }
+        vkUnmapMemory(dev, readbackMem);
     }
-    vkUnmapMemory(dev, readbackMem);
 
     ffxVkSgsr2Destroy(ctx);
     vkDestroyBuffer(dev, readbackBuf, NULL);
