@@ -64,6 +64,9 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
     static const unsigned kAllTemporalOptions =
         (1u << USVK_OPTION_QUALITY) |
         (1u << USVK_OPTION_SHARPNESS);
+    static const unsigned kAutoOptions =
+        kAllTemporalOptions |
+        (1u << USVK_OPTION_REACTIVE_MASK);
     static const unsigned kFsr3Options =
         kAllTemporalOptions |
         (1u << USVK_OPTION_REACTIVE_MASK);
@@ -147,7 +150,7 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
             USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
                 USVK_SCALER_FLAG_REACTIVE_MASK | USVK_SCALER_FLAG_CUSTOM_SCALE,
-            kFsr4Options
+            kAutoOptions
         }
     };
 
