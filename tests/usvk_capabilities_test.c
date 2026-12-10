@@ -98,5 +98,12 @@ int main(void)
     CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_FP8].disabled);
     CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_FP8].reason[0] != '\0');
 
+    /* DLSS 5 requires both Wave32/FP16 support and CC_SILVER_AARDWOLD.bin */
+    const char *dlss5Reason = NULL;
+    CHECK(!usvkCheckScalerSupport(&rdna4, &assets, USVK_SCALER_DLSS5, &dlss5Reason));
+    CHECK(dlss5Reason && dlss5Reason[0] != '\0');
+    assets.hasNrFullModel = true;
+    CHECK(usvkCheckScalerSupport(&rdna4, &assets, USVK_SCALER_DLSS5, &dlss5Reason));
+
     return failures == 0 ? 0 : 1;
 }

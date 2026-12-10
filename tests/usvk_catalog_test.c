@@ -41,6 +41,8 @@ int main(void)
     CHECK(usvkScalerGetIdByKey("fsr412") == USVK_SCALER_FSR4);
     CHECK(usvkScalerGetIdByKey("xess2") == USVK_SCALER_XESS);
     CHECK(usvkScalerGetIdByKey("d4r") == USVK_SCALER_DLSS);
+    CHECK(usvkScalerGetIdByKey("dlss5") == USVK_SCALER_DLSS5);
+    CHECK(usvkScalerGetIdByKey("dlss_nr") == USVK_SCALER_DLSS5);
     CHECK(usvkScalerGetIdByKey("nvidia_nis") == USVK_SCALER_NIS);
     CHECK(usvkScalerGetIdByKey("qualcomm_sgsr2") == USVK_SCALER_SGSR2);
     CHECK(usvkScalerGetIdByKey("unified") == USVK_SCALER_AUTO);
@@ -50,9 +52,28 @@ int main(void)
     CHECK(usvkScalerOptionVisible(USVK_SCALER_FSR4, USVK_OPTION_FSR4_VARIANT));
     CHECK(!usvkScalerOptionVisible(USVK_SCALER_FSR3, USVK_OPTION_FSR4_VARIANT));
     CHECK(!usvkScalerOptionVisible(USVK_SCALER_AUTO, USVK_OPTION_FSR4_VARIANT));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_FSR3, USVK_OPTION_FRAME_GEN));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_FSR3, USVK_OPTION_FRAME_GEN_MULTIPLIER));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_FSR3, USVK_OPTION_FRAME_GEN_MIN_FPS));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_FSR4, USVK_OPTION_FRAME_GEN));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_XESS, USVK_OPTION_FRAME_GEN));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_DLSS, USVK_OPTION_FRAME_GEN));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_FRAME_GEN));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_SGSR2, USVK_OPTION_FRAME_GEN));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_NIS, USVK_OPTION_FRAME_GEN));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_AUTO, USVK_OPTION_FRAME_GEN));
     CHECK(usvkScalerOptionVisible(USVK_SCALER_XESS, USVK_OPTION_XESS_VARIANT));
     CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS, USVK_OPTION_DLSS_BACKEND));
     CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS, USVK_OPTION_DLSS_PRESET));
+    CHECK(!usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_QUALITY));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_INTENSITY));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_STYLE));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_TEMPORAL));
+    CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_TIER));
+    CHECK(usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE, 0.0f));
+    CHECK(!usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE, 0.1f));
+    CHECK(usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE, 0.5f));
     CHECK(!usvkScalerOptionVisible(USVK_SCALER_NIS, USVK_OPTION_REACTIVE_MASK));
 
     CHECK(usvkScalerOptionValueValid(USVK_SCALER_FSR4, USVK_OPTION_SHARPNESS, 0.5f));

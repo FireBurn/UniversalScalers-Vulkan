@@ -681,7 +681,7 @@ bool usvkUpscalerGetExactRenderExtent(
     if (!outRenderExtent || !outputExtent.width || !outputExtent.height)
         return false;
 
-    if (scaler == USVK_SCALER_OFF) {
+    if (scaler == USVK_SCALER_OFF || scaler == USVK_SCALER_DLSS5) {
         *outRenderExtent = outputExtent;
         return true;
     }
@@ -910,6 +910,11 @@ UsVkResult usvkUpscalerCreate(
         r = USVK_OK;
         break;
     }
+    case USVK_SCALER_DLSS5:
+        snprintf(ctx->reason, sizeof(ctx->reason),
+                 "DLSS 5 Neural Rendering runs via UsVkNrContext");
+        r = USVK_ERROR_UNSUPPORTED;
+        break;
     case USVK_SCALER_SGSR2: {
         FfxVkSgsr2CreateInfo sci;
         memset(&sci, 0, sizeof(sci));
@@ -1047,6 +1052,8 @@ UsVkResult usvkUpscalerDispatch(
         return ffxVkDlssExecuteDispatch(d->commandBuffer, &ctx->dlss.pipeline, &dd) == FFX_VK_PORTABLE_OK
             ? USVK_OK : USVK_ERROR_VULKAN;
     }
+    case USVK_SCALER_DLSS5:
+        return USVK_ERROR_UNSUPPORTED;
     case USVK_SCALER_SGSR2: {
         FfxVkSgsr2DispatchInfo sd;
         memset(&sd, 0, sizeof(sd));
