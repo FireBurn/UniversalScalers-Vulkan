@@ -25,8 +25,16 @@ typedef enum UsVkFrameGenTransferFunction {
 } UsVkFrameGenTransferFunction;
 
 enum {
-    USVK_FRAMEGEN_FLAG_ASYNC_WORKLOAD = 1u << 0
+    USVK_FRAMEGEN_FLAG_ASYNC_WORKLOAD = 1u << 0,
+    USVK_FRAMEGEN_FLAG_DEPTH_INVERTED = 1u << 1,
+    USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS = 1u << 2,
+    USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION = 1u << 3
 };
+
+typedef enum UsVkFrameGenBackend {
+    USVK_FRAMEGEN_BACKEND_FSR3 = 0,
+    USVK_FRAMEGEN_BACKEND_FSR4_ML = 1
+} UsVkFrameGenBackend;
 
 typedef struct UsVkFrameGenImage {
     VkImage image;
@@ -46,6 +54,8 @@ typedef struct UsVkFrameGenCreateInfo {
     uint32_t displayHeight;
     VkFormat colorFormat;
     uint32_t flags;
+    UsVkFrameGenBackend backend;
+    const UsVkAssetLoader *assetLoader;
 } UsVkFrameGenCreateInfo;
 
 typedef struct UsVkFrameGenPrepareDesc {

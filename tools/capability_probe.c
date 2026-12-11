@@ -97,11 +97,12 @@ int main(int argc, char **argv)
         printf("GPU %u: %s (%s 0x%04X:0x%04X)\n",
                idx, caps.deviceName, caps.vendorName, caps.vendorId, caps.deviceId);
         printf("  Summary     : %s\n", usvkGetGpuSummary(&caps));
-        printf("  Features    : fp16=%d int8=%d dot4=%d deriv=%d coopMat=%d fp8cm=%d cm2conv=%d vp=%d mmodel=%d sgSize=[%u..%u]\n",
+        printf("  Features    : fp16=%d int8=%d dot4=%d deriv=%d coopMat=%d fp8cm=%d cm2conv=%d vp=%d mmodel=%d ia64=%d mlfg=%d sgSize=[%u..%u]\n",
                caps.supportsFp16, caps.supportsInt8, caps.supportsDot4,
                caps.supportsComputeDerivatives, caps.supportsCooperativeMatrix,
                caps.supportsFloat8CooperativeMatrix, caps.supportsCooperativeMatrixConversions,
                caps.supportsVariablePointers, caps.supportsVulkanMemoryModel,
+               caps.supportsShaderImageInt64Atomics, caps.supportsFsr4Mlfg,
                caps.minSubgroupSize, caps.maxSubgroupSize);
 
         const UsVkScalerId autoScaler = usvkResolveAutoScaler(&caps, hasAssets ? &assets : NULL);
@@ -128,6 +129,11 @@ int main(int argc, char **argv)
                       usvkScalerOptionGetDescriptor(USVK_OPTION_DLSS_BACKEND), dlssAvail, false);
         print_choices("DLSS 5 NR Tiers", USVK_NR_TIER_COUNT,
                       usvkNrOptionGetDescriptor(USVK_NR_OPTION_TIER), nrTierAvail, false);
+
+        const char *fgReason = "";
+        bool fgOk = usvkCheckFrameGenSupport(&caps, hasAssets ? &assets : NULL, USVK_SCALER_FSR4, &fgReason);
+        printf("  FSR4 ML FG  : %s%s%s\n", fgOk ? "SUPPORTED" : "UNAVAILABLE (",
+               fgOk ? "" : fgReason, fgOk ? "" : ")");
 
         if (idx + 1u < gpuCount)
             printf("\n");
