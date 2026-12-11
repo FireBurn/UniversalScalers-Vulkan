@@ -25,6 +25,7 @@ typedef struct UsVkGpuCapabilities {
     bool supportsFp16;
     bool supportsInt8;
     bool supportsInt16;
+    bool supportsInt64;
     bool supportsDot4;
     bool supportsComputeDerivatives;
     bool supportsSubgroupSizeControl;
@@ -48,12 +49,14 @@ typedef struct UsVkGpuCapabilities {
     bool supportsFloat8CooperativeMatrix;
     bool supportsCooperativeMatrix2;
     bool supportsCooperativeMatrixConversions;
+    bool supportsShaderImageInt64Atomics;
 
     bool supportsFsr3;
     bool supportsFsr4Navi2;
     bool supportsFsr4Lite;
     bool supportsFsr4Rdna3;
     bool supportsFsr4Fp8;
+    bool supportsFsr4Mlfg;
     bool supportsXessDp4a;
     bool supportsDlssSwinCoopMat;
     bool supportsDlssNrWave32;
@@ -71,6 +74,7 @@ typedef struct UsVkInstalledAssets {
     bool hasDlssWeightsK;
     bool hasNrFullModel;
     bool hasNrCompactFp8Model;
+    bool hasFsr4MlfgAssets;
 } UsVkInstalledAssets;
 
 typedef struct UsVkChoiceAvailability {
@@ -99,6 +103,8 @@ typedef struct UsVkRequiredDeviceFeatures {
     VkPhysicalDeviceShaderFloat8FeaturesEXT shaderFloat8;
     bool hasCooperativeMatrix2;
     VkPhysicalDeviceCooperativeMatrix2FeaturesNV cooperativeMatrix2;
+    bool hasShaderImageAtomicInt64;
+    VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT shaderImageAtomicInt64;
 } UsVkRequiredDeviceFeatures;
 
 bool usvkQueryDeviceCapabilities(
@@ -126,6 +132,12 @@ const char *usvkGetGpuSummary(const UsVkGpuCapabilities *caps);
 
 /* Variant/backend capability checks & UI availability matrices */
 bool usvkCheckScalerSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    const char **outMissingReason);
+
+bool usvkCheckFrameGenSupport(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
     UsVkScalerId scaler,

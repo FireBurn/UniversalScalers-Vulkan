@@ -76,7 +76,9 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
     static const unsigned kFsr4Options =
         kAllTemporalOptions |
         (1u << USVK_OPTION_FSR4_VARIANT) |
-        (1u << USVK_OPTION_REACTIVE_MASK);
+        (1u << USVK_OPTION_REACTIVE_MASK) |
+        (1u << USVK_OPTION_FRAME_GEN) |
+        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS);
     static const unsigned kXessOptions =
         kAllTemporalOptions |
         (1u << USVK_OPTION_XESS_VARIANT);
@@ -111,7 +113,7 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
         },
         {
             USVK_SCALER_FSR4, "fsr4", "AMD FSR 4.1.2 (Neural INT8 / FP8)", "FSR 4.1.2", "AMD",
-            "Neural temporal super resolution supporting RDNA2 INT8, Lite INT8, RDNA3 WMMA/INT8, and RDNA4 FP8.",
+            "Neural temporal super resolution (RDNA2 INT8, Lite, RDNA3, RDNA4 FP8) + RDNA4 FSR 4.0.2 ML Frame Generation.",
             USVK_FAMILY_TEMPORAL_AI,
             USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
@@ -281,8 +283,8 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
             USVK_OPTION_TYPE_BOOL, 1.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
         },
         {
-            USVK_OPTION_FRAME_GEN, "frame_gen", "FSR 3 frame generation",
-            "Analytical FSR 3.1.6 optical flow + frame interpolation (FSR 3 only).",
+            USVK_OPTION_FRAME_GEN, "frame_gen", "frame generation",
+            "Enable scaler-native frame generation (FSR 3.1.6 analytical or FSR 4.0.2 ML on RDNA4).",
             USVK_OPTION_TYPE_BOOL, 0.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
         },
         {
@@ -293,7 +295,7 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         },
         {
             USVK_OPTION_FRAME_GEN_MIN_FPS, "frame_gen_min_fps", "frame gen min FPS",
-            "Minimum rendered FPS before FSR 3 Frame Generation activates (0 = always allow).",
+            "Minimum rendered FPS before Frame Generation activates (0 = always allow).",
             USVK_OPTION_TYPE_RANGE, 30.0f, 0.0f, 120.0f, 1.0f, NULL, 0u
         },
         {

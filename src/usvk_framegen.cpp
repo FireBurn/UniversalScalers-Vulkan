@@ -4,6 +4,7 @@
  */
 
 #include "usvk_framegen.h"
+#include "usvk_mlfg.h"
 #include "internal/usvk_fsr3_bridge.h"
 #include "internal/usvk_backend_common.h"
 
@@ -283,6 +284,8 @@ static void initialize_shared_image_layouts(
 } // namespace
 
 struct UsVkFrameGenContext {
+    UsVkFrameGenBackend backendKind = USVK_FRAMEGEN_BACKEND_FSR3;
+    UsVkMlfgContext* mlfg = nullptr;
     VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
     VkDevice device = VK_NULL_HANDLE;
     uint32_t maxRenderWidth = 0u;
@@ -327,13 +330,39 @@ usvkFrameGenCreate(
     if (!createInfo || !outContext || createInfo->physicalDevice == VK_NULL_HANDLE ||
         createInfo->device == VK_NULL_HANDLE || createInfo->maxRenderWidth == 0u ||
         createInfo->maxRenderHeight == 0u || createInfo->displayWidth == 0u ||
-        createInfo->displayHeight == 0u ||
+        createInfo->displayHeight == 0u)
+        return USVK_ERROR_INVALID_ARGUMENT;
+
+    *outContext = nullptr;
+    if (createInfo->backend == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
+        UsVkFrameGenContext* context = new (std::nothrow) UsVkFrameGenContext;
+        if (!context)
+            return USVK_ERROR_OUT_OF_MEMORY;
+        context->backendKind = USVK_FRAMEGEN_BACKEND_FSR4_ML;
+        context->physicalDevice = createInfo->physicalDevice;
+        context->device = createInfo->device;
+        context->maxRenderWidth = createInfo->maxRenderWidth;
+        context->maxRenderHeight = createInfo->maxRenderHeight;
+        context->displayWidth = createInfo->displayWidth;
+        context->displayHeight = createInfo->displayHeight;
+        context->colorFormat = createInfo->colorFormat;
+        const UsVkResult mlRes = usvkMlfgCreate(createInfo, &context->mlfg);
+        if (mlRes != USVK_OK || !context->mlfg) {
+            delete context;
+            return (mlRes != USVK_OK) ? mlRes : USVK_ERROR_INTERNAL;
+        }
+        *outContext = context;
+        return USVK_OK;
+    }
+
+    if (createInfo->backend != USVK_FRAMEGEN_BACKEND_FSR3 ||
         to_ffx_format(createInfo->colorFormat) == FFX_API_SURFACE_FORMAT_UNKNOWN)
         return USVK_ERROR_INVALID_ARGUMENT;
-    *outContext = nullptr;
+
     UsVkFrameGenContext* context = new (std::nothrow) UsVkFrameGenContext;
     if (!context)
         return USVK_ERROR_OUT_OF_MEMORY;
+    context->backendKind = USVK_FRAMEGEN_BACKEND_FSR3;
     context->physicalDevice = createInfo->physicalDevice;
     context->device = createInfo->device;
     context->maxRenderWidth = createInfo->maxRenderWidth;
@@ -414,7 +443,11 @@ usvkFrameGenGetMemoryUsage(
     uint64_t* outTotalBytes,
     uint64_t* outAliasableBytes)
 {
-    if (!context || (!outTotalBytes && !outAliasableBytes) || !context->opticalFlowCreated ||
+    if (!context || (!outTotalBytes && !outAliasableBytes))
+        return USVK_ERROR_INVALID_ARGUMENT;
+    if (context->backendKind == USVK_FRAMEGEN_BACKEND_FSR4_ML)
+        return usvkMlfgGetMemoryUsage(context->mlfg, outTotalBytes, outAliasableBytes);
+    if (!context->opticalFlowCreated ||
         !context->interpolationCreated || !context->backend.fpGetEffectGpuMemoryUsage)
         return USVK_ERROR_INVALID_ARGUMENT;
 
@@ -460,6 +493,19 @@ usvkFrameGenPrepare(
         !valid_image(info->depth, VK_FORMAT_R32_SFLOAT, info->renderWidth, info->renderHeight, false) ||
         !valid_motion_image(info->motionVectors, info->renderWidth, info->renderHeight))
         return USVK_ERROR_INVALID_ARGUMENT;
+    if (context->backendKind == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
+        const UsVkResult mlRes = usvkMlfgPrepare(context->mlfg, info);
+        if (mlRes == USVK_OK) {
+            context->prepared = true;
+            context->frameId = info->frameIndex;
+            context->renderWidth = info->renderWidth;
+            context->renderHeight = info->renderHeight;
+            context->preparedColorImage = info->color.image;
+            context->preparedDepthImage = info->depth.image;
+            context->preparedMotionVectorImage = info->motionVectors.image;
+        }
+        return mlRes;
+    }
     ffxVkFsr3_3_1_5BridgeBeginFrame(context->bridge, info->frameIndex);
     if (!context->initialized) {
         const OwnedSharedImage shared[] = {
@@ -562,6 +608,21 @@ usvkFrameGenDispatch(
          info->interpolationWidth > info->displayWidth - info->interpolationX ||
          info->interpolationHeight > info->displayHeight - info->interpolationY))
         return USVK_ERROR_INVALID_ARGUMENT;
+    if (context->backendKind == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
+        if (info->color.image != context->preparedColorImage ||
+            info->output.image == context->preparedColorImage ||
+            info->output.image == context->preparedDepthImage ||
+            info->output.image == context->preparedMotionVectorImage)
+            return USVK_ERROR_INVALID_ARGUMENT;
+        const UsVkResult mlRes = usvkMlfgDispatch(context->mlfg, info);
+        if (mlRes == USVK_OK) {
+            context->prepared = false;
+            context->dispatched = false;
+            context->renderWidth = 0u;
+            context->renderHeight = 0u;
+        }
+        return mlRes;
+    }
     if (info->color.image != ffxVkFsr3_3_1_5BridgeGetNativeImage(context->bridge, context->color.resource))
         return USVK_ERROR_INVALID_ARGUMENT;
     if (info->output.image == context->preparedColorImage ||
@@ -646,6 +707,15 @@ usvkFrameGenRetireFrame(
 {
     if (!context)
         return USVK_ERROR_INVALID_ARGUMENT;
+    if (context->backendKind == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
+        if (context->prepared && context->frameId <= completedFrameId) {
+            context->prepared = false;
+            context->dispatched = false;
+            context->renderWidth = 0u;
+            context->renderHeight = 0u;
+        }
+        return USVK_OK;
+    }
     if (context->prepared && context->frameId <= completedFrameId) {
         for (const FfxVkFsr3_3_1_5Resource resource : context->pendingImports)
             ffxVkFsr3_3_1_5BridgeReleaseImportedImage(context->bridge, resource);
@@ -674,6 +744,11 @@ extern "C" void usvkFrameGenDestroy(UsVkFrameGenContext* context)
 {
     if (!context)
         return;
+    if (context->backendKind == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
+        usvkMlfgDestroy(context->mlfg);
+        delete context;
+        return;
+    }
     for (const FfxVkFsr3_3_1_5Resource resource : context->pendingImports)
         ffxVkFsr3_3_1_5BridgeReleaseImportedImage(context->bridge, resource);
     for (const UsVkFrameGenContext::RetainedFrame& frame :

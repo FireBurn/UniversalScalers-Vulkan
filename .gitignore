@@ -8,3 +8,6 @@
 /compile_commands.json
 /.cache/
 /dist/
+__pycache__/
+*.pyc
+fsr4_mlfg_shaders/

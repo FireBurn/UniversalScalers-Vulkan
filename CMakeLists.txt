@@ -63,6 +63,8 @@ set(USVK_CORE_SOURCES
     src/usvk_fsr4_provider.c
     src/usvk_fsr4_schedule.c
     src/usvk_upscaler.c
+    src/usvk_mlfg.c
+    src/usvk_mlfg_schedule.c
     src/usvk_framegen_policy.c
     src/usvk_fsr3_bundle.c
     src/usvk_fsr3_catalog.c
@@ -332,6 +334,11 @@ if(USVK_BUILD_TESTS)
     set_tests_properties(usvk_upscaler_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     usvk_add_c_test(usvk_framegen_policy_test tests/usvk_framegen_policy_test.c)
+    usvk_add_c_test(usvk_mlfg_test tests/usvk_mlfg_test.c INTERNAL)
+    target_compile_definitions(usvk_mlfg_test PRIVATE
+        USVK_MLFG_TEST_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2"
+    )
+    set_tests_properties(usvk_mlfg_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     usvk_add_cpp_test(usvk_framegen_smoke_rgba8_test tests/usvk_framegen_smoke_test.cpp SERIAL)
     usvk_add_cpp_test(usvk_framegen_smoke_rgba16f_test tests/usvk_framegen_smoke_test.cpp SERIAL)
