@@ -818,7 +818,9 @@ void usvkEvaluateDlssNrOptions(
             caps && caps->supportsDlssNrWave32 ? "" : "Needs shaderFloat16");
         set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP16],
             caps && caps->supportsDlssNrCoopMatFp16, bestTier == USVK_NR_TIER_COOPMAT_FP16,
-            caps && caps->supportsDlssNrCoopMatFp16 ? "" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
+            caps && caps->supportsDlssNrCoopMatFp16 ? "" :
+            caps && caps->vendorId == USVK_VENDOR_AMD && caps->supportsDlssNrCoopMatFp8 ?
+            "RDNA3 matrix layout; use FP8 on RDNA4" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
         set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP8],
             caps && caps->supportsDlssNrCoopMatFp8, bestTier == USVK_NR_TIER_COOPMAT_FP8,
             caps && caps->supportsDlssNrCoopMatFp8 ? "" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");

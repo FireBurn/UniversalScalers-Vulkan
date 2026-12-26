@@ -47,7 +47,7 @@ static UsVkGpuCapabilities make_base_caps(bool int8, bool deriv, bool coopMat, b
     c.supportsFsr4Fp8 = int8 && coopMat && fp8cm && cm2;
     c.supportsXessDp4a = int8;
     c.supportsDlssNrWave32 = true;
-    c.supportsDlssNrCoopMatFp16 = coopMat;
+    c.supportsDlssNrCoopMatFp16 = coopMat && !fp8cm;
     c.supportsDlssNrCoopMatFp8 = coopMat && fp8cm && cm2;
     return c;
 }
@@ -69,6 +69,10 @@ int main(void)
     UsVkGpuCapabilities rdna4 = make_base_caps(true, true, true, true, true);
     CHECK(usvkSelectBestFsr4Variant(&rdna4, NULL, &found) == USVK_FSR4_VARIANT_412_FP8 && found);
     CHECK(usvkSelectBestNrTier(&rdna4, NULL) == USVK_NR_TIER_COOPMAT_FP8);
+    UsVkChoiceAvailability nrTiers[USVK_NR_TIER_COUNT];
+    usvkEvaluateDlssNrOptions(&rdna4, NULL, NULL, nrTiers);
+    CHECK(!nrTiers[USVK_NR_TIER_COOPMAT_FP16].available);
+    CHECK(strstr(nrTiers[USVK_NR_TIER_COOPMAT_FP16].reason, "RDNA3") != NULL);
 
     /* Asset gating disables missing variants */
     UsVkInstalledAssets assets;

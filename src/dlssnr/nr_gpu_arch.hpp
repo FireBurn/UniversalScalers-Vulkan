@@ -644,7 +644,13 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
 #else
     (void)allow_fp8;
 #endif
-    if (allow_coopmat && coop.cooperativeMatrix && has_mat(VK_COMPONENT_TYPE_FLOAT16_KHR)) {
+    // The FP16 shaders index matrix elements by RDNA3's lane layout, which RDNA4 does not share.
+    // RADV sets the FP8 feature bits on RDNA3 as well, so go by the matrix types.
+    bool rdna4_layout = false;
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    rdna4_layout = props.properties.vendorID == 0x1002u && has_mat(VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT);
+#endif
+    if (allow_coopmat && !rdna4_layout && coop.cooperativeMatrix && has_mat(VK_COMPONENT_TYPE_FLOAT16_KHR)) {
         if (why) why->clear();
         return GpuArch::rdna3;
     }
