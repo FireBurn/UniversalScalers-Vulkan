@@ -1683,6 +1683,9 @@ struct Runner {
             between.dstAccessMask = read_barrier
                 ? VK_ACCESS_SHADER_READ_BIT
                 : (VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            // Looked up because import libraries older than Vulkan 1.3 do not export it.
+            const auto barrier2 = reinterpret_cast<PFN_vkCmdPipelineBarrier2>(
+                vkGetDeviceProcAddr(ctx->device, "vkCmdPipelineBarrier2"));
             for (uint32_t r = 0; r < repeats; ++r)
                 for (size_t i = 0; i < steps.size(); ++i) {
                     const Step& s = steps[i];
@@ -1707,7 +1710,7 @@ struct Runner {
                             VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
                             dep.memoryBarrierCount = 1;
                             dep.pMemoryBarriers = &mb2;
-                            vkCmdPipelineBarrier2(cmd, &dep);
+                            barrier2(cmd, &dep);
                         } else {
                             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,

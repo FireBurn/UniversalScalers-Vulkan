@@ -50,6 +50,7 @@ typedef struct VkPhysicalDeviceCooperativeMatrixFeaturesKHR {
 #ifndef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
 #define VK_EXT_SHADER_FLOAT8_EXTENSION_NAME "VK_EXT_shader_float8"
 #define VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT ((VkStructureType)1000567000)
+#define VK_COMPONENT_TYPE_FLOAT8_E4M3_EXT ((VkComponentTypeKHR)1000491002)
 typedef struct VkPhysicalDeviceShaderFloat8FeaturesEXT {
     VkStructureType sType;
     void *pNext;
