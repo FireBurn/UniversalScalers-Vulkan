@@ -32,6 +32,9 @@ struct PrepPushConstants {
     uint32_t dst_w;
     uint32_t dst_h;
     uint32_t is_linear;
+    uint32_t src_w;
+    uint32_t src_h;
+    float white;
 };
 
 struct ResolvePushConstants {
@@ -41,6 +44,7 @@ struct ResolvePushConstants {
     uint32_t model_h;
     uint32_t is_linear;
     float intensity;
+    float white;
 };
 
 void copyError(char *outError, uint32_t outErrorSize, const std::string &msg) {
@@ -540,6 +544,8 @@ UsVkResult usvkNrDispatch(
     }
 
     VkCommandBuffer cmd = desc->commandBuffer;
+    const float white = (std::isfinite(desc->whiteLevel) && desc->whiteLevel > 0.0f)
+        ? desc->whiteLevel : 1.0f;
     const uint32_t slot = context->ringSlot;
     context->ringSlot = (context->ringSlot + 1u) % kDescriptorRingSize;
 
@@ -620,7 +626,8 @@ UsVkResult usvkNrDispatch(
 
     // Run nr_prep_in (display extent -> model extent, optional linear->sRGB).
     {
-        PrepPushConstants pc{context->modelWidth, context->modelHeight, desc->inputIsLinear ? 1u : 0u};
+        PrepPushConstants pc{context->modelWidth, context->modelHeight, desc->inputIsLinear ? 1u : 0u,
+                             context->displayWidth, context->displayHeight, white};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, context->prepPipe.pipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, context->prepPipe.layout,
                                 0, 1, &context->prepPipe.sets[slot], 0, nullptr);
@@ -672,6 +679,8 @@ UsVkResult usvkNrDispatch(
                 ? desc->motionFormat : VK_FORMAT_R16G16_SFLOAT;
             ef.motion.width = desc->motionWidth ? desc->motionWidth : context->displayWidth;
             ef.motion.height = desc->motionHeight ? desc->motionHeight : context->displayHeight;
+            ef.motion_texture_width = desc->motionTextureWidth;
+            ef.motion_texture_height = desc->motionTextureHeight;
             ef.motion.before = desc->motionLayout;
             ef.motion.after = desc->motionLayout;
             ef.motion_scale_x = (desc->motionScaleX == 0.0f && desc->motionScaleY == 0.0f) ? 1.0f : desc->motionScaleX;
@@ -758,6 +767,7 @@ UsVkResult usvkNrDispatch(
             context->modelHeight,
             desc->inputIsLinear ? 1u : 0u,
             std::clamp(desc->intensity, 0.0f, 1.0f),
+            white,
         };
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, context->resolvePipe.pipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, context->resolvePipe.layout,

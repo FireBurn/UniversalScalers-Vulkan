@@ -2,6 +2,7 @@
 // Contract and live-GPU smoke test for UniversalScalers-Vulkan Card-Agnostic DLSS 5 NR.
 
 #include "usvk_neural_render.h"
+#include "usvk_catalog.h"
 
 #include <vulkan/vulkan.h>
 
@@ -276,7 +277,16 @@ int main() {
     UsVkNrCapabilities chosenCaps{};
     VkPhysicalDeviceProperties chosenProps{};
 
+    // Optional: the tier's catalog key and a part of the device name.
+    const char *wantTier = std::getenv("USVK_DLSS_NR_TEST_TIER");
+    const char *wantDevice = std::getenv("USVK_DLSS_NR_TEST_DEVICE");
+
     for (VkPhysicalDevice pd : gpus) {
+        if (wantDevice) {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(pd, &props);
+            if (!std::strstr(props.deviceName, wantDevice)) continue;
+        }
         UsVkNrCapabilities caps{};
         if (usvkNrQueryCapabilities(instance, pd, &caps) != USVK_OK) continue;
         uint32_t qCount = 0;
@@ -330,7 +340,8 @@ int main() {
 
     std::vector<const char *> devExts;
     devExts.push_back(VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
-    if (chosenCaps.supportsCoopMatFp16 && hasDext(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
+    const bool useCoopMat = chosenCaps.supportsCoopMatFp16 || chosenCaps.supportsCoopMatFp8;
+    if (useCoopMat && hasDext(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
         devExts.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
     if (chosenCaps.supportsCoopMatFp8 && hasDext(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME))
@@ -366,7 +377,7 @@ int main() {
 
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR coop{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
-    coop.cooperativeMatrix = chosenCaps.supportsCoopMatFp16 ? VK_TRUE : VK_FALSE;
+    coop.cooperativeMatrix = useCoopMat ? VK_TRUE : VK_FALSE;
 
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
     VkPhysicalDeviceShaderFloat8FeaturesEXT fp8{
@@ -403,7 +414,7 @@ int main() {
     wml.pNext = &f11;
     f11.pNext = &f12;
     f12.pNext = &f13;
-    if (chosenCaps.supportsCoopMatFp16) {
+    if (useCoopMat) {
         f13.pNext = &coop;
         void **coopTail = &coop.pNext;
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
@@ -457,7 +468,9 @@ int main() {
     nrCi.modelDir = modelDir.c_str();
     nrCi.shaderDir = nullptr; // use FFX_VK_DLSS_NR_DEFAULT_SHADER_DIR
     nrCi.model = USVK_NR_AUTO;
-    nrCi.preferredTier = USVK_NR_TIER_AUTO;
+    nrCi.preferredTier = wantTier
+        ? static_cast<UsVkNrTier>(usvkNrOptionKeyToValue(USVK_NR_OPTION_TIER, wantTier))
+        : USVK_NR_TIER_AUTO;
     nrCi.enableTemporal = true;
     nrCi.enableBufferDeviceAddress = useBda;
 
@@ -483,15 +496,6 @@ int main() {
 
     VkPhysicalDeviceMemoryProperties mp{};
     vkGetPhysicalDeviceMemoryProperties(chosenGpu, &mp);
-    TestImage imgIn{}, imgOut{};
-    const VkFormat fmt = VK_FORMAT_R16G16B16A16_SFLOAT;
-    if (!makeImage(device, mp, W, H, fmt,
-                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, imgIn) ||
-        !makeImage(device, mp, W, H, fmt,
-                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, imgOut)) {
-        std::fprintf(stderr, "Failed to allocate test images\n");
-        return 1;
-    }
 
     // Create staging buffer for upload + readback
     const VkDeviceSize stageBytes = static_cast<VkDeviceSize>(W) * H * 8u;
@@ -518,9 +522,6 @@ int main() {
 
     std::vector<float> srcLinear(W * H * 4u);
     {
-        void *mapped = nullptr;
-        vkMapMemory(device, stageMem, 0, stageBytes, 0, &mapped);
-        auto *dst16 = static_cast<uint16_t *>(mapped);
         for (uint32_t y = 0; y < H; ++y) {
             for (uint32_t x = 0; x < W; ++x) {
                 const float u = static_cast<float>(x) / static_cast<float>(W - 1u);
@@ -534,13 +535,8 @@ int main() {
                 }
                 const size_t idx = (y * W + x) * 4u;
                 srcLinear[idx + 0] = r; srcLinear[idx + 1] = g; srcLinear[idx + 2] = b; srcLinear[idx + 3] = 1.0f;
-                dst16[idx + 0] = floatToHalf(r);
-                dst16[idx + 1] = floatToHalf(g);
-                dst16[idx + 2] = floatToHalf(b);
-                dst16[idx + 3] = floatToHalf(1.0f);
             }
         }
-        vkUnmapMemory(device, stageMem);
     }
     writePpm("/tmp/dlss_nr_test_in.ppm", W, H, srcLinear);
 
@@ -558,149 +554,204 @@ int main() {
         vkAllocateCommandBuffers(device, &cbai, &cmd);
     }
 
-    // Run 2 frames (frame 0 reset=true, frame 1 reset=false)
-    for (int frameIdx = 0; frameIdx < 2; ++frameIdx) {
-        vkResetCommandBuffer(cmd, 0);
-        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        vkBeginCommandBuffer(cmd, &bi);
-
-        if (frameIdx == 0) {
-            VkImageMemoryBarrier initBarriers[2]{};
-            for (int k = 0; k < 2; ++k) {
-                initBarriers[k].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-                initBarriers[k].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-                initBarriers[k].newLayout = (k == 0) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
-                initBarriers[k].srcAccessMask = 0;
-                initBarriers[k].dstAccessMask = (k == 0) ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_MEMORY_WRITE_BIT;
-                initBarriers[k].image = (k == 0) ? imgIn.image : imgOut.image;
-                initBarriers[k].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            }
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                 VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                 0, 0, nullptr, 0, nullptr, 2, initBarriers);
-
-            VkBufferImageCopy reg{};
-            reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            reg.imageExtent = {W, H, 1};
-            vkCmdCopyBufferToImage(cmd, stageBuf, imgIn.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
-
-            VkImageMemoryBarrier toGen{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            toGen.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            toGen.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-            toGen.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-            toGen.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            toGen.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-            toGen.image = imgIn.image;
-            toGen.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                 0, 0, nullptr, 0, nullptr, 1, &toGen);
-        }
-
-        UsVkNrDispatchDesc dd{};
-        dd.commandBuffer = cmd;
-        dd.colorInput = imgIn.image;
-        dd.colorInputView = imgIn.view;
-        dd.colorOutput = imgOut.image;
-        dd.colorOutputView = imgOut.view;
-                dd.inputLayout = VK_IMAGE_LAYOUT_GENERAL;
-        dd.outputLayout = VK_IMAGE_LAYOUT_GENERAL;
-        dd.inputIsLinear = true;
-        dd.intensity = 1.0f;
-        dd.style = USVK_NR_STYLE_NATURAL;
-        dd.reset = (frameIdx == 0);
-        dd.useTemporal = true;
-
-        UsVkResult dr = usvkNrDispatch(nrCtx, &dd);
-        if (dr != USVK_OK) {
-            std::fprintf(stderr, "usvkNrDispatch frame %d failed: %d\n", frameIdx, dr);
+    struct Case {
+        const char *name;
+        uint32_t allocW, allocH;
+        float white;
+    };
+    // The frame filling its allocation, the frame in the top-left of a larger
+    // one, and an HDR frame whose white is not 1.0. The network sees the same
+    // picture each time, so the results must match.
+    const Case cases[3] = {
+        {"full", W, H, 1.0f},
+        {"subrect", W * 3u / 2u, H * 3u / 2u, 1.0f},
+        {"hdr", W, H, 10.0f},
+    };
+    bool ok = true;
+    std::vector<float> reference;
+    for (const Case &tc : cases) {
+        TestImage imgIn{}, imgOut{};
+        const VkFormat fmt = VK_FORMAT_R16G16B16A16_SFLOAT;
+        const VkImageUsageFlags usage =
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (!makeImage(device, mp, tc.allocW, tc.allocH, fmt, usage, imgIn) ||
+            !makeImage(device, mp, tc.allocW, tc.allocH, fmt, usage, imgOut)) {
+            std::fprintf(stderr, "Failed to allocate test images\n");
             return 1;
         }
-
-        if (frameIdx == 1) {
-            VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            toSrc.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-            toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-            toSrc.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-            toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-            toSrc.image = imgOut.image;
-            toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 0, 0, nullptr, 0, nullptr, 1, &toSrc);
-
-            VkBufferImageCopy reg{};
-            reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            reg.imageExtent = {W, H, 1};
-            vkCmdCopyImageToBuffer(cmd, imgOut.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stageBuf, 1, &reg);
-
-            VkBufferMemoryBarrier hostBar{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-            hostBar.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-            hostBar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            hostBar.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-            hostBar.buffer = stageBuf;
-            hostBar.size = VK_WHOLE_SIZE;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
-                                 0, 0, nullptr, 1, &hostBar, 0, nullptr);
-        }
-
-        vkEndCommandBuffer(cmd);
-        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        si.commandBufferCount = 1;
-        si.pCommandBuffers = &cmd;
-        vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
-        vkQueueWaitIdle(queue);
-    }
-
-    // Verify output pixels
-    std::vector<float> outLinear(W * H * 4u);
-    {
+        std::vector<float> src(srcLinear);
+        for (uint32_t i = 0; i < W * H * 4u; ++i)
+            if (i % 4u != 3u) src[i] *= tc.white;
         void *mapped = nullptr;
         vkMapMemory(device, stageMem, 0, stageBytes, 0, &mapped);
-        const auto *src16 = static_cast<const uint16_t *>(mapped);
-        for (uint32_t i = 0; i < W * H * 4u; ++i) {
-            outLinear[i] = halfToFloat(src16[i]);
-        }
+        for (uint32_t i = 0; i < W * H * 4u; ++i)
+            static_cast<uint16_t *>(mapped)[i] = floatToHalf(src[i]);
         vkUnmapMemory(device, stageMem);
-    }
-    writePpm("/tmp/dlss_nr_test_out.ppm", W, H, outLinear);
 
-    uint32_t nonFinite = 0;
-    double sumSqDiff = 0.0;
-    double minVal = 1e9, maxVal = -1e9;
-    for (uint32_t i = 0; i < W * H; ++i) {
-        for (uint32_t c = 0; c < 3; ++c) {
-            const float a = srcLinear[i * 4 + c];
-            const float b = outLinear[i * 4 + c];
-            if (!std::isfinite(b)) {
-                ++nonFinite;
-            } else {
-                const double d = double(b) - double(a);
-                sumSqDiff += d * d;
-                minVal = std::min<double>(minVal, b);
-                maxVal = std::max<double>(maxVal, b);
+        // Run 2 frames (frame 0 reset=true, frame 1 reset=false)
+        for (int frameIdx = 0; frameIdx < 2; ++frameIdx) {
+            vkResetCommandBuffer(cmd, 0);
+            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            vkBeginCommandBuffer(cmd, &bi);
+
+            if (frameIdx == 0) {
+                VkImageMemoryBarrier initBarriers[2]{};
+                for (int k = 0; k < 2; ++k) {
+                    initBarriers[k].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                    initBarriers[k].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                    initBarriers[k].newLayout = (k == 0) ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL;
+                    initBarriers[k].srcAccessMask = 0;
+                    initBarriers[k].dstAccessMask = (k == 0) ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_MEMORY_WRITE_BIT;
+                    initBarriers[k].image = (k == 0) ? imgIn.image : imgOut.image;
+                    initBarriers[k].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                }
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                     VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                     0, 0, nullptr, 0, nullptr, 2, initBarriers);
+
+                VkBufferImageCopy reg{};
+                reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                reg.imageExtent = {W, H, 1};
+                // Outside the frame: a value that shows if it is ever sampled.
+                const VkClearColorValue outside{{0.0f, 8.0f, 0.0f, 1.0f}};
+                const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdClearColorImage(cmd, imgIn.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &outside, 1, &whole);
+                VkMemoryBarrier clearDone{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                clearDone.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                clearDone.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     0, 1, &clearDone, 0, nullptr, 0, nullptr);
+                vkCmdCopyBufferToImage(cmd, stageBuf, imgIn.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+
+                VkImageMemoryBarrier toGen{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                toGen.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                toGen.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                toGen.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                toGen.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                toGen.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                toGen.image = imgIn.image;
+                toGen.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                                     0, 0, nullptr, 0, nullptr, 1, &toGen);
+            }
+
+            UsVkNrDispatchDesc dd{};
+            dd.commandBuffer = cmd;
+            dd.colorInput = imgIn.image;
+            dd.colorInputView = imgIn.view;
+            dd.colorOutput = imgOut.image;
+            dd.colorOutputView = imgOut.view;
+                    dd.inputLayout = VK_IMAGE_LAYOUT_GENERAL;
+            dd.outputLayout = VK_IMAGE_LAYOUT_GENERAL;
+            dd.inputIsLinear = true;
+            dd.intensity = 1.0f;
+            dd.style = USVK_NR_STYLE_NATURAL;
+            dd.reset = (frameIdx == 0);
+            dd.useTemporal = true;
+            dd.whiteLevel = tc.white;
+
+            UsVkResult dr = usvkNrDispatch(nrCtx, &dd);
+            if (dr != USVK_OK) {
+                std::fprintf(stderr, "usvkNrDispatch frame %d failed: %d\n", frameIdx, dr);
+                return 1;
+            }
+
+            if (frameIdx == 1) {
+                VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+                toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+                toSrc.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+                toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                toSrc.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+                toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                toSrc.image = imgOut.image;
+                toSrc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                     0, 0, nullptr, 0, nullptr, 1, &toSrc);
+
+                VkBufferImageCopy reg{};
+                reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                reg.imageExtent = {W, H, 1};
+                vkCmdCopyImageToBuffer(cmd, imgOut.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, stageBuf, 1, &reg);
+
+                VkBufferMemoryBarrier hostBar{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+                hostBar.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+                hostBar.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                hostBar.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+                hostBar.buffer = stageBuf;
+                hostBar.size = VK_WHOLE_SIZE;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                                     0, 0, nullptr, 1, &hostBar, 0, nullptr);
+            }
+
+            vkEndCommandBuffer(cmd);
+            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            si.commandBufferCount = 1;
+            si.pCommandBuffers = &cmd;
+            vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
+            vkQueueWaitIdle(queue);
+        }
+
+        // Verify output pixels
+        std::vector<float> outLinear(W * H * 4u);
+        {
+            void *mapped = nullptr;
+            vkMapMemory(device, stageMem, 0, stageBytes, 0, &mapped);
+            const auto *src16 = static_cast<const uint16_t *>(mapped);
+            for (uint32_t i = 0; i < W * H * 4u; ++i) {
+                outLinear[i] = halfToFloat(src16[i]);
+            }
+            vkUnmapMemory(device, stageMem);
+        }
+        for (uint32_t i = 0; i < W * H * 4u; ++i)
+            if (i % 4u != 3u) outLinear[i] /= tc.white;
+        if (reference.empty()) {
+            writePpm("/tmp/dlss_nr_test_out.ppm", W, H, outLinear);
+            reference = outLinear;
+        }
+
+        double refError = 0.0;
+        for (uint32_t i = 0; i < W * H * 4u; ++i)
+            if (i % 4u != 3u) refError = std::max(refError, std::fabs(double(outLinear[i]) - double(reference[i])));
+
+        uint32_t nonFinite = 0;
+        double sumSqDiff = 0.0;
+        double minVal = 1e9, maxVal = -1e9;
+        for (uint32_t i = 0; i < W * H; ++i) {
+            for (uint32_t c = 0; c < 3; ++c) {
+                const float a = srcLinear[i * 4 + c];
+                const float b = outLinear[i * 4 + c];
+                if (!std::isfinite(b)) {
+                    ++nonFinite;
+                } else {
+                    const double d = double(b) - double(a);
+                    sumSqDiff += d * d;
+                    minVal = std::min<double>(minVal, b);
+                    maxVal = std::max<double>(maxVal, b);
+                }
             }
         }
-    }
-    const double rmsDiff = std::sqrt(sumSqDiff / double(W * H * 3u));
-    const int extWarnings = gExtFp8CoopMatWarnings.load();
-    if (extWarnings > 0) {
-        std::printf("DLSS 5 NR GPU result: nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d extCoopMatWarn=%d\n",
-                    nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load(), extWarnings);
-    } else {
-        std::printf("DLSS 5 NR GPU result: nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d\n",
-                    nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load());
+        const double rmsDiff = std::sqrt(sumSqDiff / double(W * H * 3u));
+        const int extWarnings = gExtFp8CoopMatWarnings.load();
+        if (extWarnings > 0) {
+            std::printf("DLSS 5 NR GPU result (%s): refError=%.5f nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d extCoopMatWarn=%d\n",
+                        tc.name, refError, nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load(), extWarnings);
+        } else {
+            std::printf("DLSS 5 NR GPU result (%s): refError=%.5f nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d\n",
+                        tc.name, refError, nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load());
+        }
+        ok = ok && nonFinite == 0u && rmsDiff >= 0.002 && maxVal > minVal && refError < 0.02;
+        for (TestImage *im : {&imgIn, &imgOut}) {
+            vkDestroyImageView(device, im->view, nullptr);
+            vkDestroyImage(device, im->image, nullptr);
+            vkFreeMemory(device, im->mem, nullptr);
+        }
     }
 
     usvkNrDestroy(nrCtx);
     vkDestroyCommandPool(device, cmdPool, nullptr);
     vkDestroyBuffer(device, stageBuf, nullptr);
     vkFreeMemory(device, stageMem, nullptr);
-    vkDestroyImageView(device, imgIn.view, nullptr);
-    vkDestroyImage(device, imgIn.image, nullptr);
-    vkFreeMemory(device, imgIn.mem, nullptr);
-    vkDestroyImageView(device, imgOut.view, nullptr);
-    vkDestroyImage(device, imgOut.image, nullptr);
-    vkFreeMemory(device, imgOut.mem, nullptr);
     vkDestroyDevice(device, nullptr);
     if (dbg) {
         auto destroyDbg = reinterpret_cast<PFN_vkDestroyDebugUtilsMessengerEXT>(
@@ -709,7 +760,7 @@ int main() {
     }
     vkDestroyInstance(instance, nullptr);
 
-    if (gValidationErrors.load() > 0 || nonFinite > 0u || rmsDiff < 0.002 || maxVal <= minVal) {
+    if (gValidationErrors.load() > 0 || !ok) {
         std::fprintf(stderr, "DLSS 5 NR GPU verification FAILED!\n");
         return 1;
     }

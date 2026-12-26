@@ -69,6 +69,16 @@ typedef struct UsVkNrDispatchDesc {
     UsVkNrStyle style;
     bool useTemporal;
     bool reset;
+
+    /* Full size of motionImage when motionWidth/Height cover only its top-left
+     * part. Zero: the same size. colorInput may likewise be larger than the
+     * display size given at creation; only its top-left part is read. */
+    uint32_t motionTextureWidth;
+    uint32_t motionTextureHeight;
+
+    /* Color value that corresponds to SDR white, e.g. peak nits / 80 for a
+     * scRGB frame. Zero: 1.0. Brighter values are preserved in the output. */
+    float whiteLevel;
 } UsVkNrDispatchDesc;
 
 const char *usvkNrGetTierName(UsVkNrTier tier);

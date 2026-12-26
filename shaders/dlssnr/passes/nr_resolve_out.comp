@@ -18,6 +18,7 @@ layout(push_constant) uniform Push {
     uint  model_h;
     uint  is_linear;
     float intensity;
+    float white;
 } pc;
 
 vec3 nr_linear_to_srgb(vec3 c) {
@@ -36,6 +37,15 @@ vec3 nr_srgb_to_linear(vec3 c) {
     return mix(l_hi, l_lo, lo);
 }
 
+// Maps a frame value to the [0,1] range the network was trained on. Values above
+// white are divided by their largest channel, which keeps hue; scale undoes both.
+vec3 nr_normalize(vec3 c, float white, out float scale) {
+    c = clamp(c / white, vec3(0.0), vec3(65504.0));
+    float peak = max(1.0, max(c.r, max(c.g, c.b)));
+    scale = white * peak;
+    return c / peak;
+}
+
 void main() {
     ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
     if (xy.x >= int(pc.dst_w) || xy.y >= int(pc.dst_h)) {
@@ -43,8 +53,9 @@ void main() {
     }
 
     vec4 orig = texelFetch(u_orig, xy, 0);
-    vec3 orig_srgb = (pc.is_linear != 0u) ? nr_linear_to_srgb(orig.rgb)
-                                          : clamp(orig.rgb, vec3(0.0), vec3(1.0));
+    float scale;
+    vec3 orig_norm = nr_normalize(orig.rgb, pc.white, scale);
+    vec3 orig_srgb = (pc.is_linear != 0u) ? nr_linear_to_srgb(orig_norm) : orig_norm;
 
     float strength = clamp(pc.intensity, 0.0, 1.0);
     vec3 res_srgb;
@@ -59,6 +70,9 @@ void main() {
         res_srgb = clamp(orig_srgb + delta * strength, vec3(0.0), vec3(1.0));
     }
 
-    vec3 out_rgb = (pc.is_linear != 0u) ? nr_srgb_to_linear(res_srgb) : res_srgb;
+    // Apply the change rather than the result, so values the network cannot
+    // represent (HDR highlights, negative scRGB) survive.
+    vec3 res_norm = (pc.is_linear != 0u) ? nr_srgb_to_linear(res_srgb) : res_srgb;
+    vec3 out_rgb = orig.rgb + (res_norm - orig_norm) * scale;
     imageStore(u_dst, xy, vec4(out_rgb, orig.a));
 }
