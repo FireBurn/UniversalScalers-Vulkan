@@ -130,6 +130,7 @@ static FfxVkPortableImage make_portable_image(
         return out;
     out.image = img->image;
     out.view = img->view;
+    out.layout = usvkImageLayoutToVkLayout(img->layout);
     out.format = img->vkFormat != VK_FORMAT_UNDEFINED
         ? img->vkFormat
         : usvkSurfaceFormatToVkFormat(img->format);

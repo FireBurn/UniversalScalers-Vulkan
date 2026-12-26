@@ -617,9 +617,9 @@ FfxVkPortableResult ffxVkSgsr2Dispatch(
 
     /* Update descriptors for Pass 1 (Convert) & Pass 2 (Upscale). */
     VkDescriptorBufferInfo bufInfo = {context->uniformBuffer, uboOffset, sizeof(FfxVkSgsr2Uniforms)};
-    VkDescriptorImageInfo cColor = {context->nearestSampler, dispatchInfo->color.view, VK_IMAGE_LAYOUT_GENERAL};
-    VkDescriptorImageInfo cDepth = {context->nearestSampler, dispatchInfo->depth.view, VK_IMAGE_LAYOUT_GENERAL};
-    VkDescriptorImageInfo cMotion = {context->nearestSampler, dispatchInfo->motionVectors.view, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorImageInfo cColor = {context->nearestSampler, dispatchInfo->color.view, sampled_layout(&dispatchInfo->color)};
+    VkDescriptorImageInfo cDepth = {context->nearestSampler, dispatchInfo->depth.view, sampled_layout(&dispatchInfo->depth)};
+    VkDescriptorImageInfo cMotion = {context->nearestSampler, dispatchInfo->motionVectors.view, sampled_layout(&dispatchInfo->motionVectors)};
     VkDescriptorImageInfo cMdaOut = {VK_NULL_HANDLE, context->motionDepthClipAlpha.view, VK_IMAGE_LAYOUT_GENERAL};
     VkDescriptorImageInfo cYcocgOut = {VK_NULL_HANDLE, context->ycocgColor.view, VK_IMAGE_LAYOUT_GENERAL};
 

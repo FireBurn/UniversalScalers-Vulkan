@@ -448,7 +448,7 @@ FfxVkPortableResult ffxVkNisDispatch(
         VK_ACCESS_SHADER_WRITE_BIT);
 
     VkDescriptorBufferInfo bufInfo = {context->uniformBuffer, uboOffset, sizeof(FfxVkNisUniforms)};
-    VkDescriptorImageInfo inImg = {context->linearSampler, dispatchInfo->color.view, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorImageInfo inImg = {context->linearSampler, dispatchInfo->color.view, sampled_layout(&dispatchInfo->color)};
     VkDescriptorImageInfo outImg = {VK_NULL_HANDLE, dispatchInfo->output.view, VK_IMAGE_LAYOUT_GENERAL};
 
     VkWriteDescriptorSet writes[3];

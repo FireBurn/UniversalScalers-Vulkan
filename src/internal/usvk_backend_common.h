@@ -63,7 +63,14 @@ typedef struct FfxVkPortableImage {
     VkImageAspectFlags aspect;
     FfxVkPortableResourceStates state;
     VkImageView view;
+    VkImageLayout layout;
 } FfxVkPortableImage;
+
+/* The layout an input was handed over in; callers that leave it out mean GENERAL. */
+static inline VkImageLayout sampled_layout(const FfxVkPortableImage *image)
+{
+    return image->layout != VK_IMAGE_LAYOUT_UNDEFINED ? image->layout : VK_IMAGE_LAYOUT_GENERAL;
+}
 
 typedef struct FfxVkPortableBuffer {
     uint32_t structSize;
