@@ -1,0 +1,10 @@
+[package]
+name = "usvk-bindgen"
+description = "Regenerates usvk-sys/src/bindings.rs from the C headers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bindgen = "0.72"

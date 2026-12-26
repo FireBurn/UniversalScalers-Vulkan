@@ -22,6 +22,10 @@ The repository exports **two public CMake targets**:
 - [usvk_framegen.h](include/usvk_framegen.h) — AMD FSR 3.1.6 Frame Generation + swapchain pacing policy
 - [usvk_neural_render.h](include/usvk_neural_render.h) — Card-agnostic DLSS 5 Neural Rendering (`Wave32 Software MMA`, `CoopMat FP16`, `CoopMat FP8`)
 
+## Rust
+
+The [`rust`](rust/README.md) directory has a `usvk` crate built on [`ash`](https://crates.io/crates/ash).
+
 ## Supported Scalers
 
 | Scaler Key | Technology | Execution Notes |

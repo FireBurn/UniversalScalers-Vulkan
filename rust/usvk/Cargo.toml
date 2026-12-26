@@ -1,0 +1,19 @@
+[package]
+name = "usvk"
+description = "Rust interface to UniversalScalers-Vulkan: upscaling, frame generation and neural rendering"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+neural-render = ["usvk-sys/neural-render"]
+
+[dependencies]
+ash.workspace = true
+usvk-sys = { path = "../usvk-sys" }
+
+[dev-dependencies]
+ash = { version = "0.38", features = ["loaded"] }

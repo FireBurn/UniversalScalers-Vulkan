@@ -39,3 +39,7 @@ Optional extracted assets (`fsr4_shaders/*`, `xess/xess-quality-1.xessvk`, `dlss
 4. Record per-frame compute pass: `usvkUpscalerDispatch(ctx, &dispatchDesc)`
 5. Retire finished GPU frames cleanly: `usvkUpscalerRetireFrame(ctx, completedFrameIndex)`
 6. Tear down: `usvkUpscalerDestroy(ctx)`
+
+## 5. Rust
+
+See [rust/README.md](rust/README.md).

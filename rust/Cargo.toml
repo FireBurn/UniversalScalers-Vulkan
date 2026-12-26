@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["usvk-sys", "usvk", "bindgen"]
+default-members = ["usvk-sys", "usvk"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.77"
+license = "MIT"
+repository = "https://github.com/FireBurn/UniversalScalers-Vulkan"
+publish = false
+
+[workspace.dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }

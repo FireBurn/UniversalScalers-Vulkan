@@ -11,3 +11,4 @@
 __pycache__/
 *.pyc
 fsr4_mlfg_shaders/
+/rust/target/
