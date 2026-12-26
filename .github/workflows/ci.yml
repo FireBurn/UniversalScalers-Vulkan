@@ -12,7 +12,7 @@ jobs:
       - name: Install Vulkan build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake g++ libvulkan-dev glslang-tools spirv-tools
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF -DFFX_VK_PORTABLE_INSTALL=ON -DCMAKE_INSTALL_PREFIX=/tmp/universal-scalers-install
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF -DUSVK_INSTALL=ON -DCMAKE_INSTALL_PREFIX=/tmp/universal-scalers-install
       - name: Build
         run: cmake --build build --parallel
       - name: Test
@@ -21,6 +21,6 @@ jobs:
         run: cmake --install build
       - name: Test Installed Package
         run: |
-          cmake -S examples/installed-full-stack -B build-consumer -DCMAKE_PREFIX_PATH=/tmp/universal-scalers-install
+          cmake -S examples/minimal_upscaler -B build-consumer -DCMAKE_PREFIX_PATH=/tmp/universal-scalers-install
           cmake --build build-consumer
-          ./build-consumer/ffx_vk_installed_full_stack_contract
+          ./build-consumer/usvk_minimal_upscaler

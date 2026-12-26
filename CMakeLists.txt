@@ -254,18 +254,18 @@ if(USVK_INSTALL)
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
     )
     configure_package_config_file(
-        cmake/UniversalScalers_Vulkan-config.cmake.in
-        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config.cmake"
+        cmake/UniversalScalers_VulkanConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfig.cmake"
         INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
     )
     write_basic_package_version_file(
-        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config-version.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfigVersion.cmake"
         VERSION "${PROJECT_VERSION}"
         COMPATIBILITY SameMajorVersion
     )
     install(FILES
-        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config.cmake"
-        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_Vulkan-config-version.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfigVersion.cmake"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
     )
 endif()
