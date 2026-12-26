@@ -29,6 +29,9 @@ namespace {
 struct BridgeResource {
     FfxApiResourceDescription description{};
     VkImage image = VK_NULL_HANDLE;
+    /* An imported image's own format, which the SDK's list may only approximate. */
+    VkFormat viewFormat = VK_FORMAT_UNDEFINED;
+    VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     /* Exact allocation size returned by Vulkan.  This makes the SDK's memory
@@ -155,7 +158,12 @@ static FfxApiSurfaceFormat from_vk_format(VkFormat format)
     case VK_FORMAT_R8G8_UINT: return FFX_API_SURFACE_FORMAT_R8G8_UINT;
     case VK_FORMAT_R32_SFLOAT: return FFX_API_SURFACE_FORMAT_R32_FLOAT;
     case VK_FORMAT_R32_UINT: return FFX_API_SURFACE_FORMAT_R32_UINT;
+    case VK_FORMAT_B8G8R8A8_UNORM:
     case VK_FORMAT_R8G8B8A8_UNORM: return FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    case VK_FORMAT_B8G8R8A8_SRGB:
+    case VK_FORMAT_R8G8B8A8_SRGB: return FFX_API_SURFACE_FORMAT_R8G8B8A8_SRGB;
+    case VK_FORMAT_D32_SFLOAT: return FFX_API_SURFACE_FORMAT_R32_FLOAT;
+    case VK_FORMAT_D16_UNORM: return FFX_API_SURFACE_FORMAT_R16_UNORM;
     default: return FFX_API_SURFACE_FORMAT_UNKNOWN;
     }
 }
@@ -212,8 +220,9 @@ static bool create_image_views(FfxVkFsr3_3_1_5Bridge* bridge, BridgeResource* re
     viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewInfo.image = resource->image;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    viewInfo.format = to_vk_format(resource->description.format);
-    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.format = resource->viewFormat != VK_FORMAT_UNDEFINED ?
+        resource->viewFormat : to_vk_format(resource->description.format);
+    viewInfo.subresourceRange.aspectMask = resource->aspect;
     viewInfo.subresourceRange.levelCount = resource->description.mipCount;
     viewInfo.subresourceRange.layerCount = resource->description.depth ? resource->description.depth : 1u;
     if (viewInfo.format == VK_FORMAT_UNDEFINED ||
@@ -323,7 +332,7 @@ static void transition_image(VkCommandBuffer commandBuffer, BridgeResource* reso
     barrier.srcAccessMask = sourceAccess;
     barrier.dstAccessMask = destinationAccess;
     barrier.image = resource->image;
-    barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.subresourceRange.aspectMask = resource->aspect;
     barrier.subresourceRange.levelCount = resource->description.mipCount;
     barrier.subresourceRange.layerCount = resource->description.depth ? resource->description.depth : 1u;
     vkCmdPipelineBarrier(commandBuffer, sourceStage, destinationStage, 0u,
@@ -647,6 +656,9 @@ extern "C" FfxVkFsr3_3_1_5Resource ffxVkFsr3_3_1_5BridgeImportImage(
         (description->usage & VK_IMAGE_USAGE_STORAGE_BIT) ? FFX_API_RESOURCE_USAGE_UAV :
                                                             FFX_API_RESOURCE_USAGE_READ_ONLY;
     resource->image = description->image;
+    resource->viewFormat = description->format;
+    if (description->format == VK_FORMAT_D32_SFLOAT || description->format == VK_FORMAT_D16_UNORM)
+        resource->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     resource->imageLayout = description->layout;
     resource->restoreLayout = description->layout;
     resource->currentState = static_cast<FfxApiResourceState>(description->state);
@@ -1330,7 +1342,7 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeExecuteGpuJobs(
                     memoryBarrier.oldLayout = resource->imageLayout;
                     memoryBarrier.newLayout = resource->imageLayout;
                     memoryBarrier.image = resource->image;
-                    memoryBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                    memoryBarrier.subresourceRange.aspectMask = resource->aspect;
                     memoryBarrier.subresourceRange.levelCount =
                         resource->description.mipCount;
                     memoryBarrier.subresourceRange.layerCount =

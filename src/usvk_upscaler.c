@@ -343,7 +343,7 @@ static FfxVkFsr3_3_1_5Resource import_fsr3_image(
         : FFX_VK_FSR3_3_1_5_RESOURCE_STATE_COMPUTE_READ;
     imp.usage = isOutput
         ? (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
-        : (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+        : VK_IMAGE_USAGE_SAMPLED_BIT;
 
     FfxVkFsr3_3_1_5Resource r = ffxVkFsr3_3_1_5BridgeImportImage(bridge, &imp);
     if (r.resource && slot && slot->count < USVK_FSR3_MAX_IMPORTS_PER_FRAME)
