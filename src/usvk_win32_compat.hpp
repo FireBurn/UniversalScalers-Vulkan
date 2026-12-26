@@ -11,6 +11,10 @@
 
 #if !defined(_WIN32)
 
+/* The SDK calls abs() on floats without std::. Only the C++ <stdlib.h> puts the
+ * floating-point overloads in the global namespace; with C's alone the FSR 3
+ * Lanczos table is built from truncated integers and history blurs every frame. */
+#include <stdlib.h>
 #include <cerrno>
 #include <cmath>
 #include <cstddef>
