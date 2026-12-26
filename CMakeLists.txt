@@ -80,9 +80,10 @@ set(USVK_CORE_SOURCES
 )
 
 if(USVK_BUILD_DLSS_NR)
+    set(USVK_GLSLANG "glslangValidator" CACHE STRING "GLSL compiler for the DLSS 5 shaders: a program or generator expression")
     set(USVK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/dlssnr_shaders")
     include(cmake/dlssnr_shaders.cmake)
-    usvk_add_dlssnr_shaders(usvk_dlssnr_shaders glslangValidator "${USVK_DLSS_NR_SHADER_OUTPUT_DIR}")
+    usvk_add_dlssnr_shaders(usvk_dlssnr_shaders "${USVK_GLSLANG}" "${USVK_DLSS_NR_SHADER_OUTPUT_DIR}")
     list(APPEND USVK_CORE_SOURCES
         src/usvk_dlss_nr.cpp
         src/dlssnr/nr_runtime.cpp
@@ -179,8 +180,12 @@ set(USVK_FFX_PRIVATE_DEFS
 
 set_source_files_properties(${USVK_SDK2_SOURCES} PROPERTIES
     COMPILE_DEFINITIONS "${USVK_FFX_PRIVATE_DEFS}"
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/usvk_win32_compat.hpp"
 )
+if(NOT MSVC)
+    set_source_files_properties(${USVK_SDK2_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/usvk_win32_compat.hpp"
+    )
+endif()
 
 if(NOT MSVC)
     target_compile_options(usvk_vulkan PRIVATE -Wall -Wextra)
