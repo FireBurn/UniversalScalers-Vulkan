@@ -61,40 +61,40 @@ static int option_key_to_value(const UsVkOptionDescriptor *o, const char *str)
 
 const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
 {
-    static const unsigned kAllTemporalOptions =
+    enum { kAllTemporalOptions =
         (1u << USVK_OPTION_QUALITY) |
-        (1u << USVK_OPTION_SHARPNESS);
-    static const unsigned kAutoOptions =
+        (1u << USVK_OPTION_SHARPNESS) };
+    enum { kAutoOptions =
         kAllTemporalOptions |
-        (1u << USVK_OPTION_REACTIVE_MASK);
-    static const unsigned kFsr3Options =
+        (1u << USVK_OPTION_REACTIVE_MASK) };
+    enum { kFsr3Options =
         kAllTemporalOptions |
         (1u << USVK_OPTION_REACTIVE_MASK) |
         (1u << USVK_OPTION_FRAME_GEN) |
         (1u << USVK_OPTION_FRAME_GEN_MULTIPLIER) |
-        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS);
-    static const unsigned kFsr4Options =
+        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS) };
+    enum { kFsr4Options =
         kAllTemporalOptions |
         (1u << USVK_OPTION_FSR4_VARIANT) |
         (1u << USVK_OPTION_REACTIVE_MASK) |
         (1u << USVK_OPTION_FRAME_GEN) |
-        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS);
-    static const unsigned kXessOptions =
+        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS) };
+    enum { kXessOptions =
         kAllTemporalOptions |
-        (1u << USVK_OPTION_XESS_VARIANT);
-    static const unsigned kDlssOptions =
+        (1u << USVK_OPTION_XESS_VARIANT) };
+    enum { kDlssOptions =
         kAllTemporalOptions |
         (1u << USVK_OPTION_DLSS_BACKEND) |
-        (1u << USVK_OPTION_DLSS_PRESET);
-    static const unsigned kDlss5Options =
+        (1u << USVK_OPTION_DLSS_PRESET) };
+    enum { kDlss5Options =
         (1u << USVK_OPTION_DLSS5_SCALE) |
         (1u << USVK_OPTION_DLSS5_INTENSITY) |
         (1u << USVK_OPTION_DLSS5_STYLE) |
         (1u << USVK_OPTION_DLSS5_TEMPORAL) |
-        (1u << USVK_OPTION_DLSS5_TIER);
-    static const unsigned kSpatialOptions =
+        (1u << USVK_OPTION_DLSS5_TIER) };
+    enum { kSpatialOptions =
         (1u << USVK_OPTION_QUALITY) |
-        (1u << USVK_OPTION_SHARPNESS);
+        (1u << USVK_OPTION_SHARPNESS) };
 
     static const UsVkScalerDescriptor kDescs[USVK_SCALER_COUNT] = {
         {
@@ -486,12 +486,12 @@ UsVkQualityPreset usvkQualityPresetFromKey(const char *str)
 
 const UsVkNrDescriptor *usvkNrGetDescriptor(UsVkNrModeId id)
 {
-    static const unsigned kAllNrOptions =
+    enum { kAllNrOptions =
         (1u << USVK_NR_OPTION_SCALE) |
         (1u << USVK_NR_OPTION_INTENSITY) |
         (1u << USVK_NR_OPTION_STYLE) |
         (1u << USVK_NR_OPTION_TEMPORAL) |
-        (1u << USVK_NR_OPTION_TIER);
+        (1u << USVK_NR_OPTION_TIER) };
 
     static const UsVkNrDescriptor kModes[USVK_NR_MODE_COUNT] = {
         { USVK_NR_OFF, "off", "Off", "Disable DLSS 5 Neural Rendering post-processing.", 0u },

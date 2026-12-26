@@ -166,7 +166,7 @@ FfxVkPortableResult ffxVkFsr3_3_1_5ReflectSpirv(
     uint32_t* imageSampled;
     uint32_t bound;
     uint32_t count = 0;
-    uint8_t seenBindings[1024] = {};
+    uint8_t seenBindings[1024] = {0};
     size_t offset;
 
     if (!words || !inOutBindingCount)

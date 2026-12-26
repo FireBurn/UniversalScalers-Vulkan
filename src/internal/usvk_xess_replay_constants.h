@@ -53,9 +53,9 @@ static inline int ffxVkXeSSReplayExtentForOutputAndQuality(uint32_t width, uint3
     memset(extent, 0, sizeof(*extent));
     /* Exact reference captures for Quality mode */
     if (quality == 1) {
-        if (width == 960 && height == 540) { *extent = (FfxVkXeSSReplayExtent){565, 318, 960, 540}; return 1; }
-        if (width == 1280 && height == 720) { *extent = (FfxVkXeSSReplayExtent){753, 424, 1280, 720}; return 1; }
-        if (width == 1920 && height == 1080) { *extent = (FfxVkXeSSReplayExtent){1130, 636, 1920, 1080}; return 1; }
+        if (width == 960 && height == 540) { const FfxVkXeSSReplayExtent e = {565, 318, 960, 540}; *extent = e; return 1; }
+        if (width == 1280 && height == 720) { const FfxVkXeSSReplayExtent e = {753, 424, 1280, 720}; *extent = e; return 1; }
+        if (width == 1920 && height == 1080) { const FfxVkXeSSReplayExtent e = {1130, 636, 1920, 1080}; *extent = e; return 1; }
     }
     float scale = 1.7f;
     switch (quality) {
