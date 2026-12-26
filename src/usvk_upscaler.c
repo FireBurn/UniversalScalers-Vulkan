@@ -1071,7 +1071,8 @@ UsVkResult usvkUpscalerDispatch(
         sd.preExposure = preExp;
         sd.cameraNear = nearZ;
         sd.cameraFar = farZ;
-        sd.cameraFovHorizontalRadians = fovY;
+        sd.cameraFovHorizontalRadians = 2.0f * atanf(tanf(0.5f * fovY) *
+            (float)d->renderSize.width / (float)d->renderSize.height);
         sd.reset = d->reset ? VK_TRUE : VK_FALSE;
         return ffxVkSgsr2Dispatch(ctx->sgsr2, &sd) == FFX_VK_PORTABLE_OK
             ? USVK_OK : USVK_ERROR_VULKAN;
