@@ -10,12 +10,12 @@
 // clock. Report FLOP/clk, or cycles per WMMA - the clock-independent quantity
 // the hardware ceiling is expressed in - and the numbers become comparable.
 #pragma once
-#include <dirent.h>
-
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 #include "nr_path_u8.hpp"
@@ -41,13 +41,12 @@ struct Telemetry {
             std::string vs, ds;
             if (!(v >> vs) || !(d >> ds)) continue;
             if (std::stoul(vs, nullptr, 16) != vendor || std::stoul(ds, nullptr, 16) != device) continue;
-            DIR* dp = opendir((base + "hwmon").c_str());
-            if (!dp) continue;
             std::string found;
-            while (dirent* e = readdir(dp))
-                if (std::string(e->d_name).rfind("hwmon", 0) == 0)
-                    found = base + "hwmon/" + e->d_name + "/";
-            closedir(dp);
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(nr::u8::path(base + "hwmon"), ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string name = it->path().filename().string();
+                if (name.rfind("hwmon", 0) == 0) found = base + "hwmon/" + name + "/";
+            }
             if (!found.empty()) return found;
         }
         return {};
