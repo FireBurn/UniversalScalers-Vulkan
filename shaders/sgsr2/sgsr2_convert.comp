@@ -40,13 +40,35 @@ layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D YCoCgColor;
 
 #define SGSR2_FLAG_DEPTH_INVERTED 1u
 
-float LinearizeDepth(float d, float nearZ, float farZ, bool inverted)
+/* 1 - device depth, so that nearer is larger for either depth convention. */
+float NearDepth(ivec2 p, ivec2 maxCoord, bool inverted)
 {
-    float z = clamp(d, 0.0, 1.0);
-    if (inverted) {
-        return (nearZ * farZ) / max(mix(nearZ, farZ, z), 1e-6);
+    float d = texelFetch(InputDepth, clamp(p, ivec2(0), maxCoord), 0).r;
+    return inverted ? d : 1.0 - d;
+}
+
+float NearestInQuad(ivec2 p, ivec2 maxCoord, bool inverted)
+{
+    return max(max(NearDepth(p, maxCoord, inverted), NearDepth(p + ivec2(1, 0), maxCoord, inverted)),
+               max(NearDepth(p + ivec2(0, 1), maxCoord, inverted), NearDepth(p + ivec2(1, 1), maxCoord, inverted)));
+}
+
+/* Upstream's depth clip: how far the nearest of the four pixels around this one is separated from the
+ * nearest of each surrounding 2x2 quad. */
+float DepthClip(ivec2 p, ivec2 maxCoord, bool inverted)
+{
+    float nearest = NearestInQuad(p, maxCoord, inverted);
+    if (nearest <= 1.0e-05) {
+        return 0.0;
     }
-    return (nearZ * farZ) / max(mix(farZ, nearZ, z), 1e-6);
+    float kfov = tan(0.5 * params.cameraFovAngleHor);
+    float separation = 1.37e-05 * kfov * length(vec2(params.renderSize)) * nearest;
+    float w = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        float quad = NearestInQuad(p + ivec2((i & 1) * 2 - 1, (i >> 1) * 2 - 1), maxCoord, inverted);
+        w += clamp(separation / (abs(nearest - quad) + 1.19e-07), 0.0, 1.0);
+    }
+    return clamp(1.0 - 0.25 * w, 0.0, 1.0);
 }
 
 void main()
@@ -59,18 +81,10 @@ void main()
     ivec2 ipos = ivec2(coord);
     ivec2 maxCoord = ivec2(params.renderSize) - ivec2(1);
     bool invertedDepth = (params.flags & SGSR2_FLAG_DEPTH_INVERTED) != 0u;
-    float nearZ = max(params.cameraNear, 1e-4);
-    float farZ = max(params.cameraFar, nearZ + 1.0);
 
-    float centerDepthRaw = texelFetch(InputDepth, ipos, 0).r;
-    float centerLinearZ = LinearizeDepth(centerDepthRaw, nearZ, farZ, invertedDepth);
-
-    /* 3x3 neighborhood depth scan:
-     * 1) Choose closest surface tap for foreground-preserving MV dilation.
-     * 2) Measure relative depth discontinuity as SGSR2 depthfactor in [0, 1]. */
+    /* The closest of the 3x3 neighbours gives the motion, so that foreground edges move with the foreground. */
     float closestRaw = invertedDepth ? -1e9 : 1e9;
     ivec2 closestOffset = ivec2(0);
-    float maxRelDiff = 0.0;
 
     for (int dy = -1; dy <= 1; ++dy) {
         for (int dx = -1; dx <= 1; ++dx) {
@@ -81,9 +95,6 @@ void main()
                 closestRaw = dRaw;
                 closestOffset = ivec2(dx, dy);
             }
-            float linZ = LinearizeDepth(dRaw, nearZ, farZ, invertedDepth);
-            float relDiff = abs(linZ - centerLinearZ) / max(min(linZ, centerLinearZ), 1e-3);
-            maxRelDiff = max(maxRelDiff, relDiff);
         }
     }
 
@@ -94,7 +105,7 @@ void main()
     vec2 mvUV = mvRaw * params.motionVectorScale * params.renderSizeRcp;
     vec2 sgsrMotion = -2.0 * mvUV;
 
-    float depthFactor = smoothstep(0.05, 0.35, maxRelDiff);
+    float depthFactor = DepthClip(ipos, maxCoord, invertedDepth);
 
     vec3 rgb = max(texelFetch(InputColor, ipos, 0).rgb, vec3(0.0));
     float lMax = max(rgb.r, max(rgb.g, rgb.b));

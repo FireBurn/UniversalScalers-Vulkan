@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SHADER_DIR = ROOT / "shaders" / "sgsr2"
-INC_DIR = ROOT / "include"
+INC_DIR = ROOT / "src" / "shaders"
 
 SHADERS = [
     ("sgsr2_convert.comp", "sgsr2_convert_spv.h", "kSgsr2ConvertSpirv"),
