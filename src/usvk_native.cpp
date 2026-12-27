@@ -6,6 +6,8 @@
 #include "internal/usvk_native.h"
 #include "internal/usvk_backend_common.h"
 
+#include <chrono>
+
 namespace usvk {
 
 bool createBuffer(Device *d, VkDeviceSize size, bool host, Buffer *out)
@@ -86,6 +88,10 @@ bool supportsLayerMatrices(VkInstance instance, VkPhysicalDevice physicalDevice,
 {
     if (!caps->supportsCooperativeMatrix || !caps->supportsSubgroupSizeControl ||
         !caps->supportsComputeFullSubgroups || caps->minSubgroupSize > 32u || caps->maxSubgroupSize < 32u)
+        return false;
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+    if (properties.limits.maxComputeSharedMemorySize < 32768u)
         return false;
     const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
         vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
@@ -176,6 +182,45 @@ VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipe
         pipeline = VK_NULL_HANDLE;
     vkDestroyShaderModule(device, module, nullptr);
     return pipeline;
+}
+
+void PipelineUpgrades::add(VkDevice device, VkPipeline *slot, const void *code, size_t size, VkPipelineLayout layout,
+    std::vector<uint32_t> constants)
+{
+    pending.push_back({slot, std::async(std::launch::async, createPipeline, device, code, size, layout, false, constants)});
+}
+
+void PipelineUpgrades::apply(VkDevice device, uint32_t slots)
+{
+    for (size_t i = 0; i < retired.size();) {
+        if (retired[i].frames-- > 0) {
+            ++i;
+            continue;
+        }
+        vkDestroyPipeline(device, retired[i].pipeline, nullptr);
+        retired.erase(retired.begin() + ptrdiff_t(i));
+    }
+    for (size_t i = 0; i < pending.size();) {
+        if (pending[i].result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            ++i;
+            continue;
+        }
+        if (const VkPipeline faster = pending[i].result.get()) {
+            retired.push_back({*pending[i].slot, slots});
+            *pending[i].slot = faster;
+        }
+        pending.erase(pending.begin() + ptrdiff_t(i));
+    }
+}
+
+void PipelineUpgrades::destroy(VkDevice device)
+{
+    for (Upgrade &upgrade : pending)
+        vkDestroyPipeline(device, upgrade.result.get(), nullptr);
+    for (const Retired &old : retired)
+        vkDestroyPipeline(device, old.pipeline, nullptr);
+    pending.clear();
+    retired.clear();
 }
 
 void writeSet(VkDevice device, VkDescriptorSet set, const ImageBinding *images, uint32_t textures, uint32_t surfaces)

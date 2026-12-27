@@ -108,6 +108,7 @@ struct UsVkDlss45Context : usvk::Device {
     VkPipeline pipelines[kStages] = {};
     VkPipeline reconstructClose = VK_NULL_HANDLE; /* for upscaling by less than two */
     VkPipeline exposurePipeline = VK_NULL_HANDLE;
+    PipelineUpgrades upgrades;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> sets[kStages + 1];
 };
@@ -387,6 +388,7 @@ UsVkResult createContext(
         return std::async(std::launch::async, createPipeline, c->device, code, size, layout, wave32, constants);
     };
     std::vector<std::pair<VkPipeline *, std::future<VkPipeline>>> pending;
+    std::vector<std::pair<uint32_t, std::vector<uint32_t>>> upgrades;
     pending.emplace_back(&c->exposurePipeline, compile(kDlss4ExposureMeanSpirv, sizeof(kDlss4ExposureMeanSpirv),
         c->pipelineLayouts[kStages], {}));
     pending.emplace_back(&c->pipelines[kInput], compile(kDlss4Input45Spirv, sizeof(kDlss4Input45Spirv),
@@ -396,17 +398,18 @@ UsVkResult createContext(
     for (uint32_t i = 0; i < kLayers; ++i) {
         if (i > 3 && i < 9)
             continue; /* the middle layers share one */
-        const bool small = caps->needsSmallShaders;
         std::vector<uint32_t> constants(5);
         usvkDlss45GetLayerConstants(model, i, constants.data());
         /* M's outer layers are single products and gain nothing from matrices. */
-        if (matrices && constants[2])
+        if (matrices && constants[2]) {
             pending.emplace_back(&c->pipelines[kFirstLayer + i], compile(kDlss4Layer45MatrixSpirv,
                 sizeof(kDlss4Layer45MatrixSpirv), c->layerLayout, constants, true));
-        else
-            pending.emplace_back(&c->pipelines[kFirstLayer + i], small
-                ? compile(kDlss4Layer45SmallSpirv, sizeof(kDlss4Layer45SmallSpirv), c->layerLayout, constants)
-                : compile(kDlss4Layer45Spirv, sizeof(kDlss4Layer45Spirv), c->layerLayout, constants));
+        } else {
+            pending.emplace_back(&c->pipelines[kFirstLayer + i], compile(kDlss4Layer45SmallSpirv,
+                sizeof(kDlss4Layer45SmallSpirv), c->layerLayout, constants));
+            if (!caps->needsSmallShaders)
+                upgrades.emplace_back(kFirstLayer + i, constants);
+        }
     }
     VkPipeline *const loaded[3] = {&c->pipelines[kReconstruct], &c->reconstructClose, &c->pipelines[kFilter]};
     for (uint32_t i = 0; i < 3; ++i)
@@ -421,6 +424,10 @@ UsVkResult createContext(
         *reason = "DLSS 4.5 shaders failed to compile on this driver";
         return USVK_ERROR_VULKAN;
     }
+    /* The unrolled layers are up to four times faster but take many seconds to compile. */
+    for (const auto &[stage, constants] : upgrades)
+        c->upgrades.add(c->device, &c->pipelines[stage], kDlss4Layer45Spirv, sizeof(kDlss4Layer45Spirv),
+            c->layerLayout, constants);
     *reason = std::string("DLSS 4.5 model ") + c->model->name +
         (matrices ? " active (cooperative matrix)" : " active");
     return USVK_OK;
@@ -522,6 +529,7 @@ UsVkResult usvkDlss45Dispatch(UsVkDlss45Context *c, const UsVkUpscalerDispatchDe
         !std::isfinite(d->jitterOffset.x) || !std::isfinite(d->jitterOffset.y))
         return USVK_ERROR_INVALID_ARGUMENT;
 
+    c->upgrades.apply(c->device, c->slots);
     c->retired.erase(std::remove_if(c->retired.begin(), c->retired.end(), [c](std::unique_ptr<RenderSet> &old) {
         if (c->evaluation - old->retired < c->slots)
             return false;
@@ -643,6 +651,7 @@ void usvkDlss45Destroy(UsVkDlss45Context *c)
     if (!c)
         return;
     if (c->device) {
+        c->upgrades.destroy(c->device);
         for (VkPipeline pipeline : c->pipelines)
             vkDestroyPipeline(c->device, pipeline, nullptr);
         vkDestroyPipeline(c->device, c->reconstructClose, nullptr);

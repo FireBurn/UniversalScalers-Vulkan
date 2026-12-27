@@ -10,6 +10,7 @@
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlss4_exposure_spv.h"
+#include "shaders/dlss4_layer_matrix_spv.h"
 #include "shaders/dlss4_layer_small_spv.h"
 #include "shaders/dlss4_layer_spv.h"
 
@@ -41,9 +42,6 @@ constexpr uint32_t kTableCount = 16;
 constexpr float kExposureKey = 0.219512f;
 constexpr float kDefaultSharpness = 1.37f;
 
-const char *const kLayerNames[kLayers] = {
-    "enc0", "enc1", "enc2", "enc3", "enc4", "dec5", "dec4", "dec3", "dec2", "dec1", "dec0"
-};
 /* Work buffer sizes per token of the network grid, before the fixed parts scale away. */
 constexpr uint64_t kBufferABytesPerToken = 80;
 constexpr uint64_t kBufferBBytesPerToken = 96;
@@ -64,7 +62,6 @@ struct UsVkDlss4Context : usvk::Device {
     uint32_t slots = 0;
     uint32_t evaluation = 0;
     bool initialised = false;
-    bool matrices = false; /* cooperative-matrix layers instead of shaders/dlss4/layer.comp */
     uint32_t weightOffsets[kLayers] = {};
 
     Buffer work[3];
@@ -87,6 +84,7 @@ struct UsVkDlss4Context : usvk::Device {
     VkPipelineLayout exposurePipelineLayout = VK_NULL_HANDLE;
     VkPipeline pipelines[kStages] = {};
     VkPipeline exposurePipeline = VK_NULL_HANDLE;
+    PipelineUpgrades upgrades;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet> inputSets;
     std::vector<VkDescriptorSet> outputSets;
@@ -197,35 +195,16 @@ void fillLayerArguments(const UsVkDlss4Context *c, const UsVkDlss4Layer *layers,
         {s, skip[4], a}, {a, skip[3], b}, {b, skip[2], a}, {a, skip[1], b}, {b, skip[0], a}
     };
     const Route &r = routes[index];
-    if (!c->matrices) {
-        /* Argument block of shaders/dlss4/layer.comp. */
-        put(block, 0, r.input);
-        put(block, 8, r.skip);
-        put(block, 16, r.output);
-        put(block, 24, r.skip);
-        put(block, 32, c->weights.address + c->weightOffsets[index]);
-        put(block, 40, layers[index].width);
-        put(block, 44, layers[index].height);
-        put(block, 48, layers[index].shiftX);
-        put(block, 52, layers[index].shiftY);
-        return;
-    }
-    put(block, 0, layers[index].width);
-    put(block, 4, layers[index].height);
-    put(block, 8, r.input);
-    put(block, 24, r.output);
-    if (index < 5) {
-        put(block, 32, r.skip);
-        if (index == 0)
-            put(block, 48, r.skip);
-    } else if (index > 5) {
-        put(block, 16, r.skip);
-        put(block, 40, index == kLayers - 1 ? b + tokens * 32 : r.output);
-    }
-    put(block, 56, layers[index].shiftX);
-    put(block, 60, layers[index].shiftY);
-    put(block, 64, c->weights.address + usvkDlss4WeightOffsets[index]);
-    put(block, 164, 1.0f);
+    /* Argument block of shaders/dlss4/layer.comp and layer_matrix.comp. */
+    put(block, 0, r.input);
+    put(block, 8, r.skip);
+    put(block, 16, r.output);
+    put(block, 24, r.skip);
+    put(block, 32, c->weights.address + c->weightOffsets[index]);
+    put(block, 40, layers[index].width);
+    put(block, 44, layers[index].height);
+    put(block, 48, layers[index].shiftX);
+    put(block, 52, layers[index].shiftY);
 }
 
 bool readAsset(const UsVkAssetLoader *loader, const std::string &name, std::vector<uint8_t> *out)
@@ -263,7 +242,7 @@ UsVkResult createContext(
     c->tokens = {layers[0].width, layers[0].height};
     c->slots = std::max(info->frameSlots, 2u) + 1u;
 
-    c->matrices = supportsLayerMatrices(info->instance, info->physicalDevice, caps);
+    const bool matrices = supportsLayerMatrices(info->instance, info->physicalDevice, caps);
     const bool inverted = (info->flags & USVK_UPSCALER_FLAG_INVERTED_DEPTH) != 0u;
     const std::string depth = inverted ? "depthinv" : "depthreg";
     std::vector<uint8_t> weights, tables;
@@ -271,9 +250,6 @@ UsVkResult createContext(
     std::array<std::string, kStages> names;
     names[kInputStage] = "input_" + depth + "_mvlo_hdr_v2.spv";
     names[kOutputStage] = "output_" + depth + "_mvlo_hdr_max_v2.spv";
-    /* The matrix versions of the layers are optional. */
-    for (uint32_t i = 0; i < kLayers && c->matrices; ++i)
-        c->matrices = readAsset(info->assetLoader, std::string(kLayerNames[i]) + "_coop.spv", &shaders[i + 1]);
     std::string missing;
     if (!readAsset(info->assetLoader, "weights.bin", &weights))
         missing = "weights.bin";
@@ -304,10 +280,7 @@ UsVkResult createContext(
         !createBuffer(c, modelBytes, true, &c->staging) ||
         !createBuffer(c, VkDeviceSize(kArgumentStride) * kStages * c->slots, true, &c->arguments))
         return USVK_ERROR_OUT_OF_MEMORY;
-    if (c->matrices)
-        std::memcpy(c->staging.mapped, weights.data(), weights.size());
-    else
-        usvkDlss4PackWeights(weights.data(), c->staging.mapped, c->weightOffsets);
+    usvkDlss4PackWeights(matrices, weights.data(), c->staging.mapped, c->weightOffsets);
     std::memcpy(static_cast<uint8_t *>(c->staging.mapped) + weights.size(), tables.data(), tables.size());
 
     const uint32_t paddedW = (c->output.width + 15u) & ~15u, paddedH = (c->output.height + 15u) & ~15u;
@@ -364,13 +337,16 @@ UsVkResult createContext(
         const VkPipelineLayout layout = i == kInputStage ? c->inputPipelineLayout
             : i == kOutputStage ? c->outputPipelineLayout : c->layerPipelineLayout;
         const bool layer = i != kInputStage && i != kOutputStage;
-        const bool own = layer && !c->matrices, small = caps->needsSmallShaders;
-        std::vector<uint32_t> constants(own ? 6u : 0u);
-        if (own)
+        const void *code = shaders[i].data();
+        size_t size = shaders[i].size();
+        std::vector<uint32_t> constants;
+        if (layer) {
+            constants.resize(6);
             usvkDlss4GetLayerConstants(i - 1, constants.data());
-        pending[i] = std::async(std::launch::async, createPipeline, c->device,
-            !own ? shaders[i].data() : small ? static_cast<const void *>(kDlss4LayerSmallSpirv) : kDlss4LayerSpirv,
-            !own ? shaders[i].size() : small ? sizeof(kDlss4LayerSmallSpirv) : sizeof(kDlss4LayerSpirv), layout, layer && !own, constants);
+            code = matrices ? kDlss4LayerMatrixSpirv : kDlss4LayerSmallSpirv;
+            size = matrices ? sizeof(kDlss4LayerMatrixSpirv) : sizeof(kDlss4LayerSmallSpirv);
+        }
+        pending[i] = std::async(std::launch::async, createPipeline, c->device, code, size, layout, layer && matrices, constants);
     }
     bool ready = c->exposurePipeline != VK_NULL_HANDLE;
     for (uint32_t i = 0; i < kStages; ++i) {
@@ -381,7 +357,14 @@ UsVkResult createContext(
         *reason = "DLSS 4 shaders failed to compile on this driver";
         return USVK_ERROR_VULKAN;
     }
-    *reason = c->matrices ? "DLSS 4 model K active (cooperative matrix)" : "DLSS 4 model K active";
+    /* The unrolled layers are up to four times faster but can take half a minute to compile. */
+    for (uint32_t i = 0; i < kLayers && !matrices && !caps->needsSmallShaders; ++i) {
+        std::vector<uint32_t> constants(6);
+        usvkDlss4GetLayerConstants(i, constants.data());
+        c->upgrades.add(c->device, &c->pipelines[i + 1], kDlss4LayerSpirv, sizeof(kDlss4LayerSpirv),
+            c->layerPipelineLayout, constants);
+    }
+    *reason = matrices ? "DLSS 4 model K active (cooperative matrix)" : "DLSS 4 model K active";
     return USVK_OK;
 }
 
@@ -465,6 +448,7 @@ UsVkResult usvkDlss4Dispatch(UsVkDlss4Context *c, const UsVkUpscalerDispatchDesc
         !std::isfinite(d->jitterOffset.x) || !std::isfinite(d->jitterOffset.y))
         return USVK_ERROR_INVALID_ARGUMENT;
 
+    c->upgrades.apply(c->device, c->slots);
     const VkCommandBuffer cmd = d->commandBuffer;
     const uint32_t slot = c->evaluation % c->slots;
     const uint32_t current = c->evaluation & 1u, previous = current ^ 1u;
@@ -560,6 +544,7 @@ void usvkDlss4Destroy(UsVkDlss4Context *c)
     if (!c)
         return;
     if (c->device) {
+        c->upgrades.destroy(c->device);
         for (VkPipeline pipeline : c->pipelines)
             vkDestroyPipeline(c->device, pipeline, nullptr);
         vkDestroyPipeline(c->device, c->exposurePipeline, nullptr);

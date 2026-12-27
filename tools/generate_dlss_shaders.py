@@ -38,5 +38,5 @@ def generate(provider: str, name: str, source_name: str = "", *defines: str) -> 
 
 
 if __name__ == "__main__":
-    for shader in (("dlss4", "exposure"), ("dlss4", "layer"), ("dlss4", "layer_small", "layer", "-DSMALL"), ("dlss4", "exposure_mean"), ("dlss4", "layer45"), ("dlss4", "layer45_small", "layer45", "-DSMALL"), ("dlss4", "layer45_matrix"), ("dlss4", "input45"), ("dlss4", "output45"), ("dlssg", "network"), ("dlssg", "transfer"), ("xefg", "retime")):
+    for shader in (("dlss4", "exposure"), ("dlss4", "layer"), ("dlss4", "layer_small", "layer", "-DSMALL"), ("dlss4", "layer_matrix"), ("dlss4", "exposure_mean"), ("dlss4", "layer45"), ("dlss4", "layer45_small", "layer45", "-DSMALL"), ("dlss4", "layer45_matrix"), ("dlss4", "input45"), ("dlss4", "output45"), ("dlssg", "network"), ("dlssg", "transfer"), ("xefg", "retime")):
         generate(*shader)

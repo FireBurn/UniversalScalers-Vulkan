@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <vector>
 
 namespace usvk {
@@ -63,6 +64,23 @@ bool createSetLayout(VkDevice device, uint32_t textures, uint32_t surfaces, VkDe
 bool createPipelineLayout(VkDevice device, VkDescriptorSetLayout set, uint32_t pushBytes, VkPipelineLayout *out);
 VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipelineLayout layout, bool wave32,
     std::vector<uint32_t> constants = {});
+
+/* Compiles faster replacements for working pipelines without holding up the application. */
+class PipelineUpgrades {
+public:
+    void add(VkDevice device, VkPipeline *slot, const void *code, size_t size, VkPipelineLayout layout,
+        std::vector<uint32_t> constants);
+    /* Once per recorded frame. Replaced pipelines live on for `slots` more frames. */
+    void apply(VkDevice device, uint32_t slots);
+    /* Waits for compilers still running. */
+    void destroy(VkDevice device);
+
+private:
+    struct Upgrade { VkPipeline *slot; std::future<VkPipeline> result; };
+    struct Retired { VkPipeline pipeline; uint32_t frames; };
+    std::vector<Upgrade> pending;
+    std::vector<Retired> retired;
+};
 
 /* Whether 16x16 matrices of binary16 can be multiplied by subgroups of 32. */
 bool supportsLayerMatrices(VkInstance instance, VkPhysicalDevice physicalDevice, const UsVkGpuCapabilities *caps);

@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Q2RTX contributors
  * SPDX-License-Identifier: MIT
  *
- * Rearranges DLSS 4 model K weights for shaders/dlss4/layer.comp. NGX stores
+ * Rearranges DLSS 4 model K weights for shaders/dlss4/layer*.comp. NGX stores
  * matrices as 16x16 fragments in the order NVIDIA's tensor cores read them;
  * the shader wants plain rows, in the order it uses them.
  */
@@ -77,7 +77,7 @@ struct Writer {
     void put(const Matrix &m) { put(m, 0, m.columns); }
 };
 
-void packLayer(const Shape &s, Reader in, Writer *out)
+void packLayer(const Shape &s, bool matrices, Reader in, Writer *out)
 {
     const uint32_t c = s.channels;
     if (s.kind == FIRST) {
@@ -125,18 +125,19 @@ void packLayer(const Shape &s, Reader in, Writer *out)
         /* Each head's share of the merged channels is padded to whole fragments. */
         const uint32_t used = s.other / s.heads, stored = (used + 15) / 16 * 16;
         const Matrix weight = in.matrix(4 * c, stored * s.heads), mergeBias = in.vector(stored * s.heads);
-        for (uint32_t part = 0; part < 4; ++part) {
+        const uint32_t parts = matrices ? s.other / 16 : 4;
+        for (uint32_t part = 0; part < parts; ++part) {
             for (const Matrix *m : {&weight, &mergeBias}) {
                 for (uint32_t r = 0; r < m->rows; ++r) {
-                    for (uint32_t i = part * s.other / 4; i < (part + 1) * s.other / 4; ++i)
+                    for (uint32_t i = part * s.other / parts; i < (part + 1) * s.other / parts; ++i)
                         *out->at++ = m->values[size_t(r) * m->columns + i / used * stored + i % used];
                 }
             }
         }
     } else if (s.kind == LAST) {
         const Matrix headBias = in.vector(48);
-        out->put(in.matrix(c, 48), 0, 40);
-        out->put(headBias, 0, 40);
+        out->put(in.matrix(c, 48), 0, matrices ? 48 : 40);
+        out->put(headBias, 0, matrices ? 48 : 40);
     }
 }
 
@@ -158,7 +159,7 @@ void usvkDlss4GetLayerConstants(uint32_t layer, uint32_t out[6])
     out[5] = encoder && s.channels > 64 ? s.channels * 32 : 2048;
 }
 
-size_t usvkDlss4PackWeights(const void *weights, void *packed, uint32_t offsets[USVK_DLSS4_LAYERS])
+size_t usvkDlss4PackWeights(bool matrices, const void *weights, void *packed, uint32_t offsets[USVK_DLSS4_LAYERS])
 {
     uint16_t *const begin = static_cast<uint16_t *>(packed);
     Writer writer{begin};
@@ -166,7 +167,7 @@ size_t usvkDlss4PackWeights(const void *weights, void *packed, uint32_t offsets[
         while ((writer.at - begin) % 128)
             *writer.at++ = 0;
         offsets[layer] = uint32_t(writer.at - begin) * 2;
-        packLayer(kShapes[layer], {static_cast<const uint16_t *>(weights) + usvkDlss4WeightOffsets[layer] / 2}, &writer);
+        packLayer(kShapes[layer], matrices, {static_cast<const uint16_t *>(weights) + usvkDlss4WeightOffsets[layer] / 2}, &writer);
     }
     return size_t(writer.at - begin) * 2;
 }
