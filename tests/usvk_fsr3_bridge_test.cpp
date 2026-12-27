@@ -84,10 +84,10 @@ bool choose_compute_device(VkInstance instance, VkPhysicalDevice* physical,
 bool has_extension(VkPhysicalDevice physical, const char* required)
 {
     uint32_t count = 0;
-    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr) != VK_SUCCESS || count > 256u)
+    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr) != VK_SUCCESS)
         return false;
-    VkExtensionProperties extensions[256]{};
-    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, extensions) != VK_SUCCESS)
+    std::vector<VkExtensionProperties> extensions(count);
+    if (vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, extensions.data()) != VK_SUCCESS)
         return false;
     for (uint32_t index = 0; index < count; ++index) {
         if (std::strcmp(extensions[index].extensionName, required) == 0)

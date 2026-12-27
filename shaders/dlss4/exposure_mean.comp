@@ -1,0 +1,46 @@
+#version 460
+// Mean luminance auto exposure: groups add up 16x16 samples each, then one group adds up the groups.
+// SPDX-License-Identifier: MIT
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0) uniform sampler2D colour;
+layout(set = 0, binding = 1, r32f) writeonly uniform image2D exposure;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Sums { float v[]; };
+layout(push_constant) uniform Constants {
+    Sums sums;
+    uvec2 renderSize;
+    uvec2 grid;
+    float invPreExposure;
+    float key;
+    uint groups; // 0 in the first pass
+};
+shared float partialSum[256];
+
+void main()
+{
+    const uint lane = gl_LocalInvocationIndex;
+    float sum = 0.0;
+    if (groups == 0u) {
+        const uvec2 cell = gl_WorkGroupID.xy * 16u + uvec2(lane & 15u, lane >> 4u);
+        if (all(lessThan(cell, grid))) {
+            const vec2 position = vec2(cell) / vec2(max(grid, uvec2(2u)) - 1u) * vec2(renderSize - 1u);
+            const vec3 c = texelFetch(colour, ivec2(position + 0.5), 0).rgb;
+            sum = min(max(invPreExposure * dot(c, vec3(0.25, 0.5, 0.25)), 0.0), 10000.0) / float(grid.x * grid.y);
+        }
+    } else {
+        for (uint i = lane; i < groups; i += 256u)
+            sum += sums.v[i];
+    }
+    partialSum[lane] = sum;
+    barrier();
+    if (lane == 0u) {
+        float total = 0.0;
+        for (uint i = 0u; i < 256u; ++i)
+            total += partialSum[i];
+        if (groups == 0u)
+            sums.v[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = total;
+        else
+            imageStore(exposure, ivec2(0), vec4(key * invPreExposure / max(total, 0.005), 0.0, 0.0, 0.0));
+    }
+}

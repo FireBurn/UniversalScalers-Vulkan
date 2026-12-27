@@ -35,6 +35,7 @@ pub const USVK_API_VERSION_PATCH: u32 = 0;
 pub const USVK_TEMPORAL_CAMERA_CUT_DISTANCE_UNITS: f64 = 192.0;
 pub const USVK_TEMPORAL_CAMERA_CUT_FORWARD_DOT_MIN: f64 = 0.45;
 pub const USVK_TEMPORAL_CAMERA_CUT_FOV_DELTA_RADIANS: f64 = 0.35;
+pub const USVK_FRAMEGEN_MAX_SLOTS: u32 = 6;
 pub const USVK_MAX_DEVICE_EXTENSIONS: u32 = 8;
 pub const USVK_FSR4_MODEL_PASS_COUNT: u32 = 25;
 pub const USVK_FSR4_LITE_MODEL_PASS_COUNT: u32 = 8;
@@ -48,7 +49,6 @@ pub const USVK_FSR4_LITE_INITIALIZER_BYTES: u32 = 27392;
 pub const USVK_FSR4_MAX_OUTPUT_WIDTH: u32 = 7680;
 pub const USVK_FSR4_MAX_OUTPUT_HEIGHT: u32 = 4320;
 pub const USVK_FSR4_ASSET_NAME_MAX: u32 = 256;
-pub const USVK_FRAMEGEN_MAX_SLOTS: u32 = 6;
 impl UsVkScalerId {
     pub const USVK_SCALER_OFF: UsVkScalerId = UsVkScalerId(0);
     pub const USVK_SCALER_FSR3: UsVkScalerId = UsVkScalerId(1);
@@ -59,7 +59,10 @@ impl UsVkScalerId {
     pub const USVK_SCALER_SGSR2: UsVkScalerId = UsVkScalerId(6);
     pub const USVK_SCALER_NIS: UsVkScalerId = UsVkScalerId(7);
     pub const USVK_SCALER_AUTO: UsVkScalerId = UsVkScalerId(8);
-    pub const USVK_SCALER_COUNT: UsVkScalerId = UsVkScalerId(9);
+    pub const USVK_SCALER_FSR1: UsVkScalerId = UsVkScalerId(9);
+    pub const USVK_SCALER_SGSR1: UsVkScalerId = UsVkScalerId(10);
+    pub const USVK_SCALER_ASR: UsVkScalerId = UsVkScalerId(11);
+    pub const USVK_SCALER_COUNT: UsVkScalerId = UsVkScalerId(12);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -114,7 +117,9 @@ impl UsVkDlssBackend {
     pub const USVK_DLSS_BACKEND_XESS_EMULATED: UsVkDlssBackend = UsVkDlssBackend(3);
     pub const USVK_DLSS_BACKEND_FSR3_EMULATED: UsVkDlssBackend = UsVkDlssBackend(4);
     pub const USVK_DLSS_BACKEND_SWIN_DFN: UsVkDlssBackend = UsVkDlssBackend(5);
-    pub const USVK_DLSS_BACKEND_COUNT: UsVkDlssBackend = UsVkDlssBackend(6);
+    pub const USVK_DLSS_BACKEND_DLSS45_M: UsVkDlssBackend = UsVkDlssBackend(6);
+    pub const USVK_DLSS_BACKEND_DLSS45_L: UsVkDlssBackend = UsVkDlssBackend(7);
+    pub const USVK_DLSS_BACKEND_COUNT: UsVkDlssBackend = UsVkDlssBackend(8);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -153,11 +158,23 @@ impl UsVkScalerOptionId {
     pub const USVK_OPTION_DLSS5_STYLE: UsVkScalerOptionId = UsVkScalerOptionId(12);
     pub const USVK_OPTION_DLSS5_TEMPORAL: UsVkScalerOptionId = UsVkScalerOptionId(13);
     pub const USVK_OPTION_DLSS5_TIER: UsVkScalerOptionId = UsVkScalerOptionId(14);
-    pub const USVK_OPTION_COUNT: UsVkScalerOptionId = UsVkScalerOptionId(15);
+    pub const USVK_OPTION_FRAME_GEN_BACKEND: UsVkScalerOptionId = UsVkScalerOptionId(15);
+    pub const USVK_OPTION_COUNT: UsVkScalerOptionId = UsVkScalerOptionId(16);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
 pub struct UsVkScalerOptionId(pub ::std::os::raw::c_uint);
+impl UsVkFrameGenChoice {
+    pub const USVK_FRAMEGEN_CHOICE_AUTO: UsVkFrameGenChoice = UsVkFrameGenChoice(0);
+    pub const USVK_FRAMEGEN_CHOICE_FSR3: UsVkFrameGenChoice = UsVkFrameGenChoice(1);
+    pub const USVK_FRAMEGEN_CHOICE_FSR4_ML: UsVkFrameGenChoice = UsVkFrameGenChoice(2);
+    pub const USVK_FRAMEGEN_CHOICE_DLSS: UsVkFrameGenChoice = UsVkFrameGenChoice(3);
+    pub const USVK_FRAMEGEN_CHOICE_XESS: UsVkFrameGenChoice = UsVkFrameGenChoice(4);
+    pub const USVK_FRAMEGEN_CHOICE_COUNT: UsVkFrameGenChoice = UsVkFrameGenChoice(5);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct UsVkFrameGenChoice(pub ::std::os::raw::c_uint);
 pub const USVK_SCALER_FLAG_TEMPORAL: _bindgen_ty_1 = 1;
 pub const USVK_SCALER_FLAG_JITTER: _bindgen_ty_1 = 2;
 pub const USVK_SCALER_FLAG_MOTION_VECTORS: _bindgen_ty_1 = 4;
@@ -895,6 +912,540 @@ extern "C" {
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct UsVkFrameGenContext {
+    _unused: [u8; 0],
+}
+impl UsVkFrameGenTransferFunction {
+    pub const USVK_FRAMEGEN_TRANSFER_SRGB: UsVkFrameGenTransferFunction =
+        UsVkFrameGenTransferFunction(0);
+    pub const USVK_FRAMEGEN_TRANSFER_GAMMA22: UsVkFrameGenTransferFunction =
+        UsVkFrameGenTransferFunction(1);
+    pub const USVK_FRAMEGEN_TRANSFER_PQ: UsVkFrameGenTransferFunction =
+        UsVkFrameGenTransferFunction(2);
+    pub const USVK_FRAMEGEN_TRANSFER_SCRGB: UsVkFrameGenTransferFunction =
+        UsVkFrameGenTransferFunction(3);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct UsVkFrameGenTransferFunction(pub ::std::os::raw::c_uint);
+pub const USVK_FRAMEGEN_FLAG_ASYNC_WORKLOAD: _bindgen_ty_3 = 1;
+pub const USVK_FRAMEGEN_FLAG_DEPTH_INVERTED: _bindgen_ty_3 = 2;
+pub const USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS: _bindgen_ty_3 = 4;
+pub const USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION: _bindgen_ty_3 = 8;
+pub const USVK_FRAMEGEN_FLAG_LINEAR_COLOR: _bindgen_ty_3 = 16;
+pub type _bindgen_ty_3 = ::std::os::raw::c_uint;
+impl UsVkFrameGenBackend {
+    pub const USVK_FRAMEGEN_BACKEND_FSR3: UsVkFrameGenBackend = UsVkFrameGenBackend(0);
+    pub const USVK_FRAMEGEN_BACKEND_FSR4_ML: UsVkFrameGenBackend = UsVkFrameGenBackend(1);
+    pub const USVK_FRAMEGEN_BACKEND_DLSS: UsVkFrameGenBackend = UsVkFrameGenBackend(2);
+    pub const USVK_FRAMEGEN_BACKEND_XESS: UsVkFrameGenBackend = UsVkFrameGenBackend(3);
+    pub const USVK_FRAMEGEN_BACKEND_COUNT: UsVkFrameGenBackend = UsVkFrameGenBackend(4);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct UsVkFrameGenBackend(pub ::std::os::raw::c_uint);
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct UsVkFrameGenImage {
+    pub image: VkImage,
+    pub format: VkFormat,
+    pub width: u32,
+    pub height: u32,
+    pub layout: VkImageLayout,
+    pub usage: VkImageUsageFlags,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenImage"][::std::mem::size_of::<UsVkFrameGenImage>() - 32usize];
+    ["Alignment of UsVkFrameGenImage"][::std::mem::align_of::<UsVkFrameGenImage>() - 8usize];
+    ["Offset of field: UsVkFrameGenImage::image"]
+        [::std::mem::offset_of!(UsVkFrameGenImage, image) - 0usize];
+    ["Offset of field: UsVkFrameGenImage::format"]
+        [::std::mem::offset_of!(UsVkFrameGenImage, format) - 8usize];
+    ["Offset of field: UsVkFrameGenImage::width"]
+        [::std::mem::offset_of!(UsVkFrameGenImage, width) - 12usize];
+    ["Offset of field: UsVkFrameGenImage::height"]
+        [::std::mem::offset_of!(UsVkFrameGenImage, height) - 16usize];
+    ["Offset of field: UsVkFrameGenImage::layout"]
+        [::std::mem::offset_of!(UsVkFrameGenImage, layout) - 20usize];
+    ["Offset of field: UsVkFrameGenImage::usage"]
+        [::std::mem::offset_of!(UsVkFrameGenImage, usage) - 24usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct UsVkFrameGenCreateInfo {
+    pub physicalDevice: VkPhysicalDevice,
+    pub device: VkDevice,
+    pub maxRenderWidth: u32,
+    pub maxRenderHeight: u32,
+    pub displayWidth: u32,
+    pub displayHeight: u32,
+    pub colorFormat: VkFormat,
+    pub flags: u32,
+    pub backend: UsVkFrameGenBackend,
+    pub assetLoader: *const UsVkAssetLoader,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenCreateInfo"][::std::mem::size_of::<UsVkFrameGenCreateInfo>() - 56usize];
+    ["Alignment of UsVkFrameGenCreateInfo"]
+        [::std::mem::align_of::<UsVkFrameGenCreateInfo>() - 8usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::physicalDevice"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, physicalDevice) - 0usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::device"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, device) - 8usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::maxRenderWidth"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, maxRenderWidth) - 16usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::maxRenderHeight"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, maxRenderHeight) - 20usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::displayWidth"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, displayWidth) - 24usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::displayHeight"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, displayHeight) - 28usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::colorFormat"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, colorFormat) - 32usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::flags"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, flags) - 36usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::backend"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, backend) - 40usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::assetLoader"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, assetLoader) - 48usize];
+};
+impl Default for UsVkFrameGenCreateInfo {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct UsVkFrameGenPrepareDesc {
+    pub commandBuffer: VkCommandBuffer,
+    pub frameIndex: u64,
+    pub renderWidth: u32,
+    pub renderHeight: u32,
+    pub jitterOffsetX: f32,
+    pub jitterOffsetY: f32,
+    pub motionVectorScaleX: f32,
+    pub motionVectorScaleY: f32,
+    pub frameTimeMilliseconds: f32,
+    pub cameraNear: f32,
+    pub cameraFar: f32,
+    pub viewSpaceToMeters: f32,
+    pub cameraVerticalFovRadians: f32,
+    pub cameraPosition: [f32; 3usize],
+    pub cameraUp: [f32; 3usize],
+    pub cameraRight: [f32; 3usize],
+    pub cameraForward: [f32; 3usize],
+    pub transferFunction: UsVkFrameGenTransferFunction,
+    pub minLuminance: f32,
+    pub maxLuminance: f32,
+    pub reset: bool,
+    pub color: UsVkFrameGenImage,
+    pub depth: UsVkFrameGenImage,
+    pub motionVectors: UsVkFrameGenImage,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenPrepareDesc"]
+        [::std::mem::size_of::<UsVkFrameGenPrepareDesc>() - 224usize];
+    ["Alignment of UsVkFrameGenPrepareDesc"]
+        [::std::mem::align_of::<UsVkFrameGenPrepareDesc>() - 8usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::commandBuffer"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, commandBuffer) - 0usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::frameIndex"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, frameIndex) - 8usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::renderWidth"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, renderWidth) - 16usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::renderHeight"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, renderHeight) - 20usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::jitterOffsetX"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, jitterOffsetX) - 24usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::jitterOffsetY"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, jitterOffsetY) - 28usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::motionVectorScaleX"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectorScaleX) - 32usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::motionVectorScaleY"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectorScaleY) - 36usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::frameTimeMilliseconds"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, frameTimeMilliseconds) - 40usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraNear"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraNear) - 44usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraFar"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraFar) - 48usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::viewSpaceToMeters"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, viewSpaceToMeters) - 52usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraVerticalFovRadians"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraVerticalFovRadians) - 56usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraPosition"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraPosition) - 60usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraUp"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraUp) - 72usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraRight"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraRight) - 84usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::cameraForward"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraForward) - 96usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::transferFunction"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, transferFunction) - 108usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::minLuminance"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, minLuminance) - 112usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::maxLuminance"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, maxLuminance) - 116usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::reset"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, reset) - 120usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::color"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, color) - 128usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::depth"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, depth) - 160usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::motionVectors"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectors) - 192usize];
+};
+impl Default for UsVkFrameGenPrepareDesc {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct UsVkFrameGenDispatchDesc {
+    pub commandBuffer: VkCommandBuffer,
+    pub frameIndex: u64,
+    pub displayWidth: u32,
+    pub displayHeight: u32,
+    pub interpolationX: u32,
+    pub interpolationY: u32,
+    pub interpolationWidth: u32,
+    pub interpolationHeight: u32,
+    pub frameTimeMilliseconds: f32,
+    pub cameraNear: f32,
+    pub cameraFar: f32,
+    pub viewSpaceToMeters: f32,
+    pub cameraVerticalFovRadians: f32,
+    pub transferFunction: UsVkFrameGenTransferFunction,
+    pub minLuminance: f32,
+    pub maxLuminance: f32,
+    pub reset: bool,
+    pub color: UsVkFrameGenImage,
+    pub output: UsVkFrameGenImage,
+    pub distortionField: UsVkFrameGenImage,
+    pub interpolationPhase: f32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenDispatchDesc"]
+        [::std::mem::size_of::<UsVkFrameGenDispatchDesc>() - 184usize];
+    ["Alignment of UsVkFrameGenDispatchDesc"]
+        [::std::mem::align_of::<UsVkFrameGenDispatchDesc>() - 8usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::commandBuffer"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, commandBuffer) - 0usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::frameIndex"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, frameIndex) - 8usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::displayWidth"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, displayWidth) - 16usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::displayHeight"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, displayHeight) - 20usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationX"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationX) - 24usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationY"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationY) - 28usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationWidth"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationWidth) - 32usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationHeight"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationHeight) - 36usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::frameTimeMilliseconds"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, frameTimeMilliseconds) - 40usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::cameraNear"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, cameraNear) - 44usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::cameraFar"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, cameraFar) - 48usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::viewSpaceToMeters"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, viewSpaceToMeters) - 52usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::cameraVerticalFovRadians"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, cameraVerticalFovRadians) - 56usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::transferFunction"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, transferFunction) - 60usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::minLuminance"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, minLuminance) - 64usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::maxLuminance"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, maxLuminance) - 68usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::reset"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, reset) - 72usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::color"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, color) - 80usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::output"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, output) - 112usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::distortionField"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, distortionField) - 144usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationPhase"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationPhase) - 176usize];
+};
+impl Default for UsVkFrameGenDispatchDesc {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+extern "C" {
+    pub fn usvkFrameGenCreate(
+        info: *const UsVkFrameGenCreateInfo,
+        outContext: *mut *mut UsVkFrameGenContext,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenPrepare(
+        context: *mut UsVkFrameGenContext,
+        desc: *const UsVkFrameGenPrepareDesc,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenDispatch(
+        context: *mut UsVkFrameGenContext,
+        desc: *const UsVkFrameGenDispatchDesc,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenRetireFrame(
+        context: *mut UsVkFrameGenContext,
+        completedFrameIndex: u64,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenGetMemoryUsage(
+        context: *const UsVkFrameGenContext,
+        outTotalBytes: *mut u64,
+        outAliasableBytes: *mut u64,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenDestroy(context: *mut UsVkFrameGenContext);
+}
+impl UsVkFrameGenSyncPolicy {
+    pub const USVK_FRAMEGEN_SYNC_STRICT_FIFO: UsVkFrameGenSyncPolicy = UsVkFrameGenSyncPolicy(0);
+    pub const USVK_FRAMEGEN_SYNC_RELAXED_FIFO: UsVkFrameGenSyncPolicy = UsVkFrameGenSyncPolicy(1);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct UsVkFrameGenSyncPolicy(pub ::std::os::raw::c_uint);
+pub type UsVkFrameGenAcquireImageFn = ::std::option::Option<
+    unsafe extern "C" fn(
+        userData: *mut ::std::os::raw::c_void,
+        signalSemaphore: VkSemaphore,
+        outImageIndex: *mut u32,
+    ) -> VkResult,
+>;
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct UsVkFrameGenAcquiredPair {
+    pub generatedImageIndex: u32,
+    pub realImageIndex: u32,
+    pub generatedAvailableSemaphore: VkSemaphore,
+    pub realAvailableSemaphore: VkSemaphore,
+    pub generatedAcquireResult: VkResult,
+    pub realAcquireResult: VkResult,
+    pub generatedImageAcquired: bool,
+    pub realImageAcquired: bool,
+    pub paired: bool,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenAcquiredPair"]
+        [::std::mem::size_of::<UsVkFrameGenAcquiredPair>() - 40usize];
+    ["Alignment of UsVkFrameGenAcquiredPair"]
+        [::std::mem::align_of::<UsVkFrameGenAcquiredPair>() - 8usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::generatedImageIndex"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedImageIndex) - 0usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::realImageIndex"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realImageIndex) - 4usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::generatedAvailableSemaphore"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedAvailableSemaphore) - 8usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::realAvailableSemaphore"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realAvailableSemaphore) - 16usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::generatedAcquireResult"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedAcquireResult) - 24usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::realAcquireResult"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realAcquireResult) - 28usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::generatedImageAcquired"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedImageAcquired) - 32usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::realImageAcquired"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realImageAcquired) - 33usize];
+    ["Offset of field: UsVkFrameGenAcquiredPair::paired"]
+        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, paired) - 34usize];
+};
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct UsVkFrameGenPresentSlot {
+    pub imageIndex: u32,
+    pub imageAvailableSemaphore: VkSemaphore,
+    pub useInterpolatedScene: bool,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenPresentSlot"][::std::mem::size_of::<UsVkFrameGenPresentSlot>() - 24usize];
+    ["Alignment of UsVkFrameGenPresentSlot"]
+        [::std::mem::align_of::<UsVkFrameGenPresentSlot>() - 8usize];
+    ["Offset of field: UsVkFrameGenPresentSlot::imageIndex"]
+        [::std::mem::offset_of!(UsVkFrameGenPresentSlot, imageIndex) - 0usize];
+    ["Offset of field: UsVkFrameGenPresentSlot::imageAvailableSemaphore"]
+        [::std::mem::offset_of!(UsVkFrameGenPresentSlot, imageAvailableSemaphore) - 8usize];
+    ["Offset of field: UsVkFrameGenPresentSlot::useInterpolatedScene"]
+        [::std::mem::offset_of!(UsVkFrameGenPresentSlot, useInterpolatedScene) - 16usize];
+};
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct UsVkFrameGenPresentPlan {
+    pub slots: [UsVkFrameGenPresentSlot; 2usize],
+    pub slotCount: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenPresentPlan"][::std::mem::size_of::<UsVkFrameGenPresentPlan>() - 56usize];
+    ["Alignment of UsVkFrameGenPresentPlan"]
+        [::std::mem::align_of::<UsVkFrameGenPresentPlan>() - 8usize];
+    ["Offset of field: UsVkFrameGenPresentPlan::slots"]
+        [::std::mem::offset_of!(UsVkFrameGenPresentPlan, slots) - 0usize];
+    ["Offset of field: UsVkFrameGenPresentPlan::slotCount"]
+        [::std::mem::offset_of!(UsVkFrameGenPresentPlan, slotCount) - 48usize];
+};
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct UsVkFrameGenMultiPresentPlan {
+    pub slots: [UsVkFrameGenPresentSlot; 6usize],
+    pub interpolationPhases: [f32; 6usize],
+    pub slotCount: u32,
+    pub multiplier: u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkFrameGenMultiPresentPlan"]
+        [::std::mem::size_of::<UsVkFrameGenMultiPresentPlan>() - 176usize];
+    ["Alignment of UsVkFrameGenMultiPresentPlan"]
+        [::std::mem::align_of::<UsVkFrameGenMultiPresentPlan>() - 8usize];
+    ["Offset of field: UsVkFrameGenMultiPresentPlan::slots"]
+        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, slots) - 0usize];
+    ["Offset of field: UsVkFrameGenMultiPresentPlan::interpolationPhases"]
+        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, interpolationPhases) - 144usize];
+    ["Offset of field: UsVkFrameGenMultiPresentPlan::slotCount"]
+        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, slotCount) - 168usize];
+    ["Offset of field: UsVkFrameGenMultiPresentPlan::multiplier"]
+        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, multiplier) - 172usize];
+};
+extern "C" {
+    pub fn usvkFrameGenSelectPresentModeEx(
+        frameGenerationEnabled: bool,
+        vsyncEnabled: bool,
+        syncPolicy: UsVkFrameGenSyncPolicy,
+        availableModes: *const VkPresentModeKHR,
+        availableModeCount: u32,
+    ) -> VkPresentModeKHR;
+}
+extern "C" {
+    pub fn usvkFrameGenSelectPresentMode(
+        frameGenerationEnabled: bool,
+        vsyncEnabled: bool,
+        availableModes: *const VkPresentModeKHR,
+        availableModeCount: u32,
+    ) -> VkPresentModeKHR;
+}
+extern "C" {
+    pub fn usvkFrameGenMaxMultiplier(backend: UsVkFrameGenBackend) -> u32;
+}
+extern "C" {
+    pub fn usvkFrameGenAcquireImages(
+        acquireImage: UsVkFrameGenAcquireImageFn,
+        userData: *mut ::std::os::raw::c_void,
+        availableSemaphores: *const VkSemaphore,
+        count: u32,
+        swapchainImageCount: u32,
+        outImageIndices: *mut u32,
+        outAcquired: *mut u32,
+    ) -> VkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenRequiredImageCount(minImageCount: u32, frameGenerationEnabled: bool) -> u32;
+}
+extern "C" {
+    pub fn usvkFrameGenRequestedImageCount(
+        minImageCount: u32,
+        maxImageCount: u32,
+        frameGenerationEnabled: bool,
+    ) -> u32;
+}
+extern "C" {
+    pub fn usvkFrameGenValidateAcquiredPair(
+        generatedImageIndex: u32,
+        realImageIndex: u32,
+        swapchainImageCount: u32,
+    ) -> bool;
+}
+extern "C" {
+    pub fn usvkFrameGenAcquirePair(
+        acquireImage: UsVkFrameGenAcquireImageFn,
+        userData: *mut ::std::os::raw::c_void,
+        generatedAvailableSemaphore: VkSemaphore,
+        realAvailableSemaphore: VkSemaphore,
+        swapchainImageCount: u32,
+        outPair: *mut UsVkFrameGenAcquiredPair,
+    ) -> VkResult;
+}
+extern "C" {
+    pub fn usvkFrameGenBuildPresentPlan(
+        acquiredPair: *const UsVkFrameGenAcquiredPair,
+        interpolationDispatched: bool,
+        reset: bool,
+        outPlan: *mut UsVkFrameGenPresentPlan,
+    ) -> bool;
+}
+extern "C" {
+    pub fn usvkFrameGenShouldPresentGenerated(interpolationDispatched: bool, reset: bool) -> bool;
+}
+extern "C" {
+    pub fn usvkFrameGenTransitionNeedsQuiescence(wasActive: bool, isActive: bool) -> bool;
+}
+extern "C" {
+    pub fn usvkFrameGenRenderFinishedSemaphoreIndex(
+        imageIndex: u32,
+        gpuIndex: u32,
+        deviceCount: u32,
+    ) -> usize;
+}
+extern "C" {
+    pub fn usvkFrameGenRequiredImageCountMulti(
+        minImageCount: u32,
+        multiplier: u32,
+        frameGenerationEnabled: bool,
+    ) -> u32;
+}
+extern "C" {
+    pub fn usvkFrameGenRequestedImageCountMulti(
+        minImageCount: u32,
+        maxImageCount: u32,
+        multiplier: u32,
+        frameGenerationEnabled: bool,
+    ) -> u32;
+}
+extern "C" {
+    pub fn usvkFrameGenBuildMultiPresentPlan(
+        multiplier: u32,
+        acquiredImageIndices: *const u32,
+        acquiredSemaphores: *const VkSemaphore,
+        acquiredCount: u32,
+        interpolationDispatched: bool,
+        reset: bool,
+        outPlan: *mut UsVkFrameGenMultiPresentPlan,
+    ) -> bool;
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct UsVkGpuCapabilities {
     pub vendorId: u32,
     pub deviceId: u32,
@@ -911,6 +1462,12 @@ pub struct UsVkGpuCapabilities {
     pub supportsComputeFullSubgroups: bool,
     pub minSubgroupSize: u32,
     pub maxSubgroupSize: u32,
+    pub dlssNrWaveLanes: u32,
+    pub maxComputeSharedMemorySize: u32,
+    pub needsSmallShaders: bool,
+    pub needsWideDotProducts: bool,
+    pub supportsWorkgroupMemoryExplicitLayout: bool,
+    pub supportsSubgroupExtendedTypes: bool,
     pub supportsStorageImageExtendedFormats: bool,
     pub supportsStorageImageWriteWithoutFormat: bool,
     pub supports16BitStorageBuffer: bool,
@@ -940,10 +1497,14 @@ pub struct UsVkGpuCapabilities {
     pub supportsDlssNrWave32: bool,
     pub supportsDlssNrCoopMatFp16: bool,
     pub supportsDlssNrCoopMatFp8: bool,
+    pub supportsDlss4: bool,
+    pub supportsBufferInt64Atomics: bool,
+    pub supportsDlssFrameGen: bool,
+    pub supportsXessFrameGen: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkGpuCapabilities"][::std::mem::size_of::<UsVkGpuCapabilities>() - 348usize];
+    ["Size of UsVkGpuCapabilities"][::std::mem::size_of::<UsVkGpuCapabilities>() - 364usize];
     ["Alignment of UsVkGpuCapabilities"][::std::mem::align_of::<UsVkGpuCapabilities>() - 4usize];
     ["Offset of field: UsVkGpuCapabilities::vendorId"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, vendorId) - 0usize];
@@ -975,76 +1536,98 @@ const _: () = {
         [::std::mem::offset_of!(UsVkGpuCapabilities, minSubgroupSize) - 308usize];
     ["Offset of field: UsVkGpuCapabilities::maxSubgroupSize"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, maxSubgroupSize) - 312usize];
+    ["Offset of field: UsVkGpuCapabilities::dlssNrWaveLanes"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, dlssNrWaveLanes) - 316usize];
+    ["Offset of field: UsVkGpuCapabilities::maxComputeSharedMemorySize"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, maxComputeSharedMemorySize) - 320usize];
+    ["Offset of field: UsVkGpuCapabilities::needsSmallShaders"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, needsSmallShaders) - 324usize];
+    ["Offset of field: UsVkGpuCapabilities::needsWideDotProducts"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, needsWideDotProducts) - 325usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsWorkgroupMemoryExplicitLayout"][::std::mem::offset_of!(
+        UsVkGpuCapabilities,
+        supportsWorkgroupMemoryExplicitLayout
+    ) - 326usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsSubgroupExtendedTypes"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsSubgroupExtendedTypes) - 327usize];
     ["Offset of field: UsVkGpuCapabilities::supportsStorageImageExtendedFormats"][::std::mem::offset_of!(
         UsVkGpuCapabilities,
         supportsStorageImageExtendedFormats
-    ) - 316usize];
+    ) - 328usize];
     ["Offset of field: UsVkGpuCapabilities::supportsStorageImageWriteWithoutFormat"][::std::mem::offset_of!(
         UsVkGpuCapabilities,
         supportsStorageImageWriteWithoutFormat
-    ) - 317usize];
+    ) - 329usize];
     ["Offset of field: UsVkGpuCapabilities::supports16BitStorageBuffer"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supports16BitStorageBuffer) - 318usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supports16BitStorageBuffer) - 330usize];
     ["Offset of field: UsVkGpuCapabilities::supports8BitStorageBuffer"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supports8BitStorageBuffer) - 319usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supports8BitStorageBuffer) - 331usize];
     ["Offset of field: UsVkGpuCapabilities::supportsVariablePointers"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsVariablePointers) - 320usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsVariablePointers) - 332usize];
     ["Offset of field: UsVkGpuCapabilities::supportsVariablePointersStorageBuffer"][::std::mem::offset_of!(
         UsVkGpuCapabilities,
         supportsVariablePointersStorageBuffer
-    ) - 321usize];
+    ) - 333usize];
     ["Offset of field: UsVkGpuCapabilities::supportsVulkanMemoryModel"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsVulkanMemoryModel) - 322usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsVulkanMemoryModel) - 334usize];
     ["Offset of field: UsVkGpuCapabilities::supportsVulkanMemoryModelDeviceScope"][::std::mem::offset_of!(
         UsVkGpuCapabilities,
         supportsVulkanMemoryModelDeviceScope
-    ) - 323usize];
+    ) - 335usize];
     ["Offset of field: UsVkGpuCapabilities::supportsBufferDeviceAddress"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsBufferDeviceAddress) - 324usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsBufferDeviceAddress) - 336usize];
     ["Offset of field: UsVkGpuCapabilities::supportsRuntimeDescriptorArray"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsRuntimeDescriptorArray) - 325usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsRuntimeDescriptorArray) - 337usize];
     ["Offset of field: UsVkGpuCapabilities::supportsUniformBufferStandardLayout"][::std::mem::offset_of!(
         UsVkGpuCapabilities,
         supportsUniformBufferStandardLayout
-    ) - 326usize];
+    ) - 338usize];
     ["Offset of field: UsVkGpuCapabilities::supportsScalarBlockLayout"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsScalarBlockLayout) - 327usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsScalarBlockLayout) - 339usize];
     ["Offset of field: UsVkGpuCapabilities::supportsCooperativeMatrix"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsCooperativeMatrix) - 328usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsCooperativeMatrix) - 340usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFloat8"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFloat8) - 329usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFloat8) - 341usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFloat8CooperativeMatrix"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFloat8CooperativeMatrix) - 330usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFloat8CooperativeMatrix) - 342usize];
     ["Offset of field: UsVkGpuCapabilities::supportsCooperativeMatrix2"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsCooperativeMatrix2) - 331usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsCooperativeMatrix2) - 343usize];
     ["Offset of field: UsVkGpuCapabilities::supportsCooperativeMatrixConversions"][::std::mem::offset_of!(
         UsVkGpuCapabilities,
         supportsCooperativeMatrixConversions
-    ) - 332usize];
+    ) - 344usize];
     ["Offset of field: UsVkGpuCapabilities::supportsShaderImageInt64Atomics"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsShaderImageInt64Atomics) - 333usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsShaderImageInt64Atomics) - 345usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFsr3"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr3) - 334usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr3) - 346usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFsr4Navi2"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Navi2) - 335usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Navi2) - 347usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFsr4Lite"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Lite) - 336usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Lite) - 348usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFsr4Rdna3"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Rdna3) - 337usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Rdna3) - 349usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFsr4Fp8"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Fp8) - 338usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Fp8) - 350usize];
     ["Offset of field: UsVkGpuCapabilities::supportsFsr4Mlfg"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Mlfg) - 339usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsFsr4Mlfg) - 351usize];
     ["Offset of field: UsVkGpuCapabilities::supportsXessDp4a"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsXessDp4a) - 340usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsXessDp4a) - 352usize];
     ["Offset of field: UsVkGpuCapabilities::supportsDlssSwinCoopMat"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssSwinCoopMat) - 341usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssSwinCoopMat) - 353usize];
     ["Offset of field: UsVkGpuCapabilities::supportsDlssNrWave32"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrWave32) - 342usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrWave32) - 354usize];
     ["Offset of field: UsVkGpuCapabilities::supportsDlssNrCoopMatFp16"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrCoopMatFp16) - 343usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrCoopMatFp16) - 355usize];
     ["Offset of field: UsVkGpuCapabilities::supportsDlssNrCoopMatFp8"]
-        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrCoopMatFp8) - 344usize];
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrCoopMatFp8) - 356usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsDlss4"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlss4) - 357usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsBufferInt64Atomics"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsBufferInt64Atomics) - 358usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsDlssFrameGen"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssFrameGen) - 359usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsXessFrameGen"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsXessFrameGen) - 360usize];
 };
 impl Default for UsVkGpuCapabilities {
     fn default() -> Self {
@@ -1065,13 +1648,17 @@ pub struct UsVkInstalledAssets {
     pub fsr4VariantMask: ::std::os::raw::c_uint,
     pub hasXessQuality1: bool,
     pub hasDlssWeightsK: bool,
+    pub hasDlssWeightsM: bool,
+    pub hasDlssWeightsL: bool,
     pub hasNrFullModel: bool,
     pub hasNrCompactFp8Model: bool,
     pub hasFsr4MlfgAssets: bool,
+    pub hasDlssFrameGenAssets: bool,
+    pub hasXessFrameGenAssets: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkInstalledAssets"][::std::mem::size_of::<UsVkInstalledAssets>() - 16usize];
+    ["Size of UsVkInstalledAssets"][::std::mem::size_of::<UsVkInstalledAssets>() - 20usize];
     ["Alignment of UsVkInstalledAssets"][::std::mem::align_of::<UsVkInstalledAssets>() - 4usize];
     ["Offset of field: UsVkInstalledAssets::hasFsr4Navi2"]
         [::std::mem::offset_of!(UsVkInstalledAssets, hasFsr4Navi2) - 0usize];
@@ -1087,12 +1674,20 @@ const _: () = {
         [::std::mem::offset_of!(UsVkInstalledAssets, hasXessQuality1) - 8usize];
     ["Offset of field: UsVkInstalledAssets::hasDlssWeightsK"]
         [::std::mem::offset_of!(UsVkInstalledAssets, hasDlssWeightsK) - 9usize];
+    ["Offset of field: UsVkInstalledAssets::hasDlssWeightsM"]
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasDlssWeightsM) - 10usize];
+    ["Offset of field: UsVkInstalledAssets::hasDlssWeightsL"]
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasDlssWeightsL) - 11usize];
     ["Offset of field: UsVkInstalledAssets::hasNrFullModel"]
-        [::std::mem::offset_of!(UsVkInstalledAssets, hasNrFullModel) - 10usize];
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasNrFullModel) - 12usize];
     ["Offset of field: UsVkInstalledAssets::hasNrCompactFp8Model"]
-        [::std::mem::offset_of!(UsVkInstalledAssets, hasNrCompactFp8Model) - 11usize];
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasNrCompactFp8Model) - 13usize];
     ["Offset of field: UsVkInstalledAssets::hasFsr4MlfgAssets"]
-        [::std::mem::offset_of!(UsVkInstalledAssets, hasFsr4MlfgAssets) - 12usize];
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasFsr4MlfgAssets) - 14usize];
+    ["Offset of field: UsVkInstalledAssets::hasDlssFrameGenAssets"]
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasDlssFrameGenAssets) - 15usize];
+    ["Offset of field: UsVkInstalledAssets::hasXessFrameGenAssets"]
+        [::std::mem::offset_of!(UsVkInstalledAssets, hasXessFrameGenAssets) - 16usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1237,6 +1832,24 @@ extern "C" {
         caps: *const UsVkGpuCapabilities,
         assets: *const UsVkInstalledAssets,
         scaler: UsVkScalerId,
+        outMissingReason: *mut *const ::std::os::raw::c_char,
+    ) -> bool;
+}
+extern "C" {
+    pub fn usvkCheckFrameGenBackendSupport(
+        caps: *const UsVkGpuCapabilities,
+        assets: *const UsVkInstalledAssets,
+        backend: UsVkFrameGenBackend,
+        outMissingReason: *mut *const ::std::os::raw::c_char,
+    ) -> bool;
+}
+extern "C" {
+    pub fn usvkSelectFrameGenBackend(
+        caps: *const UsVkGpuCapabilities,
+        assets: *const UsVkInstalledAssets,
+        scaler: UsVkScalerId,
+        choice: UsVkFrameGenChoice,
+        outBackend: *mut UsVkFrameGenBackend,
         outMissingReason: *mut *const ::std::os::raw::c_char,
     ) -> bool;
 }
@@ -1786,13 +2399,13 @@ extern "C" {
 pub struct UsVkUpscalerContext {
     _unused: [u8; 0],
 }
-pub const USVK_UPSCALER_FLAG_HDR_INPUT: _bindgen_ty_3 = 1;
-pub const USVK_UPSCALER_FLAG_INVERTED_DEPTH: _bindgen_ty_3 = 2;
-pub const USVK_UPSCALER_FLAG_INFINITE_DEPTH: _bindgen_ty_3 = 4;
-pub const USVK_UPSCALER_FLAG_AUTO_EXPOSURE: _bindgen_ty_3 = 8;
-pub const USVK_UPSCALER_FLAG_ENABLE_SHARPENING: _bindgen_ty_3 = 16;
-pub const USVK_UPSCALER_FLAG_DEBUG_CHECKING: _bindgen_ty_3 = 32;
-pub type _bindgen_ty_3 = ::std::os::raw::c_uint;
+pub const USVK_UPSCALER_FLAG_HDR_INPUT: _bindgen_ty_4 = 1;
+pub const USVK_UPSCALER_FLAG_INVERTED_DEPTH: _bindgen_ty_4 = 2;
+pub const USVK_UPSCALER_FLAG_INFINITE_DEPTH: _bindgen_ty_4 = 4;
+pub const USVK_UPSCALER_FLAG_AUTO_EXPOSURE: _bindgen_ty_4 = 8;
+pub const USVK_UPSCALER_FLAG_ENABLE_SHARPENING: _bindgen_ty_4 = 16;
+pub const USVK_UPSCALER_FLAG_DEBUG_CHECKING: _bindgen_ty_4 = 32;
+pub type _bindgen_ty_4 = ::std::os::raw::c_uint;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct UsVkUpscalerCreateInfo {
@@ -2066,519 +2679,6 @@ extern "C" {
 }
 extern "C" {
     pub fn usvkUpscalerDestroy(context: *mut UsVkUpscalerContext);
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct UsVkFrameGenContext {
-    _unused: [u8; 0],
-}
-impl UsVkFrameGenTransferFunction {
-    pub const USVK_FRAMEGEN_TRANSFER_SRGB: UsVkFrameGenTransferFunction =
-        UsVkFrameGenTransferFunction(0);
-    pub const USVK_FRAMEGEN_TRANSFER_GAMMA22: UsVkFrameGenTransferFunction =
-        UsVkFrameGenTransferFunction(1);
-    pub const USVK_FRAMEGEN_TRANSFER_PQ: UsVkFrameGenTransferFunction =
-        UsVkFrameGenTransferFunction(2);
-    pub const USVK_FRAMEGEN_TRANSFER_SCRGB: UsVkFrameGenTransferFunction =
-        UsVkFrameGenTransferFunction(3);
-}
-#[repr(transparent)]
-#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
-pub struct UsVkFrameGenTransferFunction(pub ::std::os::raw::c_uint);
-pub const USVK_FRAMEGEN_FLAG_ASYNC_WORKLOAD: _bindgen_ty_4 = 1;
-pub const USVK_FRAMEGEN_FLAG_DEPTH_INVERTED: _bindgen_ty_4 = 2;
-pub const USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS: _bindgen_ty_4 = 4;
-pub const USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION: _bindgen_ty_4 = 8;
-pub type _bindgen_ty_4 = ::std::os::raw::c_uint;
-impl UsVkFrameGenBackend {
-    pub const USVK_FRAMEGEN_BACKEND_FSR3: UsVkFrameGenBackend = UsVkFrameGenBackend(0);
-    pub const USVK_FRAMEGEN_BACKEND_FSR4_ML: UsVkFrameGenBackend = UsVkFrameGenBackend(1);
-}
-#[repr(transparent)]
-#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
-pub struct UsVkFrameGenBackend(pub ::std::os::raw::c_uint);
-#[repr(C)]
-#[derive(Debug, Default, Copy, Clone)]
-pub struct UsVkFrameGenImage {
-    pub image: VkImage,
-    pub format: VkFormat,
-    pub width: u32,
-    pub height: u32,
-    pub layout: VkImageLayout,
-    pub usage: VkImageUsageFlags,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenImage"][::std::mem::size_of::<UsVkFrameGenImage>() - 32usize];
-    ["Alignment of UsVkFrameGenImage"][::std::mem::align_of::<UsVkFrameGenImage>() - 8usize];
-    ["Offset of field: UsVkFrameGenImage::image"]
-        [::std::mem::offset_of!(UsVkFrameGenImage, image) - 0usize];
-    ["Offset of field: UsVkFrameGenImage::format"]
-        [::std::mem::offset_of!(UsVkFrameGenImage, format) - 8usize];
-    ["Offset of field: UsVkFrameGenImage::width"]
-        [::std::mem::offset_of!(UsVkFrameGenImage, width) - 12usize];
-    ["Offset of field: UsVkFrameGenImage::height"]
-        [::std::mem::offset_of!(UsVkFrameGenImage, height) - 16usize];
-    ["Offset of field: UsVkFrameGenImage::layout"]
-        [::std::mem::offset_of!(UsVkFrameGenImage, layout) - 20usize];
-    ["Offset of field: UsVkFrameGenImage::usage"]
-        [::std::mem::offset_of!(UsVkFrameGenImage, usage) - 24usize];
-};
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct UsVkFrameGenCreateInfo {
-    pub physicalDevice: VkPhysicalDevice,
-    pub device: VkDevice,
-    pub maxRenderWidth: u32,
-    pub maxRenderHeight: u32,
-    pub displayWidth: u32,
-    pub displayHeight: u32,
-    pub colorFormat: VkFormat,
-    pub flags: u32,
-    pub backend: UsVkFrameGenBackend,
-    pub assetLoader: *const UsVkAssetLoader,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenCreateInfo"][::std::mem::size_of::<UsVkFrameGenCreateInfo>() - 56usize];
-    ["Alignment of UsVkFrameGenCreateInfo"]
-        [::std::mem::align_of::<UsVkFrameGenCreateInfo>() - 8usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::physicalDevice"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, physicalDevice) - 0usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::device"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, device) - 8usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::maxRenderWidth"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, maxRenderWidth) - 16usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::maxRenderHeight"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, maxRenderHeight) - 20usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::displayWidth"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, displayWidth) - 24usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::displayHeight"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, displayHeight) - 28usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::colorFormat"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, colorFormat) - 32usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::flags"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, flags) - 36usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::backend"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, backend) - 40usize];
-    ["Offset of field: UsVkFrameGenCreateInfo::assetLoader"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, assetLoader) - 48usize];
-};
-impl Default for UsVkFrameGenCreateInfo {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct UsVkFrameGenPrepareDesc {
-    pub commandBuffer: VkCommandBuffer,
-    pub frameIndex: u64,
-    pub renderWidth: u32,
-    pub renderHeight: u32,
-    pub jitterOffsetX: f32,
-    pub jitterOffsetY: f32,
-    pub motionVectorScaleX: f32,
-    pub motionVectorScaleY: f32,
-    pub frameTimeMilliseconds: f32,
-    pub cameraNear: f32,
-    pub cameraFar: f32,
-    pub viewSpaceToMeters: f32,
-    pub cameraVerticalFovRadians: f32,
-    pub cameraPosition: [f32; 3usize],
-    pub cameraUp: [f32; 3usize],
-    pub cameraRight: [f32; 3usize],
-    pub cameraForward: [f32; 3usize],
-    pub transferFunction: UsVkFrameGenTransferFunction,
-    pub minLuminance: f32,
-    pub maxLuminance: f32,
-    pub reset: bool,
-    pub color: UsVkFrameGenImage,
-    pub depth: UsVkFrameGenImage,
-    pub motionVectors: UsVkFrameGenImage,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenPrepareDesc"]
-        [::std::mem::size_of::<UsVkFrameGenPrepareDesc>() - 224usize];
-    ["Alignment of UsVkFrameGenPrepareDesc"]
-        [::std::mem::align_of::<UsVkFrameGenPrepareDesc>() - 8usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::commandBuffer"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, commandBuffer) - 0usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::frameIndex"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, frameIndex) - 8usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::renderWidth"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, renderWidth) - 16usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::renderHeight"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, renderHeight) - 20usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::jitterOffsetX"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, jitterOffsetX) - 24usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::jitterOffsetY"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, jitterOffsetY) - 28usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::motionVectorScaleX"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectorScaleX) - 32usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::motionVectorScaleY"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectorScaleY) - 36usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::frameTimeMilliseconds"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, frameTimeMilliseconds) - 40usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraNear"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraNear) - 44usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraFar"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraFar) - 48usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::viewSpaceToMeters"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, viewSpaceToMeters) - 52usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraVerticalFovRadians"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraVerticalFovRadians) - 56usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraPosition"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraPosition) - 60usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraUp"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraUp) - 72usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraRight"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraRight) - 84usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::cameraForward"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, cameraForward) - 96usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::transferFunction"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, transferFunction) - 108usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::minLuminance"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, minLuminance) - 112usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::maxLuminance"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, maxLuminance) - 116usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::reset"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, reset) - 120usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::color"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, color) - 128usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::depth"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, depth) - 160usize];
-    ["Offset of field: UsVkFrameGenPrepareDesc::motionVectors"]
-        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectors) - 192usize];
-};
-impl Default for UsVkFrameGenPrepareDesc {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-#[repr(C)]
-#[derive(Debug, Copy, Clone)]
-pub struct UsVkFrameGenDispatchDesc {
-    pub commandBuffer: VkCommandBuffer,
-    pub frameIndex: u64,
-    pub displayWidth: u32,
-    pub displayHeight: u32,
-    pub interpolationX: u32,
-    pub interpolationY: u32,
-    pub interpolationWidth: u32,
-    pub interpolationHeight: u32,
-    pub frameTimeMilliseconds: f32,
-    pub cameraNear: f32,
-    pub cameraFar: f32,
-    pub viewSpaceToMeters: f32,
-    pub cameraVerticalFovRadians: f32,
-    pub transferFunction: UsVkFrameGenTransferFunction,
-    pub minLuminance: f32,
-    pub maxLuminance: f32,
-    pub reset: bool,
-    pub color: UsVkFrameGenImage,
-    pub output: UsVkFrameGenImage,
-    pub distortionField: UsVkFrameGenImage,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenDispatchDesc"]
-        [::std::mem::size_of::<UsVkFrameGenDispatchDesc>() - 176usize];
-    ["Alignment of UsVkFrameGenDispatchDesc"]
-        [::std::mem::align_of::<UsVkFrameGenDispatchDesc>() - 8usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::commandBuffer"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, commandBuffer) - 0usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::frameIndex"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, frameIndex) - 8usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::displayWidth"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, displayWidth) - 16usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::displayHeight"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, displayHeight) - 20usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationX"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationX) - 24usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationY"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationY) - 28usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationWidth"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationWidth) - 32usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::interpolationHeight"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationHeight) - 36usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::frameTimeMilliseconds"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, frameTimeMilliseconds) - 40usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::cameraNear"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, cameraNear) - 44usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::cameraFar"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, cameraFar) - 48usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::viewSpaceToMeters"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, viewSpaceToMeters) - 52usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::cameraVerticalFovRadians"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, cameraVerticalFovRadians) - 56usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::transferFunction"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, transferFunction) - 60usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::minLuminance"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, minLuminance) - 64usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::maxLuminance"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, maxLuminance) - 68usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::reset"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, reset) - 72usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::color"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, color) - 80usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::output"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, output) - 112usize];
-    ["Offset of field: UsVkFrameGenDispatchDesc::distortionField"]
-        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, distortionField) - 144usize];
-};
-impl Default for UsVkFrameGenDispatchDesc {
-    fn default() -> Self {
-        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
-        unsafe {
-            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
-            s.assume_init()
-        }
-    }
-}
-extern "C" {
-    pub fn usvkFrameGenCreate(
-        info: *const UsVkFrameGenCreateInfo,
-        outContext: *mut *mut UsVkFrameGenContext,
-    ) -> UsVkResult;
-}
-extern "C" {
-    pub fn usvkFrameGenPrepare(
-        context: *mut UsVkFrameGenContext,
-        desc: *const UsVkFrameGenPrepareDesc,
-    ) -> UsVkResult;
-}
-extern "C" {
-    pub fn usvkFrameGenDispatch(
-        context: *mut UsVkFrameGenContext,
-        desc: *const UsVkFrameGenDispatchDesc,
-    ) -> UsVkResult;
-}
-extern "C" {
-    pub fn usvkFrameGenRetireFrame(
-        context: *mut UsVkFrameGenContext,
-        completedFrameIndex: u64,
-    ) -> UsVkResult;
-}
-extern "C" {
-    pub fn usvkFrameGenGetMemoryUsage(
-        context: *const UsVkFrameGenContext,
-        outTotalBytes: *mut u64,
-        outAliasableBytes: *mut u64,
-    ) -> UsVkResult;
-}
-extern "C" {
-    pub fn usvkFrameGenDestroy(context: *mut UsVkFrameGenContext);
-}
-impl UsVkFrameGenSyncPolicy {
-    pub const USVK_FRAMEGEN_SYNC_STRICT_FIFO: UsVkFrameGenSyncPolicy = UsVkFrameGenSyncPolicy(0);
-    pub const USVK_FRAMEGEN_SYNC_RELAXED_FIFO: UsVkFrameGenSyncPolicy = UsVkFrameGenSyncPolicy(1);
-}
-#[repr(transparent)]
-#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
-pub struct UsVkFrameGenSyncPolicy(pub ::std::os::raw::c_uint);
-pub type UsVkFrameGenAcquireImageFn = ::std::option::Option<
-    unsafe extern "C" fn(
-        userData: *mut ::std::os::raw::c_void,
-        signalSemaphore: VkSemaphore,
-        outImageIndex: *mut u32,
-    ) -> VkResult,
->;
-#[repr(C)]
-#[derive(Debug, Default, Copy, Clone)]
-pub struct UsVkFrameGenAcquiredPair {
-    pub generatedImageIndex: u32,
-    pub realImageIndex: u32,
-    pub generatedAvailableSemaphore: VkSemaphore,
-    pub realAvailableSemaphore: VkSemaphore,
-    pub generatedAcquireResult: VkResult,
-    pub realAcquireResult: VkResult,
-    pub generatedImageAcquired: bool,
-    pub realImageAcquired: bool,
-    pub paired: bool,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenAcquiredPair"]
-        [::std::mem::size_of::<UsVkFrameGenAcquiredPair>() - 40usize];
-    ["Alignment of UsVkFrameGenAcquiredPair"]
-        [::std::mem::align_of::<UsVkFrameGenAcquiredPair>() - 8usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::generatedImageIndex"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedImageIndex) - 0usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::realImageIndex"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realImageIndex) - 4usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::generatedAvailableSemaphore"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedAvailableSemaphore) - 8usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::realAvailableSemaphore"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realAvailableSemaphore) - 16usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::generatedAcquireResult"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedAcquireResult) - 24usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::realAcquireResult"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realAcquireResult) - 28usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::generatedImageAcquired"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, generatedImageAcquired) - 32usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::realImageAcquired"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, realImageAcquired) - 33usize];
-    ["Offset of field: UsVkFrameGenAcquiredPair::paired"]
-        [::std::mem::offset_of!(UsVkFrameGenAcquiredPair, paired) - 34usize];
-};
-#[repr(C)]
-#[derive(Debug, Default, Copy, Clone)]
-pub struct UsVkFrameGenPresentSlot {
-    pub imageIndex: u32,
-    pub imageAvailableSemaphore: VkSemaphore,
-    pub useInterpolatedScene: bool,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenPresentSlot"][::std::mem::size_of::<UsVkFrameGenPresentSlot>() - 24usize];
-    ["Alignment of UsVkFrameGenPresentSlot"]
-        [::std::mem::align_of::<UsVkFrameGenPresentSlot>() - 8usize];
-    ["Offset of field: UsVkFrameGenPresentSlot::imageIndex"]
-        [::std::mem::offset_of!(UsVkFrameGenPresentSlot, imageIndex) - 0usize];
-    ["Offset of field: UsVkFrameGenPresentSlot::imageAvailableSemaphore"]
-        [::std::mem::offset_of!(UsVkFrameGenPresentSlot, imageAvailableSemaphore) - 8usize];
-    ["Offset of field: UsVkFrameGenPresentSlot::useInterpolatedScene"]
-        [::std::mem::offset_of!(UsVkFrameGenPresentSlot, useInterpolatedScene) - 16usize];
-};
-#[repr(C)]
-#[derive(Debug, Default, Copy, Clone)]
-pub struct UsVkFrameGenPresentPlan {
-    pub slots: [UsVkFrameGenPresentSlot; 2usize],
-    pub slotCount: u32,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenPresentPlan"][::std::mem::size_of::<UsVkFrameGenPresentPlan>() - 56usize];
-    ["Alignment of UsVkFrameGenPresentPlan"]
-        [::std::mem::align_of::<UsVkFrameGenPresentPlan>() - 8usize];
-    ["Offset of field: UsVkFrameGenPresentPlan::slots"]
-        [::std::mem::offset_of!(UsVkFrameGenPresentPlan, slots) - 0usize];
-    ["Offset of field: UsVkFrameGenPresentPlan::slotCount"]
-        [::std::mem::offset_of!(UsVkFrameGenPresentPlan, slotCount) - 48usize];
-};
-#[repr(C)]
-#[derive(Debug, Default, Copy, Clone)]
-pub struct UsVkFrameGenMultiPresentPlan {
-    pub slots: [UsVkFrameGenPresentSlot; 6usize],
-    pub interpolationPhases: [f32; 6usize],
-    pub slotCount: u32,
-    pub multiplier: u32,
-}
-#[allow(clippy::unnecessary_operation, clippy::identity_op)]
-const _: () = {
-    ["Size of UsVkFrameGenMultiPresentPlan"]
-        [::std::mem::size_of::<UsVkFrameGenMultiPresentPlan>() - 176usize];
-    ["Alignment of UsVkFrameGenMultiPresentPlan"]
-        [::std::mem::align_of::<UsVkFrameGenMultiPresentPlan>() - 8usize];
-    ["Offset of field: UsVkFrameGenMultiPresentPlan::slots"]
-        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, slots) - 0usize];
-    ["Offset of field: UsVkFrameGenMultiPresentPlan::interpolationPhases"]
-        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, interpolationPhases) - 144usize];
-    ["Offset of field: UsVkFrameGenMultiPresentPlan::slotCount"]
-        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, slotCount) - 168usize];
-    ["Offset of field: UsVkFrameGenMultiPresentPlan::multiplier"]
-        [::std::mem::offset_of!(UsVkFrameGenMultiPresentPlan, multiplier) - 172usize];
-};
-extern "C" {
-    pub fn usvkFrameGenSelectPresentModeEx(
-        frameGenerationEnabled: bool,
-        vsyncEnabled: bool,
-        syncPolicy: UsVkFrameGenSyncPolicy,
-        availableModes: *const VkPresentModeKHR,
-        availableModeCount: u32,
-    ) -> VkPresentModeKHR;
-}
-extern "C" {
-    pub fn usvkFrameGenSelectPresentMode(
-        frameGenerationEnabled: bool,
-        vsyncEnabled: bool,
-        availableModes: *const VkPresentModeKHR,
-        availableModeCount: u32,
-    ) -> VkPresentModeKHR;
-}
-extern "C" {
-    pub fn usvkFrameGenRequiredImageCount(minImageCount: u32, frameGenerationEnabled: bool) -> u32;
-}
-extern "C" {
-    pub fn usvkFrameGenRequestedImageCount(
-        minImageCount: u32,
-        maxImageCount: u32,
-        frameGenerationEnabled: bool,
-    ) -> u32;
-}
-extern "C" {
-    pub fn usvkFrameGenValidateAcquiredPair(
-        generatedImageIndex: u32,
-        realImageIndex: u32,
-        swapchainImageCount: u32,
-    ) -> bool;
-}
-extern "C" {
-    pub fn usvkFrameGenAcquirePair(
-        acquireImage: UsVkFrameGenAcquireImageFn,
-        userData: *mut ::std::os::raw::c_void,
-        generatedAvailableSemaphore: VkSemaphore,
-        realAvailableSemaphore: VkSemaphore,
-        swapchainImageCount: u32,
-        outPair: *mut UsVkFrameGenAcquiredPair,
-    ) -> VkResult;
-}
-extern "C" {
-    pub fn usvkFrameGenBuildPresentPlan(
-        acquiredPair: *const UsVkFrameGenAcquiredPair,
-        interpolationDispatched: bool,
-        reset: bool,
-        outPlan: *mut UsVkFrameGenPresentPlan,
-    ) -> bool;
-}
-extern "C" {
-    pub fn usvkFrameGenShouldPresentGenerated(interpolationDispatched: bool, reset: bool) -> bool;
-}
-extern "C" {
-    pub fn usvkFrameGenTransitionNeedsQuiescence(wasActive: bool, isActive: bool) -> bool;
-}
-extern "C" {
-    pub fn usvkFrameGenRenderFinishedSemaphoreIndex(
-        imageIndex: u32,
-        gpuIndex: u32,
-        deviceCount: u32,
-    ) -> usize;
-}
-extern "C" {
-    pub fn usvkFrameGenRequiredImageCountMulti(
-        minImageCount: u32,
-        multiplier: u32,
-        frameGenerationEnabled: bool,
-    ) -> u32;
-}
-extern "C" {
-    pub fn usvkFrameGenRequestedImageCountMulti(
-        minImageCount: u32,
-        maxImageCount: u32,
-        multiplier: u32,
-        frameGenerationEnabled: bool,
-    ) -> u32;
-}
-extern "C" {
-    pub fn usvkFrameGenBuildMultiPresentPlan(
-        multiplier: u32,
-        acquiredImageIndices: *const u32,
-        acquiredSemaphores: *const VkSemaphore,
-        acquiredCount: u32,
-        interpolationDispatched: bool,
-        reset: bool,
-        outPlan: *mut UsVkFrameGenMultiPresentPlan,
-    ) -> bool;
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

@@ -254,6 +254,12 @@ public:
         bound_[frameSlot]=1;
     }
     void discardHistory() noexcept {initialized_=false;}
+    // Every internal resource and dispatch size follows from the output; the input size is only in the constants.
+    void setInputExtent(uint32_t width,uint32_t height) {
+        FfxVkXeSSReplayExtent next=extent_;next.inputWidth=width;next.inputHeight=height;
+        require(ffxVkXeSSReplayExtentSupported(&next),"Unsupported XeSS input extent");
+        extent_=next;
+    }
 
     VkResult validateRecord(VkCommandBuffer cmd,const FfxVkXeSSReplayFrame& frame,uint32_t frameSlot=0) const noexcept {
         uint32_t preparePush[30],resolvePush[23];

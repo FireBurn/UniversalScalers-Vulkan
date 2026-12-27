@@ -1,4 +1,7 @@
-use crate::{static_text, Error, Fsr4Variant, InstalledAssets, Result, Scaler};
+use crate::{
+    static_text, Error, FrameGenBackend, FrameGenChoice, Fsr4Variant, InstalledAssets, Result,
+    Scaler,
+};
 use ash::vk;
 use std::ffi::{c_char, c_void, CStr};
 use usvk_sys as sys;
@@ -66,6 +69,32 @@ impl GpuCapabilities {
                 )
             }
         })
+    }
+
+    /// The frame generator for `choice`, or why it cannot be used.
+    pub fn select_frame_generator(
+        &self,
+        scaler: Scaler,
+        choice: FrameGenChoice,
+        assets: Option<&InstalledAssets>,
+    ) -> std::result::Result<FrameGenBackend, &'static str> {
+        let mut backend = sys::UsVkFrameGenBackend::USVK_FRAMEGEN_BACKEND_FSR3;
+        let result = availability(|reason| {
+            // SAFETY: every pointer is valid for the call.
+            unsafe {
+                sys::usvkSelectFrameGenBackend(
+                    &self.raw,
+                    assets_ptr(assets),
+                    scaler.to_raw(),
+                    choice.to_raw(),
+                    &mut backend,
+                    reason,
+                )
+            }
+        });
+        FrameGenBackend::from_raw(backend)
+            .filter(|_| result.available)
+            .ok_or(result.reason)
     }
 
     pub fn fsr4_variant(

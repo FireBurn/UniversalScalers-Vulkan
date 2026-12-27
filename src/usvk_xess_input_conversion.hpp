@@ -5,13 +5,18 @@
 #include "shaders/xess_input_conversion_spv.h"
 #include <cmath>
 #include <iterator>
+#include <memory>
 
 namespace ffxvk {
 class XeSSInputConversion final {
     VkDevice device_;
     FfxVkXeSSReplayExtent extent_;
     XeSSResources resources_;
+    VkPhysicalDevice physical_;
     struct Slot {
+        // Exactly the size of the valid input, so replaced when that changes; a slot is retired when it is bound.
+        std::unique_ptr<XeSSResources> images;
+        uint32_t width=0,height=0;
         XeSSImage color,motion,depth,output;
         XeSSStage before,after;
         FfxVkXeSSRecoveredConversion conversion{};
@@ -59,7 +64,7 @@ public:
             "Unsupported conversion image format");
     }
     XeSSInputConversion(VkPhysicalDevice physical,VkDevice device,FfxVkXeSSReplayExtent extent,uint32_t slots)
-        :device_(device),extent_(extent),resources_(physical,device),slots_(slots) {
+        :device_(device),extent_(extent),resources_(physical,device),physical_(physical),slots_(slots) {
         const auto sampled=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,storage=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         std::vector<VkDescriptorSetLayoutBinding> pre={{0,sampled,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
             {1,sampled,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{2,storage,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
@@ -72,15 +77,21 @@ public:
         for(uint32_t i=0;i<slots;++i) {
             auto& slot=slots_[i];slot.before=i?resources_.createBindings(before):before;
             slot.after=i?resources_.createBindings(after):after;
-            slot.color=resources_.createImage(extent.inputWidth,extent.inputHeight,VK_FORMAT_R16G16B16A16_SFLOAT);
-            slot.motion=resources_.createImage(extent.inputWidth,extent.inputHeight,VK_FORMAT_R16G16_SFLOAT);
-            slot.depth=resources_.createImage(extent.inputWidth,extent.inputHeight,VK_FORMAT_R32_SFLOAT);
-            slot.output=resources_.createImage(extent.outputWidth,extent.outputHeight,VK_FORMAT_R16G16B16A16_SFLOAT);
         }
     }
+    void setInputExtent(uint32_t width,uint32_t height) noexcept {extent_.inputWidth=width;extent_.inputHeight=height;}
     XeSSFixedImages bind(uint32_t index,const FfxVkXeSSRecoveredImages& images,const FfxVkXeSSRecoveredConversion& conversion) {
         validate(extent_,static_cast<uint32_t>(slots_.size()),index,images,conversion);
         auto& slot=slots_[index];slot.conversion=conversion;
+        if(!slot.images || slot.width!=extent_.inputWidth || slot.height!=extent_.inputHeight) {
+            slot.initialized=false;
+            slot.images=std::make_unique<XeSSResources>(physical_,device_);
+            slot.color=slot.images->createImage(extent_.inputWidth,extent_.inputHeight,VK_FORMAT_R16G16B16A16_SFLOAT);
+            slot.motion=slot.images->createImage(extent_.inputWidth,extent_.inputHeight,VK_FORMAT_R16G16_SFLOAT);
+            slot.depth=slot.images->createImage(extent_.inputWidth,extent_.inputHeight,VK_FORMAT_R32_SFLOAT);
+            slot.output=slot.images->createImage(extent_.outputWidth,extent_.outputHeight,VK_FORMAT_R16G16B16A16_SFLOAT);
+            slot.width=extent_.inputWidth;slot.height=extent_.inputHeight;
+        }
         bindImage(slot.before,0,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,images.color.view);
         bindImage(slot.before,1,VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,images.motion.view);
         bindImage(slot.before,2,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,slot.color.view);
@@ -112,7 +123,7 @@ public:
         }
         barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-        dispatch(cmd,slot.before,{extent_.inputWidth,extent_.inputHeight,slot.conversion.motionScaleX,
+        dispatch(cmd,slot.before,{slot.width,slot.height,slot.conversion.motionScaleX,
             slot.conversion.motionScaleY,slot.conversion.colorScale});
         barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);

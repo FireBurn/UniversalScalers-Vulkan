@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Standalone Release Packaging Script for ffx-vulkan
+# Standalone Release Packaging Script for UniversalScalers-Vulkan
 # Builds, tests, installs, and generates distributable release archives (.tar.gz, .zip, sha256)
 set -euo pipefail
 
@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "======================================================================="
-echo "       ffx-vulkan Standalone Release Packaging Automation              "
+echo "       UniversalScalers-Vulkan Standalone Release Packaging Automation              "
 echo "======================================================================="
 echo "Source Directory : ${ROOT_DIR}"
 echo "Build Directory  : ${BUILD_DIR}"
@@ -61,13 +61,13 @@ rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 mkdir -p "${OUTPUT_DIR}"
 
-# Step 1: Configure standalone ffx-vulkan
-echo "[*] Configuring standalone ffx-vulkan with CMake..."
+# Step 1: Configure standalone UniversalScalers-Vulkan
+echo "[*] Configuring standalone UniversalScalers-Vulkan with CMake..."
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
-    -DFFX_VK_PORTABLE_BUILD_TESTS=ON \
-    -DFFX_VK_PORTABLE_INSTALL=ON \
-    -DFFX_VK_PORTABLE_BUILD_PROBE=ON
+    -DUSVK_BUILD_TESTS=ON \
+    -DUSVK_INSTALL=ON \
+    -DUSVK_BUILD_PROBE=ON
 
 # Step 2: Build all targets
 echo "[*] Building all libraries and samples (-j$(nproc))..."
@@ -77,20 +77,19 @@ cmake --build "${BUILD_DIR}" -j"$(nproc)"
 echo "[*] Running standalone CTest suite..."
 ctest --test-dir "${BUILD_DIR}" --output-on-failure
 
-# Step 4: Package via CPack
-echo "[*] Generating release packages via CPack..."
-(cd "${BUILD_DIR}" && cpack -C "${BUILD_TYPE}")
-
-# Move archives to destination
-echo "[*] Collecting release artifacts into ${OUTPUT_DIR}..."
-cp -v "${BUILD_DIR}"/ffx-vulkan-*.tar.gz "${OUTPUT_DIR}/" || true
-cp -v "${BUILD_DIR}"/ffx-vulkan-*.zip "${OUTPUT_DIR}/" || true
+# Step 4: Install into a versioned folder and archive it
+NAME="UniversalScalers-Vulkan-$(sed -n 's/^project(UniversalScalers_Vulkan VERSION \([0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt")"
+echo "[*] Creating ${NAME} archives..."
+cmake --install "${BUILD_DIR}" --prefix "${BUILD_DIR}/${NAME}"
+cp "${ROOT_DIR}"/{LICENSE.txt,NOTICE.md,README.md} "${BUILD_DIR}/${NAME}/"
+tar -C "${BUILD_DIR}" -czf "${OUTPUT_DIR}/${NAME}.tar.gz" "${NAME}"
+(cd "${BUILD_DIR}" && cmake -E tar cf "${OUTPUT_DIR}/${NAME}.zip" --format=zip "${NAME}")
 
 # Step 5: Generate SHA-256 checksums
 echo "[*] Computing SHA256 checksums..."
 (
     cd "${OUTPUT_DIR}"
-    sha256sum ffx-vulkan-* > SHA256SUMS.txt
+    sha256sum UniversalScalers-Vulkan-*.tar.gz UniversalScalers-Vulkan-*.zip > SHA256SUMS.txt
 )
 
 echo "======================================================================="

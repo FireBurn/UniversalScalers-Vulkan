@@ -1,0 +1,290 @@
+#version 460
+// DLSS 4 model K: one windowed attention layer, one invocation per token of an
+// 8x8 window. Uses no subgroup operations, so it runs at any subgroup width.
+// SPDX-License-Identifier: MIT
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 64) in;
+
+// Rolling the loops over inputs keeps the code and the registers small, for compilers that cannot
+// allocate the unrolled version. Same operations in the same order.
+#ifdef SMALL
+#define OVER_INPUTS [[dont_unroll]]
+#else
+#define OVER_INPUTS [[unroll]]
+#endif
+
+const uint KIND_FIRST = 0u;    // token embedding, encoder
+const uint KIND_ENCODER = 1u;
+const uint KIND_MIDDLE = 2u;
+const uint KIND_DECODER = 3u;
+const uint KIND_LAST = 4u;     // decoder, output head
+layout(constant_id = 0) const uint KIND = KIND_ENCODER;
+layout(constant_id = 1) const uint CHANNELS = 64u;
+layout(constant_id = 2) const uint HEADS = 2u;
+layout(constant_id = 3) const uint OTHER = 64u;             // merged or low-resolution channels
+layout(constant_id = 4) const bool FIXED_ATTENTION = false; // the bias table is the attention matrix
+
+const bool ENCODER = KIND == KIND_FIRST || KIND == KIND_ENCODER;
+const bool DECODER = KIND == KIND_DECODER || KIND == KIND_LAST;
+const uint C2 = CHANNELS / 2u;
+const uint HEAD_OUTPUTS = 40u;
+const uint EMBED_INPUTS = 16u;
+
+// Everything below counts 32-bit words, each holding two binary16 values.
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Weights { f16vec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source { f16vec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Target { f16vec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Arguments {
+    Source source;
+    Source skip;
+    Target target;
+    Target second;
+    Weights weights;
+    ivec2 size;
+    ivec2 shift;
+};
+layout(push_constant) uniform Constants { Arguments arguments; };
+
+const uint OUTER_WORDS = KIND == KIND_FIRST ? (EMBED_INPUTS + 1u) * C2
+    : DECODER ? 4u * (OTHER + 1u) * C2 : 0u;
+const uint HEAD_WORDS = CHANNELS * 48u + 2048u + 32u * C2;
+const uint ATTENTION = OUTER_WORDS + C2;
+const uint MLP = ATTENTION + HEADS * HEAD_WORDS + C2;
+const uint CHUNK_WORDS = CHANNELS * 16u + 16u + 32u * C2;
+const uint TAIL = MLP + 2u * C2 + CHANNELS / 8u * CHUNK_WORDS;
+
+const uint MERGED2 = OTHER / 8u;
+layout(constant_id = 5) const uint EXCHANGE = 2048u; // max(2048, 32 * CHANNELS) for encoders
+shared f16vec2 exchange[EXCHANGE];
+
+// Constant offsets from a block's own address let the driver load whole rows.
+Weights at(uint word) { return Weights(uint64_t(arguments.weights) + uint64_t(word) * 4ul); }
+
+int mirrored(int v, int n)
+{
+    v = abs(v);
+    return min(v, 2 * n - 2 - v);
+}
+
+float16_t total(f16vec2 v) { return v.x + v.y; }
+
+f16vec2 activation(f16vec2 x)
+{
+    const f16vec2 c = clamp(x, f16vec2(-2.0hf), f16vec2(2.0hf));
+    return x * (0.5hf + c * (0.4121622hf - 0.0810811hf * abs(c)));
+}
+
+f16vec2 attentionScore(f16vec2 s)
+{
+    const f16vec2 t = clamp(s, f16vec2(-21.640625hf), f16vec2(21.640625hf));
+    return exp2(fma(t, fma(t * t, f16vec2(-0.00071192hf), f16vec2(1.0hf)), f16vec2(-5.0507812hf)));
+}
+
+void main()
+{
+    const ivec2 size = arguments.size;
+    const uint token = gl_LocalInvocationIndex;
+    const ivec2 inWindow = ivec2(token & 7u, token >> 3u);
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - arguments.shift;
+    const ivec2 position = origin + inWindow;
+    const uint index = uint(mirrored(position.y, size.y) * size.x + mirrored(position.x, size.x));
+
+    f16vec2 x[C2];
+    if (KIND == KIND_FIRST) {
+        Weights w = at(0u);
+        Source from = Source(uint64_t(arguments.source) + uint64_t(index) * (EMBED_INPUTS * 2u));
+        [[unroll]] for (uint n = 0u; n < C2; ++n)
+            x[n] = w.v[EMBED_INPUTS * C2 + n];
+        OVER_INPUTS for (uint k = 0u; k < EMBED_INPUTS / 2u; ++k) {
+            const f16vec2 a = from.v[k];
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                x[n] = fma(a.xx, w.v[2u * k * C2 + n], x[n]);
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                x[n] = fma(a.yy, w.v[(2u * k + 1u) * C2 + n], x[n]);
+        }
+        [[unroll]] for (uint n = 0u; n < C2; ++n)
+            x[n] = max(x[n], f16vec2(0.0hf));
+    } else if (DECODER) {
+        const ivec2 half_ = size / 2;
+        const ivec2 low = origin / 2 + inWindow / 2;
+        const uint lowIndex = uint(mirrored(low.y, half_.y) * half_.x + mirrored(low.x, half_.x));
+        Weights w = at(uint((inWindow.y & 1) * 2 + (inWindow.x & 1)) * (OTHER + 1u) * C2);
+        Source from = Source(uint64_t(arguments.source) + uint64_t(lowIndex) * (OTHER * 2u));
+        Source skip = Source(uint64_t(arguments.skip) + uint64_t(index) * (CHANNELS * 2u));
+        [[unroll]] for (uint n = 0u; n < C2; ++n)
+            x[n] = w.v[OTHER * C2 + n];
+        OVER_INPUTS for (uint k = 0u; k < OTHER / 2u; ++k) {
+            const f16vec2 a = from.v[k];
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                x[n] = fma(a.xx, w.v[2u * k * C2 + n], x[n]);
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                x[n] = fma(a.yy, w.v[(2u * k + 1u) * C2 + n], x[n]);
+        }
+        [[unroll]] for (uint n = 0u; n < C2; ++n)
+            x[n] += skip.v[n];
+    } else {
+        Source from = Source(uint64_t(arguments.source) + uint64_t(index) * (CHANNELS * 2u));
+        [[unroll]] for (uint n = 0u; n < C2; ++n)
+            x[n] = from.v[n];
+    }
+
+    float squares = 0.0;
+    [[unroll]] for (uint n = 0u; n < C2; ++n) {
+        const vec2 v = vec2(x[n]);
+        squares += dot(v, v);
+    }
+    const float16_t scale = float16_t(inversesqrt(squares));
+
+    Weights mlp = at(MLP - C2);
+    Weights norm = at(OUTER_WORDS);
+    f16vec2 y[C2];
+    [[unroll]] for (uint n = 0u; n < C2; ++n)
+        y[n] = mlp.v[n];
+
+    [[dont_unroll]] for (uint head = 0u; head < HEADS; ++head) {
+        Weights w = at(ATTENTION + head * HEAD_WORDS);
+        Weights table = at(ATTENTION + head * HEAD_WORDS + CHANNELS * 48u + token * 32u);
+        f16vec2 projected[3][16];
+        [[unroll]] for (uint j = FIXED_ATTENTION ? 2u : 0u; j < 3u; ++j) {
+            [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                projected[j][n] = f16vec2(0.0hf);
+            OVER_INPUTS for (uint k = 0u; k < C2; ++k) {
+                const f16vec2 a = x[k] * (scale * norm.v[k]);
+                [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                    projected[j][n] = fma(a.xx, w.v[(j * CHANNELS + 2u * k) * 16u + n], projected[j][n]);
+                [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                    projected[j][n] = fma(a.yy, w.v[(j * CHANNELS + 2u * k + 1u) * 16u + n], projected[j][n]);
+            }
+        }
+        barrier();
+        [[unroll]] for (uint n = 0u; n < 16u; ++n) {
+            if (!FIXED_ATTENTION)
+                exchange[token * 16u + n] = projected[1][n];
+            exchange[1024u + token * 16u + n] = projected[2][n];
+        }
+        barrier();
+
+        f16vec2 attention[32];
+        if (FIXED_ATTENTION) {
+            [[unroll]] for (uint j = 0u; j < 32u; ++j)
+                attention[j] = table.v[j];
+        } else {
+            float16_t sum = 0.0hf;
+            OVER_INPUTS for (uint j = 0u; j < 32u; ++j) {
+                f16vec2 s0 = f16vec2(0.0hf), s1 = f16vec2(0.0hf);
+                [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                    s0 = fma(projected[0][n], exchange[j * 32u + n], s0);
+                [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                    s1 = fma(projected[0][n], exchange[j * 32u + 16u + n], s1);
+                attention[j] = attentionScore(f16vec2(total(s0), total(s1)) + table.v[j]);
+                sum += total(attention[j]);
+            }
+            const float16_t inverse = 1.0hf / sum;
+            [[unroll]] for (uint j = 0u; j < 32u; ++j)
+                attention[j] *= inverse;
+        }
+        f16vec2 mixed[16];
+        [[unroll]] for (uint n = 0u; n < 16u; ++n)
+            mixed[n] = f16vec2(0.0hf);
+        OVER_INPUTS for (uint j = 0u; j < 32u; ++j) {
+            [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                mixed[n] = fma(attention[j].xx, exchange[1024u + j * 32u + n], mixed[n]);
+            [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                mixed[n] = fma(attention[j].yy, exchange[1024u + j * 32u + 16u + n], mixed[n]);
+        }
+        const uint project = CHANNELS * 48u + 2048u;
+        OVER_INPUTS for (uint k = 0u; k < 16u; ++k) {
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                y[n] = fma(mixed[k].xx, w.v[project + 2u * k * C2 + n], y[n]);
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                y[n] = fma(mixed[k].yy, w.v[project + (2u * k + 1u) * C2 + n], y[n]);
+        }
+    }
+
+    [[unroll]] for (uint n = 0u; n < C2; ++n) {
+        x[n] += y[n];
+        y[n] = x[n] + mlp.v[2u * C2 + n];
+        x[n] *= mlp.v[C2 + n];
+    }
+    [[dont_unroll]] for (uint chunk = 0u; chunk < CHANNELS / 8u; ++chunk) {
+        Weights w = at(MLP + 2u * C2 + chunk * CHUNK_WORDS);
+        f16vec2 hidden[16];
+        [[unroll]] for (uint n = 0u; n < 16u; ++n)
+            hidden[n] = w.v[CHANNELS * 16u + n];
+        OVER_INPUTS for (uint k = 0u; k < C2; ++k) {
+            [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                hidden[n] = fma(x[k].xx, w.v[2u * k * 16u + n], hidden[n]);
+            [[unroll]] for (uint n = 0u; n < 16u; ++n)
+                hidden[n] = fma(x[k].yy, w.v[(2u * k + 1u) * 16u + n], hidden[n]);
+        }
+        const uint project = CHANNELS * 16u + 16u;
+        OVER_INPUTS for (uint k = 0u; k < 16u; ++k) {
+            const f16vec2 a = activation(hidden[k]);
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                y[n] = fma(a.xx, w.v[project + 2u * k * C2 + n], y[n]);
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                y[n] = fma(a.yy, w.v[project + (2u * k + 1u) * C2 + n], y[n]);
+        }
+    }
+
+    const bool inside = all(greaterThanEqual(position, ivec2(0))) && all(lessThan(position, size));
+    if (inside) {
+        if (KIND == KIND_MIDDLE || KIND == KIND_DECODER) {
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                arguments.target.v[index * C2 + n] = y[n];
+        } else if (ENCODER) {
+            [[unroll]] for (uint n = 0u; n < C2; ++n)
+                arguments.second.v[index * C2 + n] = y[n];
+        }
+    }
+    if (KIND == KIND_LAST) {
+        Weights w = at(TAIL);
+        f16vec2 result[HEAD_OUTPUTS / 2u];
+        [[unroll]] for (uint n = 0u; n < HEAD_OUTPUTS / 2u; ++n)
+            result[n] = w.v[CHANNELS * (HEAD_OUTPUTS / 2u) + n];
+        OVER_INPUTS for (uint k = 0u; k < C2; ++k) {
+            [[unroll]] for (uint n = 0u; n < HEAD_OUTPUTS / 2u; ++n)
+                result[n] = fma(y[k].xx, w.v[2u * k * (HEAD_OUTPUTS / 2u) + n], result[n]);
+            [[unroll]] for (uint n = 0u; n < HEAD_OUTPUTS / 2u; ++n)
+                result[n] = fma(y[k].yy, w.v[(2u * k + 1u) * (HEAD_OUTPUTS / 2u) + n], result[n]);
+        }
+        if (inside) {
+            [[unroll]] for (uint n = 0u; n < HEAD_OUTPUTS / 2u; ++n)
+                arguments.target.v[index * (HEAD_OUTPUTS / 2u) + n] = result[n];
+        }
+    }
+    if (ENCODER) {
+        // Four invocations share each merged token, a quarter of its channels each.
+        barrier();
+        [[unroll]] for (uint n = 0u; n < C2; ++n)
+            exchange[token * C2 + n] = y[n];
+        barrier();
+        const uint part = token & 3u;
+        const ivec2 cell = ivec2((token >> 2u) & 3u, token >> 4u);
+        const ivec2 merged = origin / 2 + cell;
+        const ivec2 mergedSize = size / 2;
+        Weights w = at(TAIL + part * (4u * CHANNELS + 1u) * MERGED2);
+        f16vec2 result[MERGED2];
+        [[unroll]] for (uint n = 0u; n < MERGED2; ++n)
+            result[n] = w.v[4u * CHANNELS * MERGED2 + n];
+        [[unroll]] for (uint q = 0u; q < 4u; ++q) {
+            const uint from = (uint(cell.y) * 2u + (q >> 1u)) * 8u + uint(cell.x) * 2u + (q & 1u);
+            OVER_INPUTS for (uint k = 0u; k < C2; ++k) {
+                const f16vec2 a = exchange[from * C2 + k];
+                [[unroll]] for (uint n = 0u; n < MERGED2; ++n)
+                    result[n] = fma(a.xx, w.v[(q * CHANNELS + 2u * k) * MERGED2 + n], result[n]);
+                [[unroll]] for (uint n = 0u; n < MERGED2; ++n)
+                    result[n] = fma(a.yy, w.v[(q * CHANNELS + 2u * k + 1u) * MERGED2 + n], result[n]);
+            }
+        }
+        if (all(greaterThanEqual(merged, ivec2(0))) && all(lessThan(merged, mergedSize))) {
+            const uint target = uint(merged.y * mergedSize.x + merged.x) * (OTHER / 2u) + part * MERGED2;
+            [[unroll]] for (uint n = 0u; n < MERGED2; ++n)
+                arguments.target.v[target + n] = result[n];
+        }
+    }
+}

@@ -1,0 +1,152 @@
+#version 460
+// DLSS 4.5 models L and M: gathers what the network sees of each pixel, 32
+// 8-bit floats, and the three motion candidates the later stages reproject by.
+// SPDX-License-Identifier: MIT
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D colour;
+layout(binding = 1) uniform sampler2D motionVectors;
+layout(binding = 2) uniform sampler2D exposureNow;
+layout(binding = 3) uniform sampler2D exposureBefore;
+layout(binding = 4) uniform sampler2D motionBefore;
+layout(binding = 5) uniform sampler2D depth;
+layout(binding = 6) uniform sampler2D history; // half the reconstruction's size
+layout(binding = 7) uniform sampler2D feature; // what the network remembered
+layout(binding = 8, rg16f) writeonly uniform image2D motionNearest;
+layout(binding = 9, rg16f) writeonly uniform image2D motionFarthest;
+layout(binding = 10, rg16f) writeonly uniform image2D motionCentre;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Noise { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Target { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Arguments {
+    Target target;
+    Noise noise;
+    ivec2 grid;             // the render size padded for the network
+    ivec2 render;
+    vec2 reconstruction;    // size
+    vec2 motionScale;       // to reconstruction pixels
+    vec2 jitter;
+    vec2 jitterBefore;
+    float changeScale;
+    float changeGain;
+    uint frame;
+    uint reset;
+    uint invertedDepth;
+};
+layout(push_constant) uniform Constants { Arguments arguments; };
+
+vec3 compress(vec3 v) { return log2(max(v * 100.0 + 1.0, vec3(1e-4))) * (0.30103 * 0.36); }
+vec3 expand(vec3 v) { return (exp2(clamp(v, vec3(1e-4), vec3(3.0)) * (3.3219281 / 0.36)) - 1.0) * 0.01; }
+
+ivec2 mirrored(ivec2 v, ivec2 n)
+{
+    v = abs(v);
+    return min(v, 2 * n - 2 - v);
+}
+
+// Rounds to the 8-bit float's precision, up or down by the noise.
+f16vec2 dithered(vec2 v, uint noise)
+{
+    v = mix(vec2(0.0), min(v, vec2(1024.0)), lessThanEqual(abs(v), vec2(3.4e38)));
+    const f16vec2 value = f16vec2(v);
+    const uint base = packFloat2x16(value) & 0xFC00FC00u;
+    const f16vec2 raised = value + unpackFloat2x16(base | noise);
+    return unpackFloat2x16(packFloat2x16(raised - unpackFloat2x16(base)) & 0xFF80FF80u);
+}
+
+uint encode(f16vec2 v)
+{
+    const uint bits = packFloat2x16(clamp(v * 0.00390625hf, f16vec2(-1.75hf), f16vec2(1.75hf)));
+    const uint magnitude = bits & 0x7FFF7FFFu;
+    return ((magnitude + 0x003F003Fu + ((magnitude >> 7u) & 0x00010001u)) >> 7u & 0x007F007Fu) |
+        ((bits >> 8u) & 0x00800080u);
+}
+
+bool visible(vec2 at)
+{
+    return arguments.reset == 0u && all(greaterThanEqual(at, vec2(0.0))) &&
+        all(lessThanEqual(at, arguments.reconstruction));
+}
+
+vec3 remembered(vec2 at, vec3 fallback, float before)
+{
+    if (!visible(at))
+        return fallback;
+    const vec3 v = textureLod(history, at / arguments.reconstruction, 0.0).rgb * 2.45;
+    return before > 0.0 ? expand(v) / before : v;
+}
+
+void main()
+{
+    const ivec2 render = arguments.render;
+    const ivec2 position = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 pixel = mirrored(position, render);
+    const float now = texelFetch(exposureNow, ivec2(0), 0).r, before = texelFetch(exposureBefore, ivec2(0), 0).r;
+    const float exposure = now == 0.0 ? 1.0 : now;
+    const vec3 raw = texelFetch(colour, pixel, 0).rgb;
+    const vec3 lit = exposure * raw;
+    const vec3 shown = compress(mix(vec3(0.0), min(lit, vec3(32752.0)), lessThanEqual(abs(lit), vec3(3.4e38))));
+
+    ivec2 lowest = pixel, highest = pixel;
+    float low = texelFetch(depth, pixel, 0).r, high = low;
+    [[unroll]] for (int i = 0; i < 9; ++i) {
+        if (i == 4)
+            continue;
+        const ivec2 at = clamp(pixel + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), render - 1);
+        const float d = texelFetch(depth, at, 0).r;
+        if (d < low) {
+            low = d;
+            lowest = at;
+        }
+        if (d > high) {
+            high = d;
+            highest = at;
+        }
+    }
+    const bool inverted = arguments.invertedDepth != 0u;
+    const vec2 nearest = arguments.motionScale * texelFetch(motionVectors, inverted ? highest : lowest, 0).xy;
+    const vec2 farthest = arguments.motionScale * texelFetch(motionVectors, inverted ? lowest : highest, 0).xy;
+    const vec2 centre = arguments.motionScale * texelFetch(motionVectors, pixel, 0).xy;
+    if (all(lessThan(position, render))) {
+        imageStore(motionNearest, pixel, vec4(nearest, 0.0, 0.0));
+        imageStore(motionFarthest, pixel, vec4(farthest, 0.0, 0.0));
+        imageStore(motionCentre, pixel, vec4(centre, 0.0, 0.0));
+    }
+
+    const vec2 size = vec2(render), toRender = size / arguments.reconstruction;
+    const vec2 toReconstruction = arguments.reconstruction / size;
+    const vec2 at = vec2(pixel) + 0.5;
+    const vec2 source = (at - arguments.jitter) * toReconstruction;
+    const vec3 history1 = compress(exposure * remembered(source + nearest, raw, before));
+    const vec3 history2 = compress(exposure * remembered(source + centre, raw, before));
+    const vec3 history3 = compress(exposure * remembered(source + farthest, raw, before));
+    const vec3 history4 = compress(exposure * remembered(at * toReconstruction + centre, raw, before));
+    vec4 memory = vec4(0.0);
+    float change = 0.0;
+    if (visible(source + nearest))
+        memory = textureLod(feature, (source + nearest) / arguments.reconstruction + arguments.jitterBefore / size, 0.0);
+    if (arguments.reset == 0u) {
+        const vec2 moved = nearest * toRender;
+        const vec2 earlier = textureLod(motionBefore, (at - arguments.jitter + arguments.jitterBefore + moved) / size, 0.0).xy;
+        change = arguments.changeGain *
+            log(length((moved - earlier * toRender) * (arguments.changeScale * 540.0 / size.y)) + 1.0);
+    }
+
+    const uint cell = (arguments.frame << 8u) | uint(abs(position.y) & 15) << 4u | uint(abs(position.x) & 15);
+    const uint noise = bitfieldExtract(arguments.noise.v[cell >> 1u], int(cell & 1u) * 16 + 9, 7) * 0x00010001u;
+    // Bytes 0 and 2, then 1 and 3, of each word.
+    const vec4 words[8] = vec4[](
+        vec4(shown.r, memory.x, shown.g, memory.y), vec4(shown.b, memory.z, history1.r, memory.w),
+        vec4(history1.g, 0.0, history1.b, 0.0), vec4(history2.r, 0.0, history2.g, 0.0),
+        vec4(history2.b, 0.0, history3.r, 0.0), vec4(history3.g, 0.0, history3.b, 0.0),
+        vec4(history4.r, 0.0, history4.g, 0.0), vec4(history4.b, 0.0, change, 0.0));
+    const uint target = uint(position.y * arguments.grid.x + position.x) * 8u;
+    [[unroll]] for (uint n = 0u; n < 8u; ++n)
+        arguments.target.v[target + n] =
+            encode(dithered(words[n].xy, noise)) | (encode(dithered(words[n].zw, noise)) << 8u);
+}

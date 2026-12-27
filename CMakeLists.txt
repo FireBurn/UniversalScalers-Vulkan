@@ -72,6 +72,15 @@ set(USVK_CORE_SOURCES
     src/usvk_fsr3_pipeline.c
     src/usvk_fsr3_reflection.c
     src/usvk_dlss.c
+    src/usvk_dlss4.cpp
+    src/usvk_dlss45.cpp
+    src/usvk_dlss45_weights.cpp
+    src/usvk_native.cpp
+    src/usvk_spatial.cpp
+    src/usvk_asr.cpp
+    src/usvk_dlssg.cpp
+    src/usvk_xefg.cpp
+    src/usvk_dlss4_weights.cpp
     src/usvk_xess.c
     src/usvk_xess_recovered.cpp
     src/usvk_sgsr2.c
@@ -351,6 +360,8 @@ if(USVK_BUILD_TESTS)
     usvk_add_c_test(usvk_nis_test tests/usvk_nis_test.c INTERNAL)
     set_tests_properties(usvk_nis_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
+    usvk_add_cpp_test(usvk_dlss45_test tests/usvk_dlss45_test.cpp INTERNAL)
+    usvk_add_cpp_test(usvk_xefg_test tests/usvk_xefg_test.cpp INTERNAL)
     usvk_add_c_test(usvk_dlss_test tests/usvk_dlss_test.c INTERNAL)
     set_tests_properties(usvk_dlss_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
@@ -394,6 +405,13 @@ if(USVK_BUILD_TESTS)
             USVK_DLSS_NR_TEST_MODEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../baseq2/dlss_models"
         )
     endif()
+
+    foreach(quality_test usvk_upscale_quality usvk_framegen_quality)
+        add_executable(${quality_test} tests/${quality_test}.cpp)
+        set_target_properties(${quality_test} PROPERTIES
+            CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
+        target_link_libraries(${quality_test} PRIVATE UniversalScalers::Vulkan)
+    endforeach()
 
     if(USVK_BUILD_EXAMPLES)
         add_test(NAME usvk_minimal_upscaler_test COMMAND usvk_minimal_upscaler)

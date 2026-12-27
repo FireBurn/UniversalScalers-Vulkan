@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Locks thin detail so that it isn't averaged away.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define FSR2_BIND_SRV_LOCK_INPUT_LUMA 0
+#define FSR2_BIND_UAV_NEW_LOCKS 1
+#define FSR2_BIND_UAV_RECONSTRUCTED_PREV_NEAREST_DEPTH 2
+#define FSR2_BIND_CB_FSR2 0
+#include "asr_common.glsl"
+#include "fsr2/ffxm_fsr2_common.h"
+#include "fsr2/ffxm_fsr2_sample.h"
+#include "fsr2/ffxm_fsr2_lock.h"
+
+layout (local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ComputeLock(ivec2(gl_GlobalInvocationID.xy));
+}

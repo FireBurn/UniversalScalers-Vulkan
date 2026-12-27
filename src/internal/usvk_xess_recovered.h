@@ -102,6 +102,9 @@ VkResult ffxVkXeSSRecoveredBindConverted(FfxVkXeSSRecoveredContext *context,
 VkResult ffxVkXeSSRecoveredRecord(FfxVkXeSSRecoveredContext *context,
     VkCommandBuffer commands, const FfxVkXeSSReplayFrame *frame,
     uint32_t frameSlot, char *diagnostic, size_t capacity);
+/* The input size of the frames bound from here on (dynamic resolution). History is kept. */
+VkResult ffxVkXeSSRecoveredSetInputExtent(FfxVkXeSSRecoveredContext *context, VkExtent2D input,
+    char *diagnostic, size_t capacity);
 VkResult ffxVkXeSSRecoveredDiscardHistory(FfxVkXeSSRecoveredContext *context);
 uint32_t ffxVkXeSSRecoveredFrameSlotCount(const FfxVkXeSSRecoveredContext *context);
 /* Exact enabled profile dimensions, not a readiness/device-support query. */

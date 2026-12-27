@@ -1,0 +1,113 @@
+/*
+ * Copyright (C) 2026 Q2RTX contributors
+ * SPDX-License-Identifier: MIT
+ *
+ * Convolution, pooling and upscale-and-add for the DLSS Frame Generation (Lite)
+ * network. Tensors are binary16, channels last. No subgroup or matrix features.
+ */
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types : require
+#extension GL_EXT_shader_16bit_storage : require
+
+const int CONVOLUTION = 0, POOL = 1, UPSCALE_ADD = 2;
+
+layout(constant_id = 0) const int KIND = 0;
+layout(constant_id = 1) const int INPUTS = 32;
+layout(constant_id = 2) const int OUTPUTS = 32;
+layout(constant_id = 3) const int TAPS = 1; /* kernel width: 1 or 3 */
+layout(constant_id = 4) const bool ACTIVATION = true;
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+/* One input quad for the sixteen outputs a workgroup produces. */
+struct Block { f16mat4 m[4]; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Weights { Block b[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer Bias { f16vec4 b[4]; };
+layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Source { f16vec4 v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 8) writeonly buffer Target { f16vec4 v[]; };
+
+layout(push_constant, scalar) uniform Arguments {
+    Source source;
+    Source skip;
+    Target target;
+    Weights weights;
+    ivec2 sourceSize;
+    ivec2 targetSize;
+} a;
+
+int texel(ivec2 p, ivec2 size, int channels) { return (p.y * size.x + p.x) * (channels / 4); }
+
+void convolve(ivec2 p, int group)
+{
+    const int quads = INPUTS / 4;
+    const int blocks = quads * TAPS * TAPS;
+    /* Weights of every group first, then every group's biases. */
+    Weights weights = Weights(uint64_t(a.weights) + uint64_t(group * blocks) * 128ul);
+    Bias bias = Bias(uint64_t(a.weights) + uint64_t(OUTPUTS / 16 * blocks) * 128ul + uint64_t(group) * 32ul);
+    /* Binary16 sums drift, because the result feeds back into the next frame. */
+    vec4 sum[4] = vec4[4](bias.b[0], bias.b[1], bias.b[2], bias.b[3]);
+    const int radius = TAPS / 2;
+    for (int tap = 0; tap < TAPS * TAPS; ++tap) {
+        const ivec2 q = p + ivec2(tap % TAPS, tap / TAPS) - radius;
+        const bool inside = TAPS == 1 || (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, a.sourceSize)));
+        const int base = inside ? texel(q, a.sourceSize, INPUTS) : 0;
+        const float16_t keep = inside ? 1.0hf : 0.0hf;
+        for (int k = 0; k < quads; ++k) {
+            const Block w = weights.b[tap * quads + k];
+            f16vec4 x = a.source.v[base + k];
+            if (TAPS != 1)
+                x *= keep;
+            sum[0] += vec4(w.m[0] * x);
+            sum[1] += vec4(w.m[1] * x);
+            sum[2] += vec4(w.m[2] * x);
+            sum[3] += vec4(w.m[3] * x);
+        }
+    }
+    const int to = texel(p, a.targetSize, OUTPUTS) + group * 4;
+    for (int i = 0; i < 4; ++i)
+        a.target.v[to + i] = f16vec4(ACTIVATION ? max(sum[i], sum[i] * 0.01) : sum[i]);
+}
+
+void pool(ivec2 p, int group)
+{
+    const ivec2 first = p * 2, last = min(first + 1, a.sourceSize - 1);
+    const ivec4 from = ivec4(
+        texel(first, a.sourceSize, INPUTS), texel(ivec2(last.x, first.y), a.sourceSize, INPUTS),
+        texel(ivec2(first.x, last.y), a.sourceSize, INPUTS), texel(last, a.sourceSize, INPUTS)) + group * 4;
+    const int to = texel(p, a.targetSize, INPUTS) + group * 4;
+    for (int i = 0; i < 4; ++i)
+        a.target.v[to + i] = max(max(a.source.v[from.x + i], a.source.v[from.y + i]),
+            max(a.source.v[from.z + i], a.source.v[from.w + i]));
+}
+
+void upscaleAdd(ivec2 p, int group)
+{
+    const vec2 position = vec2(p) * (vec2(a.sourceSize - 1) / vec2(a.targetSize - 1));
+    const ivec2 low = min(ivec2(position), a.sourceSize - 1), high = min(low + 1, a.sourceSize - 1);
+    const f16vec2 t = f16vec2(position - vec2(low)), s = 1.0hf - t;
+    const ivec4 from = ivec4(
+        texel(low, a.sourceSize, INPUTS), texel(ivec2(high.x, low.y), a.sourceSize, INPUTS),
+        texel(ivec2(low.x, high.y), a.sourceSize, INPUTS), texel(high, a.sourceSize, INPUTS)) + group * 4;
+    const int to = texel(p, a.targetSize, INPUTS) + group * 4;
+    for (int i = 0; i < 4; ++i) {
+        const f16vec4 top = a.source.v[from.x + i] * s.x + a.source.v[from.y + i] * t.x;
+        const f16vec4 bottom = a.source.v[from.z + i] * s.x + a.source.v[from.w + i] * t.x;
+        a.target.v[to + i] = top * s.y + bottom * t.y + a.skip.v[to + i];
+    }
+}
+
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, a.targetSize)))
+        return;
+    const int group = int(gl_WorkGroupID.z);
+    if (KIND == CONVOLUTION)
+        convolve(p, group);
+    else if (KIND == POOL)
+        pool(p, group);
+    else
+        upscaleAdd(p, group);
+}

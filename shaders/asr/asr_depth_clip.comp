@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Finds newly uncovered pixels and prepares the colour. Arm runs this as a fragment shader; here each output is a storage image.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define FSR2_BIND_SRV_RECONSTRUCTED_PREV_NEAREST_DEPTH 0
+#define FSR2_BIND_SRV_DILATED_MOTION_VECTORS 1
+#define FSR2_BIND_SRV_DILATED_DEPTH 2
+#define FSR2_BIND_SRV_REACTIVE_MASK 3
+#define FSR2_BIND_SRV_TRANSPARENCY_AND_COMPOSITION_MASK 4
+#define FSR2_BIND_SRV_PREVIOUS_DILATED_MOTION_VECTORS 5
+#define FSR2_BIND_SRV_INPUT_MOTION_VECTORS 6
+#define FSR2_BIND_SRV_INPUT_COLOR 7
+#define FSR2_BIND_SRV_INPUT_DEPTH 8
+#define FSR2_BIND_SRV_INPUT_EXPOSURE 9
+#define FSR2_BIND_CB_FSR2 0
+#include "asr_common.glsl"
+#include "fsr2/ffxm_fsr2_common.h"
+#include "fsr2/ffxm_fsr2_sample.h"
+#include "fsr2/ffxm_fsr2_depth_clip.h"
+layout (set = 1, binding = 10, rg8) writeonly uniform image2D outMasks;
+layout (set = 1, binding = 11, rgba16f) writeonly uniform image2D outColour;
+layout (local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    const ivec2 position = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(position, RenderSize())))
+        return;
+    const DepthClipOutputs result = DepthClip(position);
+    imageStore(outMasks, position, vec4(result.fDilatedReactiveMasks, 0.0, 0.0));
+    imageStore(outColour, position, result.fTonemapped);
+}

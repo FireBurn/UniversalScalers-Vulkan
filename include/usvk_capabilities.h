@@ -10,6 +10,7 @@
 #define USVK_CAPABILITIES_H
 
 #include "usvk_types.h"
+#include "usvk_framegen.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,17 @@ typedef struct UsVkGpuCapabilities {
     bool supportsComputeFullSubgroups;
     uint32_t minSubgroupSize;
     uint32_t maxSubgroupSize;
+    /* The subgroup size DLSS 5's kernels run at: 32, 64 where nothing narrower exists, else 0. */
+    uint32_t dlssNrWaveLanes;
+    uint32_t maxComputeSharedMemorySize;
+    /* The driver's shader compiler runs out of registers, and then memory, on the largest shaders
+     * (Intel, unless on Mesa 26.3 or newer with an Xe2 GPU or later, and software drivers). Smaller, slower ones are used. */
+    bool needsSmallShaders;
+    /* Mesa for Intel Xe2 and later crashes on some shaders full of dot products while turning them into
+     * matrix products, which it does only for shaders that may run 16 lanes wide. Ask for 32. */
+    bool needsWideDotProducts;
+    bool supportsWorkgroupMemoryExplicitLayout;
+    bool supportsSubgroupExtendedTypes;
     bool supportsStorageImageExtendedFormats;
     bool supportsStorageImageWriteWithoutFormat;
     bool supports16BitStorageBuffer;
@@ -62,6 +74,10 @@ typedef struct UsVkGpuCapabilities {
     bool supportsDlssNrWave32;
     bool supportsDlssNrCoopMatFp16;
     bool supportsDlssNrCoopMatFp8;
+    bool supportsDlss4;
+    bool supportsBufferInt64Atomics;
+    bool supportsDlssFrameGen;
+    bool supportsXessFrameGen;
 } UsVkGpuCapabilities;
 
 typedef struct UsVkInstalledAssets {
@@ -72,9 +88,13 @@ typedef struct UsVkInstalledAssets {
     unsigned fsr4VariantMask;
     bool hasXessQuality1;
     bool hasDlssWeightsK;
+    bool hasDlssWeightsM;
+    bool hasDlssWeightsL;
     bool hasNrFullModel;
     bool hasNrCompactFp8Model;
     bool hasFsr4MlfgAssets;
+    bool hasDlssFrameGenAssets;
+    bool hasXessFrameGenAssets;
 } UsVkInstalledAssets;
 
 typedef struct UsVkChoiceAvailability {
@@ -141,6 +161,22 @@ bool usvkCheckFrameGenSupport(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
     UsVkScalerId scaler,
+    const char **outMissingReason);
+
+bool usvkCheckFrameGenBackendSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkFrameGenBackend backend,
+    const char **outMissingReason);
+
+/* Picks the frame generator for a USVK_OPTION_FRAME_GEN_BACKEND value. Auto takes the one made
+ * for the upscaler and otherwise FSR 3; a named choice is used or refused. */
+bool usvkSelectFrameGenBackend(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    UsVkFrameGenChoice choice,
+    UsVkFrameGenBackend *outBackend,
     const char **outMissingReason);
 
 void usvkEvaluateScalers(

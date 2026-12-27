@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Sharpens the result with RCAS. Arm runs this as a fragment shader; here each output is a storage image.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define FSR2_BIND_SRV_INPUT_EXPOSURE 0
+#define FSR2_BIND_SRV_RCAS_INPUT 1
+#define FSR2_BIND_CB_FSR2 0
+#define FSR2_BIND_CB_RCAS 1
+#include "asr_common.glsl"
+#include "fsr2/ffxm_fsr2_common.h"
+#include "fsr2/ffxm_fsr2_rcas.h"
+layout (set = 1, binding = 2, rgba16f) writeonly uniform image2D outColour;
+layout (local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    const ivec2 position = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(position, DisplaySize())))
+        return;
+    imageStore(outColour, position, vec4(RCAS(position).fUpscaledColor, 1.0));
+}

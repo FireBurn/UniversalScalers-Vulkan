@@ -5,8 +5,8 @@
 static int failures;
 
 typedef struct acquire_sequence_s {
-    VkResult results[2];
-    uint32_t indices[2];
+    VkResult results[3];
+    uint32_t indices[3];
     unsigned int calls;
 } acquire_sequence_t;
 
@@ -16,7 +16,7 @@ static VkResult acquire_sequence(void *user_data, VkSemaphore semaphore,
     acquire_sequence_t *sequence = user_data;
     const unsigned int call = sequence->calls++;
     (void)semaphore;
-    if (call >= 2u)
+    if (call >= 3u)
         return VK_ERROR_INITIALIZATION_FAILED;
     if (sequence->results[call] == VK_SUCCESS ||
         sequence->results[call] == VK_SUBOPTIMAL_KHR)
@@ -163,6 +163,23 @@ int main(void)
 
     CHECK(usvkFrameGenRequestedImageCountMulti(3, 0, 3, true) == 6);
     CHECK(usvkFrameGenRequestedImageCountMulti(3, 5, 3, true) == 5);
+
+    {
+        /* More than two images: all, then one refused, then a repeated index. */
+        const VkSemaphore semaphores[4] = { (VkSemaphore)(uintptr_t)1, (VkSemaphore)(uintptr_t)2,
+                                            (VkSemaphore)(uintptr_t)3, (VkSemaphore)(uintptr_t)4 };
+        uint32_t indices[4], acquired = 0;
+        acquire_sequence_t all = { .results = { VK_SUCCESS, VK_SUCCESS, VK_SUCCESS }, .indices = { 2, 0, 1 } };
+        CHECK(usvkFrameGenAcquireImages(acquire_sequence, &all, semaphores, 3, 5, indices, &acquired) == VK_SUCCESS);
+        CHECK(acquired == 3 && indices[0] == 2 && indices[1] == 0 && indices[2] == 1);
+        acquire_sequence_t refused = { .results = { VK_SUCCESS, VK_SUCCESS, VK_NOT_READY }, .indices = { 2, 0, 1 } };
+        CHECK(usvkFrameGenAcquireImages(acquire_sequence, &refused, semaphores, 3, 5, indices, &acquired) == VK_NOT_READY);
+        CHECK(acquired == 2);
+        acquire_sequence_t repeated = { .results = { VK_SUCCESS, VK_SUCCESS }, .indices = { 2, 2 } };
+        CHECK(usvkFrameGenAcquireImages(acquire_sequence, &repeated, semaphores, 2, 5, indices, &acquired) ==
+              VK_ERROR_INITIALIZATION_FAILED);
+        CHECK(acquired == 2);
+    }
 
     {
         /* Test 3x plan: 2 generated slots (t=0.333, t=0.667) + 1 real slot (t=1.0) */

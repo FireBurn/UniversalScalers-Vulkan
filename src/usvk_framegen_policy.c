@@ -119,6 +119,45 @@ VkResult usvkFrameGenAcquirePair(
         ? VK_SUBOPTIMAL_KHR : VK_SUCCESS;
 }
 
+uint32_t usvkFrameGenMaxMultiplier(UsVkFrameGenBackend backend)
+{
+    (void)backend; /* every method we have can generate at any point between two frames */
+    return USVK_FRAMEGEN_MAX_SLOTS;
+}
+
+VkResult usvkFrameGenAcquireImages(
+    UsVkFrameGenAcquireImageFn acquireImage,
+    void *userData,
+    const VkSemaphore *availableSemaphores,
+    uint32_t count,
+    uint32_t swapchainImageCount,
+    uint32_t *outImageIndices,
+    uint32_t *outAcquired)
+{
+    if (!outAcquired)
+        return VK_ERROR_INITIALIZATION_FAILED;
+    *outAcquired = 0u;
+    if (!acquireImage || !availableSemaphores || !outImageIndices ||
+        count == 0u || count > USVK_FRAMEGEN_MAX_SLOTS)
+        return VK_ERROR_INITIALIZATION_FAILED;
+
+    VkResult result = VK_SUCCESS;
+    for (uint32_t i = 0u; i < count; ++i) {
+        const VkResult acquired = acquireImage(userData, availableSemaphores[i], &outImageIndices[i]);
+        if (!acquire_succeeded(acquired))
+            return acquired;
+        ++*outAcquired;
+        if (outImageIndices[i] >= swapchainImageCount)
+            return VK_ERROR_INITIALIZATION_FAILED;
+        for (uint32_t j = 0u; j < i; ++j)
+            if (outImageIndices[j] == outImageIndices[i])
+                return VK_ERROR_INITIALIZATION_FAILED;
+        if (acquired == VK_SUBOPTIMAL_KHR)
+            result = VK_SUBOPTIMAL_KHR;
+    }
+    return result;
+}
+
 bool usvkFrameGenBuildPresentPlan(
     const UsVkFrameGenAcquiredPair *acquiredPair,
     bool interpolationDispatched,

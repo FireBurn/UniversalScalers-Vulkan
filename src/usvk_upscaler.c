@@ -3,15 +3,19 @@
  * SPDX-License-Identifier: MIT
  *
  * Unified Vulkan super-resolution upscaler context owning FSR 3.1.6,
- * FSR 4.1.2, XeSS 2.0.2 (DP4a U-Net & spatial), DLSS 4.5 (Swin/DFN &
+ * FSR 4.1.2, XeSS 2.0.2 (DP4a U-Net & spatial), DLSS 4 (model K &
  * emulated backends), Qualcomm SGSR2, and NVIDIA Image Scaling v1.0.3.
  */
 
 #include "usvk_upscaler.h"
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_dlss.h"
+#include "internal/usvk_dlss4.h"
+#include "internal/usvk_dlss45.h"
 #include "internal/usvk_fsr3_bridge.h"
 #include "internal/usvk_nis.h"
+#include "internal/usvk_spatial.h"
+#include "internal/usvk_asr.h"
 #include "internal/usvk_sgsr2.h"
 #include "internal/usvk_xess.h"
 #include "internal/usvk_xess_recovered.h"
@@ -66,8 +70,8 @@ typedef struct XessBackendState {
 typedef struct DlssBackendState {
     bool initialized;
     FfxVkDlssPipeline pipeline;
-    uint8_t *modelWeights;
-    size_t modelWeightsSize;
+    UsVkDlss4Context *native;
+    UsVkDlss45Context *native45;
 } DlssBackendState;
 
 struct UsVkUpscalerContext {
@@ -88,6 +92,8 @@ struct UsVkUpscalerContext {
     DlssBackendState dlss;
     FfxVkSgsr2Context *sgsr2;
     FfxVkNisContext *nis;
+    UsVkSpatialContext *spatial;
+    UsVkAsrContext *asr;
 };
 
 static float halton_seq(int base, int index)
@@ -477,20 +483,22 @@ static UsVkResult init_xess_backend(
                      why ? why : "unsupported");
         } else {
             FfxVkXeSSReplayExtent replayExtent;
-            const bool exactReplay = (info->quality == USVK_QUALITY_QUALITY) &&
-                ffxVkXeSSRecoveredGetExtent(
-                    (VkExtent2D){info->maxOutputExtent.width, info->maxOutputExtent.height}, &replayExtent) != VK_FALSE;
+            replayExtent.inputWidth = info->maxRenderExtent.width;
+            replayExtent.inputHeight = info->maxRenderExtent.height;
+            replayExtent.outputWidth = info->maxOutputExtent.width;
+            replayExtent.outputHeight = info->maxOutputExtent.height;
+            const bool supportedExtent = ffxVkXeSSReplayExtentSupported(&replayExtent) != 0;
             uint8_t *blob = NULL;
             size_t blobSize = 0u;
             FfxVkXeSSRecoveredModel model;
-            if (!exactReplay || !info->assetLoader ||
+            if (!supportedExtent || !info->assetLoader ||
                 !usvkAssetLoaderReadBinary(info->assetLoader, "xess/xess-quality-1.xessvk", &blob, &blobSize) ||
                 ffxVkXeSSRecoveredModelFromBlob(blob, blobSize, &model, ctx->reason, sizeof(ctx->reason)) != VK_SUCCESS) {
                 if (blob)
                     usvkAssetLoaderFreeBinary(info->assetLoader, blob);
                 if (requestedVariant == USVK_XESS_VARIANT_DP4A_UNET) {
-                    if (!exactReplay)
-                        snprintf(ctx->reason, sizeof(ctx->reason), "XeSS DP4a U-Net supports 540p/720p/1080p Quality outputs");
+                    if (!supportedExtent)
+                        snprintf(ctx->reason, sizeof(ctx->reason), "XeSS DP4a U-Net cannot run at this size");
                     return !info->assetLoader ? USVK_ERROR_MISSING_ASSETS : USVK_ERROR_UNSUPPORTED;
                 }
                 resolved = USVK_XESS_VARIANT_SPATIAL;
@@ -539,13 +547,15 @@ static UsVkResult dispatch_xess_backend(UsVkUpscalerContext *ctx, const UsVkUpsc
 {
     if (ctx->xess.usingRecovered) {
         const uint32_t slot = d->frameSlot % ffxVkXeSSRecoveredFrameSlotCount(ctx->xess.recovered);
-        const FfxVkXeSSReplayExtent rx = ctx->xess.replayExtent;
-        const uint32_t bindW =
-            (d->renderSize.width >= rx.inputWidth && d->renderSize.width <= rx.inputWidth + 1u)
-                ? rx.inputWidth : d->renderSize.width;
-        const uint32_t bindH =
-            (d->renderSize.height >= rx.inputHeight && d->renderSize.height <= rx.inputHeight + 1u)
-                ? rx.inputHeight : d->renderSize.height;
+        const uint32_t bindW = d->renderSize.width, bindH = d->renderSize.height;
+        char diag[256] = {0};
+        if ((bindW != ctx->xess.replayExtent.inputWidth || bindH != ctx->xess.replayExtent.inputHeight) &&
+            ffxVkXeSSRecoveredSetInputExtent(ctx->xess.recovered, (VkExtent2D){ bindW, bindH }, diag, sizeof(diag)) != VK_SUCCESS) {
+            snprintf(ctx->reason, sizeof(ctx->reason), "%s", diag);
+            return USVK_ERROR_VULKAN;
+        }
+        ctx->xess.replayExtent.inputWidth = bindW;
+        ctx->xess.replayExtent.inputHeight = bindH;
 
         FfxVkXeSSRecoveredImages imgs;
         memset(&imgs, 0, sizeof(imgs));
@@ -584,7 +594,6 @@ static UsVkResult dispatch_xess_backend(UsVkUpscalerContext *ctx, const UsVkUpsc
             ffxVkXeSSRecoveredDiscardHistory(ctx->xess.recovered);
             ctx->xess.hasPrevJitter = false;
         }
-        char diag[256] = {0};
         if (ffxVkXeSSRecoveredBindConverted(ctx->xess.recovered, slot, &imgs, &conv, diag, sizeof(diag)) != VK_SUCCESS) {
             if (diag[0])
                 snprintf(ctx->reason, sizeof(ctx->reason), "%s", diag);
@@ -690,8 +699,9 @@ bool usvkUpscalerGetExactRenderExtent(
     if (scaler == USVK_SCALER_XESS && quality != USVK_QUALITY_CUSTOM) {
         FfxVkXeSSReplayExtent xe;
         if (ffxVkXeSSReplayExtentForOutputAndQuality(outputExtent.width, outputExtent.height, (int)quality, &xe)) {
-            outRenderExtent->width = xe.inputWidth;
-            outRenderExtent->height = xe.inputHeight;
+            /* Even, like every other scaler: a host that rounds up by itself must report what it rendered. */
+            outRenderExtent->width = (xe.inputWidth + 1u) & ~1u;
+            outRenderExtent->height = (xe.inputHeight + 1u) & ~1u;
             return true;
         }
     }
@@ -715,12 +725,19 @@ bool usvkUpscalerGetExactRenderExtent(
     return true;
 }
 
+/* These work from one frame, so they take no jitter, depth or motion. */
+static bool is_spatial(UsVkScalerId scaler)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(scaler);
+    return d && d->family == USVK_FAMILY_SPATIAL;
+}
+
 int32_t usvkUpscalerGetJitterPhaseCount(
     UsVkScalerId scaler,
     uint32_t renderWidth,
     uint32_t outputWidth)
 {
-    if (!renderWidth || !outputWidth || scaler == USVK_SCALER_OFF || scaler == USVK_SCALER_NIS)
+    if (!renderWidth || !outputWidth || scaler == USVK_SCALER_OFF || is_spatial(scaler))
         return 1;
     float ratio = (float)outputWidth / (float)renderWidth;
     int32_t count = (int32_t)ceilf(8.0f * ratio * ratio);
@@ -876,37 +893,36 @@ UsVkResult usvkUpscalerCreate(
             }
             break;
         }
+        if (backend == USVK_DLSS_BACKEND_DLSS4_K) {
+            r = usvkDlss4Create(info, &ctx->caps, &ctx->dlss.native, ctx->reason, sizeof(ctx->reason));
+            if (r == USVK_OK) {
+                ctx->dispatchBackend = USVK_SCALER_DLSS;
+                break;
+            }
+            if (info->dlssBackend == USVK_DLSS_BACKEND_DLSS4_K)
+                break;
+            ctx->resolvedDlssBackend = USVK_DLSS_BACKEND_SWIN_DFN;
+            ctx->usedFallback = true;
+        }
+        if (backend == USVK_DLSS_BACKEND_DLSS45_M || backend == USVK_DLSS_BACKEND_DLSS45_L) {
+            r = usvkDlss45Create(info, &ctx->caps,
+                backend == USVK_DLSS_BACKEND_DLSS45_M ? USVK_DLSS45_M : USVK_DLSS45_L,
+                &ctx->dlss.native45, ctx->reason, sizeof(ctx->reason));
+            if (r == USVK_OK) {
+                ctx->dispatchBackend = USVK_SCALER_DLSS;
+                break;
+            }
+            if (info->dlssBackend != USVK_DLSS_BACKEND_AUTO)
+                break;
+            ctx->resolvedDlssBackend = USVK_DLSS_BACKEND_SWIN_DFN;
+            ctx->usedFallback = true;
+        }
         if (ffxVkDlssCreatePipeline(info->device, &ctx->dlss.pipeline) != FFX_VK_PORTABLE_OK) {
             r = USVK_ERROR_VULKAN;
             break;
         }
         ctx->dlss.initialized = true;
-        if (backend == USVK_DLSS_BACKEND_DLSS4_K && info->assetLoader &&
-            usvkAssetLoaderReadBinary(info->assetLoader, "dlss_models/dlss_k.bin",
-                                      &ctx->dlss.modelWeights, &ctx->dlss.modelWeightsSize)) {
-            if (ffxVkDlssPipelineSetModel(&ctx->dlss.pipeline, ctx->dlss.modelWeights, ctx->dlss.modelWeightsSize) != FFX_VK_PORTABLE_OK) {
-                usvkAssetLoaderFreeBinary(info->assetLoader, ctx->dlss.modelWeights);
-                ctx->dlss.modelWeights = NULL;
-                ctx->dlss.modelWeightsSize = 0u;
-                ctx->usedFallback = true;
-                snprintf(ctx->reason, sizeof(ctx->reason), "dlss_k.bin rejected; using embedded Swin+DFN weights");
-            } else {
-                snprintf(ctx->reason, sizeof(ctx->reason), "DLSS Transformer K (dlss_k.bin) active");
-            }
-        } else if (backend == USVK_DLSS_BACKEND_DLSS4_K) {
-            if (info->dlssBackend == USVK_DLSS_BACKEND_DLSS4_K) {
-                ffxVkDlssDestroyPipeline(info->device, &ctx->dlss.pipeline);
-                ctx->dlss.initialized = false;
-                snprintf(ctx->reason, sizeof(ctx->reason), "Missing dlss_models/dlss_k.bin weights");
-                r = USVK_ERROR_MISSING_ASSETS;
-                break;
-            }
-            ctx->resolvedDlssBackend = USVK_DLSS_BACKEND_SWIN_DFN;
-            ctx->usedFallback = true;
-            snprintf(ctx->reason, sizeof(ctx->reason), "Swin+DFN reconstruction active");
-        } else {
-            snprintf(ctx->reason, sizeof(ctx->reason), "Swin+DFN reconstruction active");
-        }
+        snprintf(ctx->reason, sizeof(ctx->reason), "Approximate reconstruction active (not NVIDIA's network)");
         ctx->dispatchBackend = USVK_SCALER_DLSS;
         r = USVK_OK;
         break;
@@ -948,6 +964,18 @@ UsVkResult usvkUpscalerCreate(
         }
         break;
     }
+    case USVK_SCALER_FSR1:
+    case USVK_SCALER_SGSR1:
+        r = usvkSpatialCreate(info, &ctx->spatial);
+        if (r == USVK_OK)
+            snprintf(ctx->reason, sizeof(ctx->reason), "%s",
+                     info->scaler == USVK_SCALER_FSR1 ? "AMD FSR 1 active" : "Qualcomm SGSR 1 active");
+        break;
+    case USVK_SCALER_ASR:
+        r = usvkAsrCreate(info, &ctx->asr);
+        if (r == USVK_OK)
+            snprintf(ctx->reason, sizeof(ctx->reason), "Arm ASR active");
+        break;
     default:
         r = USVK_ERROR_INVALID_ARGUMENT;
         break;
@@ -972,7 +1000,7 @@ UsVkResult usvkUpscalerDispatch(
         !d->output.image || !d->output.view)
         return USVK_ERROR_INVALID_ARGUMENT;
 
-    if (ctx->dispatchBackend != USVK_SCALER_NIS &&
+    if (!is_spatial(ctx->dispatchBackend) &&
         (!d->depth.image || !d->depth.view ||
          !d->motionVectors.image || !d->motionVectors.view))
         return USVK_ERROR_INVALID_ARGUMENT;
@@ -1018,6 +1046,10 @@ UsVkResult usvkUpscalerDispatch(
     case USVK_SCALER_XESS:
         return dispatch_xess_backend(ctx, d);
     case USVK_SCALER_DLSS: {
+        if (ctx->dlss.native)
+            return usvkDlss4Dispatch(ctx->dlss.native, d);
+        if (ctx->dlss.native45)
+            return usvkDlss45Dispatch(ctx->dlss.native45, d);
         FfxVkDlssPreset preset = FFX_VK_DLSS_PRESET_PERFORMANCE;
         switch (ctx->info.quality) {
         case USVK_QUALITY_NATIVE_AA:         preset = FFX_VK_DLSS_PRESET_DLAA; break;
@@ -1074,6 +1106,7 @@ UsVkResult usvkUpscalerDispatch(
         sd.cameraFovHorizontalRadians = 2.0f * atanf(tanf(0.5f * fovY) *
             (float)d->renderSize.width / (float)d->renderSize.height);
         sd.reset = d->reset ? VK_TRUE : VK_FALSE;
+        /* sameCameraFrame stays off: with it a still picture comes out softer, not sharper. */
         return ffxVkSgsr2Dispatch(ctx->sgsr2, &sd) == FFX_VK_PORTABLE_OK
             ? USVK_OK : USVK_ERROR_VULKAN;
     }
@@ -1091,6 +1124,11 @@ UsVkResult usvkUpscalerDispatch(
         return ffxVkNisDispatch(ctx->nis, &nd) == FFX_VK_PORTABLE_OK
             ? USVK_OK : USVK_ERROR_VULKAN;
     }
+    case USVK_SCALER_FSR1:
+    case USVK_SCALER_SGSR1:
+        return usvkSpatialDispatch(ctx->spatial, d);
+    case USVK_SCALER_ASR:
+        return usvkAsrDispatch(ctx->asr, d);
     default:
         return USVK_ERROR_UNSUPPORTED;
     }
@@ -1153,6 +1191,14 @@ UsVkResult usvkUpscalerGetMemoryUsage(
     }
     if (ctx->dispatchBackend == USVK_SCALER_FSR4 && ctx->fsr4)
         return usvkFsr4GetMemoryUsage(ctx->fsr4, outDeviceBytes, outHostBytes);
+    if (ctx->dlss.native && outDeviceBytes)
+        *outDeviceBytes = usvkDlss4GetDeviceBytes(ctx->dlss.native);
+    if (ctx->dlss.native45 && outDeviceBytes)
+        *outDeviceBytes = usvkDlss45GetDeviceBytes(ctx->dlss.native45);
+    if (ctx->spatial && outDeviceBytes)
+        *outDeviceBytes = usvkSpatialGetDeviceBytes(ctx->spatial);
+    if (ctx->asr && outDeviceBytes)
+        *outDeviceBytes = usvkAsrGetDeviceBytes(ctx->asr);
 
     if (outHostBytes) *outHostBytes = sizeof(*ctx);
     return USVK_OK;
@@ -1168,11 +1214,13 @@ void usvkUpscalerDestroy(UsVkUpscalerContext *ctx)
     destroy_xess_backend(ctx->info.device, &ctx->xess, ctx->info.assetLoader);
     if (ctx->dlss.initialized)
         ffxVkDlssDestroyPipeline(ctx->info.device, &ctx->dlss.pipeline);
-    if (ctx->dlss.modelWeights)
-        usvkAssetLoaderFreeBinary(ctx->info.assetLoader, ctx->dlss.modelWeights);
+    usvkDlss4Destroy(ctx->dlss.native);
+    usvkDlss45Destroy(ctx->dlss.native45);
     if (ctx->sgsr2)
         ffxVkSgsr2Destroy(ctx->sgsr2);
     if (ctx->nis)
         ffxVkNisDestroy(ctx->nis);
+    usvkSpatialDestroy(ctx->spatial);
+    usvkAsrDestroy(ctx->asr);
     free(ctx);
 }

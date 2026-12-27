@@ -18,6 +18,7 @@
 #include <string.h>
 
 #define USVK_MLFG_RING_SLOTS 4u
+#define USVK_MLFG_GENERATED_SLOTS (USVK_MLFG_RING_SLOTS * (USVK_FRAMEGEN_MAX_SLOTS - 1u))
 #define USVK_MLFG_UBO_STRIDE 4096u /* Covers all per-frame CBs aligned to 256 B */
 #define USVK_MLFG_MAX_EXT_VIEWS 32u
 
@@ -156,11 +157,13 @@ struct UsVkMlfgContext {
     UsVkMlfgImage prevFrameDepth;
     UsVkMlfgImage splatted1tX[2];
     UsVkMlfgImage splatted0t05[2];
-    UsVkMlfgImage prevFrameColor;
+    UsVkMlfgImage frameColor[2]; /* this frame and the one before, in turn */
+    uint32_t frameColorIndex;
+    uint32_t generated; /* frames made so far; picks the descriptor sets and constants */
     UsVkMlfgImage defaultDistortion;
     UsVkMlfgImage defaultHudless;
 
-    UsVkMlfgRingSets ringSets[USVK_MLFG_RING_SLOTS];
+    UsVkMlfgRingSets ringSets[USVK_MLFG_GENERATED_SLOTS];
     UsVkMlfgExtView extViews[USVK_MLFG_MAX_EXT_VIEWS];
     uint32_t extViewCount;
 
@@ -169,7 +172,6 @@ struct UsVkMlfgContext {
     uint64_t preparedFrameId;
     uint32_t preparedRenderW;
     uint32_t preparedRenderH;
-    uint32_t activeRingSlot;
     bool hasPrevCamera;
     float prevViewProj[16];
     float invPrevViewProj[16];
@@ -683,22 +685,22 @@ static UsVkResult create_layouts_and_pipelines(UsVkMlfgContext *c)
     }
 
     const VkDescriptorPoolSize poolSizes[] = {
-        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  26u * USVK_MLFG_RING_SLOTS },
-        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  10u * USVK_MLFG_RING_SLOTS },
-        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  4u * USVK_MLFG_RING_SLOTS },
-        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  9u * USVK_MLFG_RING_SLOTS },
-        { VK_DESCRIPTOR_TYPE_SAMPLER,         8u * USVK_MLFG_RING_SLOTS }
+        { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  26u * USVK_MLFG_GENERATED_SLOTS },
+        { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  10u * USVK_MLFG_GENERATED_SLOTS },
+        { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,  4u * USVK_MLFG_GENERATED_SLOTS },
+        { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,  9u * USVK_MLFG_GENERATED_SLOTS },
+        { VK_DESCRIPTOR_TYPE_SAMPLER,         8u * USVK_MLFG_GENERATED_SLOTS }
     };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets = 7u * USVK_MLFG_RING_SLOTS,
+        .maxSets = 7u * USVK_MLFG_GENERATED_SLOTS,
         .poolSizeCount = (uint32_t)(sizeof(poolSizes) / sizeof(poolSizes[0])),
         .pPoolSizes = poolSizes
     };
     if (vkCreateDescriptorPool(c->device, &dpci, NULL, &c->descPool) != VK_SUCCESS)
         return USVK_ERROR_VULKAN;
 
-    for (uint32_t s = 0u; s < USVK_MLFG_RING_SLOTS; ++s) {
+    for (uint32_t s = 0u; s < USVK_MLFG_GENERATED_SLOTS; ++s) {
         const VkDescriptorSetLayout layouts[7] = {
             c->dslDilate, c->dslSplat, c->dslFwdMv, c->dslSplat,
             c->dslSplat, c->dslMlfi, c->dslMlfi
@@ -789,7 +791,7 @@ static UsVkResult create_internal_resources(UsVkMlfgContext *c)
     if (res != USVK_OK) return res;
     memcpy(c->tensorSizesUbo.mapped, c->schedule.tensorSizes, sizeof(c->schedule.tensorSizes));
 
-    res = create_buffer(c, (VkDeviceSize)USVK_MLFG_RING_SLOTS * USVK_MLFG_UBO_STRIDE,
+    res = create_buffer(c, (VkDeviceSize)USVK_MLFG_GENERATED_SLOTS * USVK_MLFG_UBO_STRIDE,
         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -817,7 +819,10 @@ static UsVkResult create_internal_resources(UsVkMlfgContext *c)
         (res = create_image(c, thirdW, thirdH, VK_FORMAT_R32G32_UINT, rwUsage, true, &c->splatted0t05[1])) != USVK_OK ||
         (res = create_image(c, c->displayWidth, c->displayHeight, c->colorFormat,
                             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                            false, &c->prevFrameColor)) != USVK_OK ||
+                            false, &c->frameColor[0])) != USVK_OK ||
+        (res = create_image(c, c->displayWidth, c->displayHeight, c->colorFormat,
+                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                            false, &c->frameColor[1])) != USVK_OK ||
         (res = create_image(c, 1u, 1u, VK_FORMAT_R8G8_UNORM,
                             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                             false, &c->defaultDistortion)) != USVK_OK ||
@@ -892,10 +897,10 @@ static void ensure_initialized(UsVkMlfgContext *c, VkCommandBuffer cmd)
         &c->flow0to05, &c->flow1to05, &c->dilatedMv, &c->prevDilatedMv,
         &c->outputMv0to1, &c->downscaledDepth, &c->prevFrameDepth,
         &c->splatted1tX[0], &c->splatted1tX[1], &c->splatted0t05[0], &c->splatted0t05[1],
-        &c->prevFrameColor, &c->defaultDistortion, &c->defaultHudless
+        &c->frameColor[0], &c->frameColor[1], &c->defaultDistortion, &c->defaultHudless
     };
-    VkImageMemoryBarrier bars[14];
-    for (uint32_t i = 0u; i < 14u; ++i) {
+    VkImageMemoryBarrier bars[15];
+    for (uint32_t i = 0u; i < 15u; ++i) {
         memset(&bars[i], 0, sizeof(bars[i]));
         bars[i].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         bars[i].srcAccessMask = 0u;
@@ -909,15 +914,15 @@ static void ensure_initialized(UsVkMlfgContext *c, VkCommandBuffer cmd)
     }
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        0u, 0u, NULL, 0u, NULL, 14u, bars);
+        0u, 0u, NULL, 0u, NULL, 15u, bars);
 
     const VkClearColorValue zeroFloat = { .float32 = { 0.0f, 0.0f, 0.0f, 0.0f } };
     const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u };
     UsVkMlfgImage *const zeroImgs[] = {
-        &c->prevDilatedMv, &c->prevFrameDepth, &c->prevFrameColor,
+        &c->prevDilatedMv, &c->prevFrameDepth, &c->frameColor[0], &c->frameColor[1],
         &c->defaultDistortion, &c->defaultHudless
     };
-    for (uint32_t i = 0u; i < 5u; ++i) {
+    for (uint32_t i = 0u; i < 6u; ++i) {
         transition_image(cmd, zeroImgs[i]->image,
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             0u, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -1054,6 +1059,7 @@ UsVkResult usvkMlfgPrepare(
     const UsVkFrameGenPrepareDesc *desc)
 {
     if (!c || !desc || desc->commandBuffer == VK_NULL_HANDLE ||
+        desc->color.image == VK_NULL_HANDLE ||
         desc->depth.image == VK_NULL_HANDLE || desc->motionVectors.image == VK_NULL_HANDLE ||
         desc->renderWidth == 0u || desc->renderHeight == 0u)
         return USVK_ERROR_INVALID_ARGUMENT;
@@ -1066,7 +1072,6 @@ UsVkResult usvkMlfgPrepare(
     const VkDeviceSize ringBase = (VkDeviceSize)slot * USVK_MLFG_UBO_STRIDE;
     uint8_t *const uboBase = (uint8_t *)c->ringUbo.mapped + ringBase;
 
-    c->activeRingSlot = slot;
     c->prepared = true;
     c->preparedFrameId = desc->frameIndex;
     c->preparedRenderW = desc->renderWidth;
@@ -1102,7 +1107,7 @@ UsVkResult usvkMlfgPrepare(
     const uint32_t gy3 = (thirdH + 7u) / 8u;
 
     /* Populate UBO sub-slices at 256-byte offsets inside ring slot:
-     * +0x000: DilateCB, +0x100: Splat0, +0x200: FwdMv, +0x300: Splat1, +0x400: Splat2 */
+     * +0x000: DilateCB, +0x100: Splat0, +0x200: FwdMv. The dispatch fills the rest of its own slot. */
     UsVkMlfgDilateCB dilateCb = {
         .motionVectorJitterCancellation = {
             c->mvJitterCancel ? desc->jitterOffsetX : 0.0f,
@@ -1129,18 +1134,9 @@ UsVkResult usvkMlfgPrepare(
         .depthInverted = c->depthInverted ? 1u : 0u,
         .pad = 0u
     };
-    UsVkMlfgSplattingCB splat1Cb = splat0Cb;
-    splat1Cb.projAmount = 0.5f;
-    splat1Cb.flowIsUv = 1;
-    UsVkMlfgSplattingCB splat2Cb = splat0Cb;
-    splat2Cb.projAmount = 0.5f;
-    splat2Cb.flowIsUv = 0;
-
     memcpy(uboBase + 0x000u, &dilateCb, sizeof(dilateCb));
     memcpy(uboBase + 0x100u, &splat0Cb, sizeof(splat0Cb));
     memcpy(uboBase + 0x200u, &fwdCb,    sizeof(fwdCb));
-    memcpy(uboBase + 0x300u, &splat1Cb, sizeof(splat1Cb));
-    memcpy(uboBase + 0x400u, &splat2Cb, sizeof(splat2Cb));
 
     const VkImageView depthView = get_external_view(c, desc->depth.image, desc->depth.format);
     const VkImageView mvView = get_external_view(c, desc->motionVectors.image, desc->motionVectors.format);
@@ -1189,55 +1185,9 @@ UsVkResult usvkMlfgPrepare(
     write_img_desc(&writes[nw++], &imgs[ni++], rs->fwdMv, 128u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  c->outputMv0to1.view, VK_NULL_HANDLE);
     write_buf_desc(&writes[nw++], &bufs[nb++], rs->fwdMv, 256u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, c->ringUbo.buffer, ringBase + 0x200u, 256u);
 
-    /* Splat1: outputMv0to1 + prevFrameDepth -> splatted0t05[splatSlot] (proj 0.5) */
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 0u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->outputMv0to1.view, c->nearestSampler);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->prevFrameDepth.view, c->nearestSampler);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 128u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  c->splatted0t05[splatSlot].view, VK_NULL_HANDLE);
-    write_buf_desc(&writes[nw++], &bufs[nb++], rs->splat1, 256u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, c->ringUbo.buffer, ringBase + 0x300u, 256u);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 320u, VK_DESCRIPTOR_TYPE_SAMPLER,        VK_NULL_HANDLE, c->nearestSampler);
-
-    /* Splat2: dilatedMv + downscaledDepth -> splatted1tX[splatSlot] (proj 0.5) */
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 0u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->dilatedMv.view, c->nearestSampler);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->downscaledDepth.view, c->nearestSampler);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 128u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  c->splatted1tX[splatSlot].view, VK_NULL_HANDLE);
-    write_buf_desc(&writes[nw++], &bufs[nb++], rs->splat2, 256u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, c->ringUbo.buffer, ringBase + 0x400u, 256u);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 320u, VK_DESCRIPTOR_TYPE_SAMPLER,        VK_NULL_HANDLE, c->nearestSampler);
-
     vkUpdateDescriptorSets(c->device, nw, writes, 0u, NULL);
 
-    /* 1. Dilate */
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeDilate);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plDilate, 0u, 1u, &rs->dilate, 0u, NULL);
-    vkCmdDispatch(cmd, gx3, gy3, 1u);
-    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-    /* 2. Splatting64 pass 0 (full 1->0 projection for fwd MV disocclusion) */
-    clear_r64_splat_image(cmd, &c->splatted1tX[splatSlot]);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeSplat);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plSplat, 0u, 1u, &rs->splat0, 0u, NULL);
-    vkCmdDispatch(cmd, gx3, gy3, 1u);
-    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-    /* 3. ComputeFwdMV */
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeFwdMv);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plFwdMv, 0u, 1u, &rs->fwdMv, 0u, NULL);
-    vkCmdDispatch(cmd, gx3, gy3, 1u);
-    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-    /* 4. Splatting64 pass 1 (0 -> 0.5) */
-    clear_r64_splat_image(cmd, &c->splatted0t05[splatSlot]);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeSplat);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plSplat, 0u, 1u, &rs->splat1, 0u, NULL);
-    vkCmdDispatch(cmd, gx3, gy3, 1u);
-
-    /* 5. Splatting64 pass 2 (1 -> 0.5) */
-    clear_r64_splat_image(cmd, &c->splatted1tX[splatSlot]);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plSplat, 0u, 1u, &rs->splat2, 0u, NULL);
-    vkCmdDispatch(cmd, gx3, gy3, 1u);
-
-    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-    /* 6. Copy current downscaledDepth & dilatedMv -> prev buffers for next frame's Prepare */
+    /* 1. The last frame's depth and motion become the previous ones. Every generated frame reads them. */
     UsVkMlfgImage *const srcImgs[2] = { &c->downscaledDepth, &c->dilatedMv };
     UsVkMlfgImage *const dstImgs[2] = { &c->prevFrameDepth,  &c->prevDilatedMv };
     for (int i = 0; i < 2; ++i) {
@@ -1268,6 +1218,52 @@ UsVkResult usvkMlfgPrepare(
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
     }
 
+    /* 2. Dilate */
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeDilate);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plDilate, 0u, 1u, &rs->dilate, 0u, NULL);
+    vkCmdDispatch(cmd, gx3, gy3, 1u);
+    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+
+    /* 3. Splatting64 pass 0 (full 1->0 projection for fwd MV disocclusion) */
+    clear_r64_splat_image(cmd, &c->splatted1tX[splatSlot]);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeSplat);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plSplat, 0u, 1u, &rs->splat0, 0u, NULL);
+    vkCmdDispatch(cmd, gx3, gy3, 1u);
+    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+
+    /* 4. ComputeFwdMV */
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeFwdMv);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plFwdMv, 0u, 1u, &rs->fwdMv, 0u, NULL);
+    vkCmdDispatch(cmd, gx3, gy3, 1u);
+    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+
+    /* Keep this frame's colour; the next frame needs it as the previous one. */
+    c->frameColorIndex ^= 1u;
+    const VkImage storedColor = c->frameColor[c->frameColorIndex].image;
+    transition_image(cmd, desc->color.image,
+        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+        desc->color.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transition_image(cmd, storedColor,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const VkImageCopy colorCopy = {
+        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u },
+        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u },
+        .extent = { c->displayWidth, c->displayHeight, 1u }
+    };
+    vkCmdCopyImage(cmd, desc->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+        storedColor, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &colorCopy);
+    transition_image(cmd, storedColor,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
+    transition_image(cmd, desc->color.image,
+        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, desc->color.layout);
+
     /* Restore external depth / MV layouts */
     if (desc->depth.layout != VK_IMAGE_LAYOUT_GENERAL) {
         transition_image(cmd, desc->depth.image,
@@ -1297,7 +1293,7 @@ UsVkResult usvkMlfgDispatch(
     const VkCommandBuffer cmd = desc->commandBuffer;
     ensure_initialized(c, cmd);
 
-    const uint32_t slot = c->prepared ? c->activeRingSlot : (uint32_t)(desc->frameIndex & (USVK_MLFG_RING_SLOTS - 1u));
+    const uint32_t slot = c->generated++ % USVK_MLFG_GENERATED_SLOTS;
     const uint32_t splatSlot = (uint32_t)(desc->frameIndex & 1u);
     const VkDeviceSize ringBase = (VkDeviceSize)slot * USVK_MLFG_UBO_STRIDE;
     uint8_t *const uboBase = (uint8_t *)c->ringUbo.mapped + ringBase;
@@ -1339,6 +1335,25 @@ UsVkResult usvkMlfgDispatch(
     };
     memcpy(uboBase + 0x500u, &fiCb, sizeof(fiCb));
 
+    /* AMD always generates the halfway frame. The network does as well at any other point in between. */
+    const float phase = desc->interpolationPhase > 0.0f && desc->interpolationPhase < 1.0f
+        ? desc->interpolationPhase : 0.5f;
+    UsVkMlfgSplattingCB splat1Cb = {
+        .dstSize = { (int32_t)c->dilatedMv.width, (int32_t)c->dilatedMv.height },
+        .renderSize = { (int32_t)renderW, (int32_t)renderH },
+        .projAmount = phase,
+        .flowIsUv = 1,
+        .generationRectMinUV = { 0.0f, 0.0f },
+        .generationRectMaxUV = { 1.0f, 1.0f },
+        .depthInverted = c->depthInverted ? 1u : 0u,
+        .pad = 0u
+    };
+    UsVkMlfgSplattingCB splat2Cb = splat1Cb;
+    splat2Cb.projAmount = 1.0f - phase;
+    splat2Cb.flowIsUv = 0;
+    memcpy(uboBase + 0x300u, &splat1Cb, sizeof(splat1Cb));
+    memcpy(uboBase + 0x400u, &splat2Cb, sizeof(splat2Cb));
+
     const VkImageView colorView = get_external_view(c, desc->color.image, desc->color.format);
     const VkImageView outputView = get_external_view(c, desc->output.image, desc->output.format);
     if (colorView == VK_NULL_HANDLE || outputView == VK_NULL_HANDLE)
@@ -1358,14 +1373,28 @@ UsVkResult usvkMlfgDispatch(
     }
 
     const UsVkMlfgRingSets *rs = &c->ringSets[slot];
-    VkWriteDescriptorSet writes[30];
-    VkDescriptorImageInfo imgs[22];
-    VkDescriptorBufferInfo bufs[8];
+    VkWriteDescriptorSet writes[40];
+    VkDescriptorImageInfo imgs[32];
+    VkDescriptorBufferInfo bufs[10];
     uint32_t nw = 0u, ni = 0u, nb = 0u;
+
+    /* Splat1: outputMv0to1 + prevFrameDepth -> splatted0t05[splatSlot] (proj phase) */
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 0u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->outputMv0to1.view, c->nearestSampler);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->prevFrameDepth.view, c->nearestSampler);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 128u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  c->splatted0t05[splatSlot].view, VK_NULL_HANDLE);
+    write_buf_desc(&writes[nw++], &bufs[nb++], rs->splat1, 256u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, c->ringUbo.buffer, ringBase + 0x300u, 256u);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat1, 320u, VK_DESCRIPTOR_TYPE_SAMPLER,        VK_NULL_HANDLE, c->nearestSampler);
+
+    /* Splat2: dilatedMv + downscaledDepth -> splatted1tX[splatSlot] (proj 1 - phase) */
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 0u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->dilatedMv.view, c->nearestSampler);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->downscaledDepth.view, c->nearestSampler);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 128u, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  c->splatted1tX[splatSlot].view, VK_NULL_HANDLE);
+    write_buf_desc(&writes[nw++], &bufs[nb++], rs->splat2, 256u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, c->ringUbo.buffer, ringBase + 0x400u, 256u);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->splat2, 320u, VK_DESCRIPTOR_TYPE_SAMPLER,        VK_NULL_HANDLE, c->nearestSampler);
 
     /* Set A (passes 0..151: Flow estimation) */
     write_buf_desc(&writes[nw++], &bufs[nb++], rs->mlfiFlow, 0u,   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, c->initBuffer.buffer, 0u, VK_WHOLE_SIZE);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiFlow, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->prevFrameColor.view, c->linearSampler);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiFlow, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->frameColor[c->frameColorIndex ^ 1u].view, c->linearSampler);
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiFlow, 2u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  colorView, c->linearSampler);
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiFlow, 3u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->defaultDistortion.view, c->linearSampler);
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiFlow, 4u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->defaultDistortion.view, c->linearSampler);
@@ -1382,7 +1411,7 @@ UsVkResult usvkMlfgDispatch(
 
     /* Set B (passes 152..190: Frame Synthesis -> outputView) */
     write_buf_desc(&writes[nw++], &bufs[nb++], rs->mlfiSynth, 0u,   VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, c->initBuffer.buffer, 0u, VK_WHOLE_SIZE);
-    write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiSynth, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->prevFrameColor.view, c->linearSampler);
+    write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiSynth, 1u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->frameColor[c->frameColorIndex ^ 1u].view, c->linearSampler);
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiSynth, 2u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  colorView, c->linearSampler);
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiSynth, 3u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->flow0to05.view, c->linearSampler);
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiSynth, 4u,   VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,  c->flow1to05.view, c->linearSampler);
@@ -1398,6 +1427,19 @@ UsVkResult usvkMlfgDispatch(
     write_img_desc(&writes[nw++], &imgs[ni++], rs->mlfiSynth, 321u, VK_DESCRIPTOR_TYPE_SAMPLER,        VK_NULL_HANDLE, c->nearestSampler);
 
     vkUpdateDescriptorSets(c->device, nw, writes, 0u, NULL);
+
+    /* Splatting64 pass 1 (previous frame -> phase) */
+    clear_r64_splat_image(cmd, &c->splatted0t05[splatSlot]);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->pipeSplat);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plSplat, 0u, 1u, &rs->splat1, 0u, NULL);
+    vkCmdDispatch(cmd, (c->dilatedMv.width + 7u) / 8u, (c->dilatedMv.height + 7u) / 8u, 1u);
+
+    /* Splatting64 pass 2 (this frame -> phase) */
+    clear_r64_splat_image(cmd, &c->splatted1tX[splatSlot]);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plSplat, 0u, 1u, &rs->splat2, 0u, NULL);
+    vkCmdDispatch(cmd, (c->dilatedMv.width + 7u) / 8u, (c->dilatedMv.height + 7u) / 8u, 1u);
+
+    compute_barrier(cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 
     /* Stage B: ML Optical Flow passes 0..151 */
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, c->plMlfi, 0u, 1u, &rs->mlfiFlow, 0u, NULL);
@@ -1423,42 +1465,12 @@ UsVkResult usvkMlfgDispatch(
         }
     }
 
-    /* Copy current color -> prevFrameColor for next frame */
-    transition_image(cmd, desc->color.image,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    transition_image(cmd, c->prevFrameColor.image,
-        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkImageCopy colorCopy = {
-        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u },
-        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u },
-        .extent = { c->displayWidth, c->displayHeight, 1u }
-    };
-    vkCmdCopyImage(cmd,
-        desc->color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        c->prevFrameColor.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-        1u, &colorCopy);
-
-    transition_image(cmd, c->prevFrameColor.image,
-        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
-        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
-
-    if (desc->color.layout == VK_IMAGE_LAYOUT_GENERAL) {
+    if (desc->color.layout != VK_IMAGE_LAYOUT_GENERAL) {
         transition_image(cmd, desc->color.image,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL);
-    } else {
-        transition_image(cmd, desc->color.image,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-            VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, desc->color.layout);
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+            VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+            VK_IMAGE_LAYOUT_GENERAL, desc->color.layout);
     }
-
     if (desc->output.layout != VK_IMAGE_LAYOUT_GENERAL) {
         transition_image(cmd, desc->output.image,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -1466,7 +1478,6 @@ UsVkResult usvkMlfgDispatch(
             VK_IMAGE_LAYOUT_GENERAL, desc->output.layout);
     }
 
-    c->prepared = false;
     return USVK_OK;
 }
 
@@ -1507,7 +1518,8 @@ void usvkMlfgDestroy(UsVkMlfgContext *c)
         destroy_image(c, &c->splatted1tX[1]);
         destroy_image(c, &c->splatted0t05[0]);
         destroy_image(c, &c->splatted0t05[1]);
-        destroy_image(c, &c->prevFrameColor);
+        destroy_image(c, &c->frameColor[0]);
+        destroy_image(c, &c->frameColor[1]);
         destroy_image(c, &c->defaultDistortion);
         destroy_image(c, &c->defaultHudless);
 

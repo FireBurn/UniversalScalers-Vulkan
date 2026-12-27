@@ -135,6 +135,7 @@ typedef struct FfxFrameInterpolationInternalResourceDescriptions
     FfxCreateResourceDescription    counters;                              ///< The <c><i>FfxCreateResourceDescription</i></c> for allocating the <c><i>counters</i></c> internal resource.
     FfxCreateResourceDescription    opticalFlowMotionVectorFieldX;         ///< The <c><i>FfxCreateResourceDescription</i></c> for allocating the <c><i>opticalFlowMotionVectorFieldX</i></c> internal resource.
     FfxCreateResourceDescription    opticalFlowMotionVectorFieldY;         ///< The <c><i>FfxCreateResourceDescription</i></c> for allocating the <c><i>opticalFlowMotionVectorFieldY</i></c> internal resource.
+    FfxCreateResourceDescription    latestInterpolationSource;             ///< Portable port: this frame's colour, which becomes the previous one on the next frame.
     FfxCreateResourceDescription    previousInterpolationSource;           ///< The <c><i>FfxCreateResourceDescription</i></c> for allocating the <c><i>previousInterpolationSource</i></c> internal resource.
     FfxCreateResourceDescription    inpaintingMask;                        ///< The <c><i>FfxCreateResourceDescription</i></c> for allocating the <c><i>inpaintingMask</i></c> internal resource.
     FfxCreateResourceDescription    disocclusionMask;                      ///< The <c><i>FfxCreateResourceDescription</i></c> for allocating the <c><i>disocclusionMask</i></c> internal resource.
@@ -346,6 +347,8 @@ typedef struct FfxFrameInterpolationDispatchDescription {
     FfxApiResource                         reconstructedPrevDepth;             ///< The reconstructed depth buffer data
 
     FfxApiResource                         distortionField;                    ///< A resource containing distortion offset data used when distortion post effects are enabled.
+
+    float                               interpolationPhase;                 ///< Portable port: where to generate, from 0 (previous frame) to 1 (current frame). Outside that range means halfway. The same frameID may be dispatched several times.
 } FfxFrameInterpolationDispatchDescription;
 
 FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext* context, const FfxFrameInterpolationDispatchDescription* params);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Experimental recovered-graph resource ownership on a borrowed Vulkan device.
 #pragma once
+#include "usvk_capabilities.h"
 #include <vulkan/vulkan.h>
 #include "internal/usvk_backend_common.h"
 #include <cstdint>
@@ -34,6 +35,7 @@ struct XeSSStage {
 class XeSSResources final {
     VkDevice device_;
     VkPhysicalDeviceMemoryProperties memory_{};
+    bool wide_=false;
     std::vector<XeSSBuffer> buffers_;
     std::vector<XeSSImage> images_;
     std::vector<XeSSStage> stages_;
@@ -52,6 +54,8 @@ public:
     XeSSResources(VkPhysicalDevice physicalDevice,VkDevice device):device_(device) {
         if(!physicalDevice || !device) throw std::invalid_argument("XeSS requires a caller-owned device");
         vkGetPhysicalDeviceMemoryProperties(physicalDevice,&memory_);
+        UsVkGpuCapabilities caps;
+        wide_=usvkQueryDeviceCapabilities(physicalDevice,&caps) && caps.needsWideDotProducts;
     }
     XeSSResources(const XeSSResources&)=delete;
     XeSSResources& operator=(const XeSSResources&)=delete;
@@ -109,6 +113,9 @@ public:
         si.codeSize=code.size()*sizeof(uint32_t);si.pCode=code.data();check(vkCreateShaderModule(device_,&si,nullptr,&s.shader));
         VkComputePipelineCreateInfo ci{};ci.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;ci.layout=s.layout;
         ci.stage={VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,nullptr,0,VK_SHADER_STAGE_COMPUTE_BIT,s.shader,"main",nullptr};
+        VkPipelineShaderStageRequiredSubgroupSizeCreateInfo lanes{};
+        lanes.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;lanes.requiredSubgroupSize=32;
+        if(wide_) ci.stage.pNext=&lanes;
         check(vkCreateComputePipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&s.pipeline));
         VkDescriptorPoolCreateInfo dpi{};dpi.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpi.maxSets=1;dpi.poolSizeCount=static_cast<uint32_t>(sizes.size());dpi.pPoolSizes=sizes.data();

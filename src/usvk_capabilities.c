@@ -33,6 +33,19 @@ static bool has_enabled_extension(const VkDeviceCreateInfo *info, const char *na
     return false;
 }
 
+static const char *dlss_nr_missing(const UsVkGpuCapabilities *caps)
+{
+    if (!caps || !caps->supportsFp16)
+        return "Needs FP16 shader compute (shaderFloat16)";
+    if (caps->maxComputeSharedMemorySize < 32768u)
+        return "Needs 32 KB of compute shared memory";
+    if (!caps->supportsSubgroupSizeControl || caps->dlssNrWaveLanes == 0u)
+        return "Needs 32- or 64-lane compute subgroups";
+    if (!caps->supportsWorkgroupMemoryExplicitLayout)
+        return "Needs VK_KHR_workgroup_memory_explicit_layout";
+    return "Needs 8/16-bit storage and the Vulkan memory model";
+}
+
 static void recompute_derived_flags(UsVkGpuCapabilities *caps)
 {
     if (!caps)
@@ -68,13 +81,29 @@ static void recompute_derived_flags(UsVkGpuCapabilities *caps)
 
     caps->supportsXessDp4a = caps->supportsFp16 && caps->supportsInt8 && caps->supportsDot4;
     caps->supportsDlssSwinCoopMat = caps->supportsFp16 && caps->supportsCooperativeMatrix;
-    caps->supportsDlssNrWave32 = caps->supportsFp16;
-    caps->supportsDlssNrCoopMatFp16 = caps->supportsFp16 && caps->supportsCooperativeMatrix &&
-        caps->supports16BitStorageBuffer && caps->supportsVulkanMemoryModel &&
-        caps->supportsVulkanMemoryModelDeviceScope;
-    caps->supportsDlssNrCoopMatFp8 = caps->supportsDlssNrCoopMatFp16 &&
+    caps->supportsDlss4 = caps->supportsFp16 && caps->supportsInt16 && caps->supportsInt64 &&
+        caps->supports16BitStorageBuffer && caps->supportsBufferDeviceAddress &&
+        caps->supportsVulkanMemoryModel && caps->supportsStorageImageWriteWithoutFormat;
+    caps->supportsDlssFrameGen = caps->supportsFp16 && caps->supportsInt16 && caps->supportsInt64 &&
+        caps->supports16BitStorageBuffer && caps->supportsBufferDeviceAddress &&
+        caps->supportsScalarBlockLayout && caps->supportsBufferInt64Atomics &&
+        caps->supportsStorageImageExtendedFormats && caps->supportsStorageImageWriteWithoutFormat;
+    caps->supportsXessFrameGen = caps->supportsInt8 && caps->supportsDot4 && caps->supportsBufferDeviceAddress &&
+        caps->supportsVulkanMemoryModel && caps->supportsStorageImageWriteWithoutFormat;
+    caps->supportsDlssNrWave32 = caps->supportsFp16 && caps->supportsInt16 &&
+        caps->supports16BitStorageBuffer && caps->supports8BitStorageBuffer &&
+        caps->supportsVulkanMemoryModel && caps->supportsSubgroupExtendedTypes &&
+        caps->supportsSubgroupSizeControl && caps->dlssNrWaveLanes != 0u &&
+        caps->supportsWorkgroupMemoryExplicitLayout && caps->maxComputeSharedMemorySize >= 32768u;
+    /* Both index matrix elements by lane, in the order AMD's hardware keeps them. */
+    const bool amdMatrices = caps->vendorId == USVK_VENDOR_AMD && caps->supportsDlssNrWave32 &&
+        caps->dlssNrWaveLanes == 32u && caps->supportsCooperativeMatrix && caps->supportsVulkanMemoryModelDeviceScope;
+    caps->supportsDlssNrCoopMatFp8 = amdMatrices &&
         caps->supportsFloat8 && caps->supportsFloat8CooperativeMatrix &&
         caps->supportsCooperativeMatrixConversions;
+    /* RDNA4 orders FP16 matrices differently from RDNA3. */
+    caps->supportsDlssNrCoopMatFp16 = amdMatrices && !caps->supportsDlssNrCoopMatFp8 &&
+        caps->maxComputeSharedMemorySize >= 65536u;
 }
 
 const char *usvkGetVendorName(uint32_t vendorId)
@@ -116,6 +145,7 @@ bool usvkQueryDeviceCapabilities(
     outCaps->vendorId = props.vendorID;
     outCaps->deviceId = props.deviceID;
     outCaps->apiVersion = props.apiVersion;
+    outCaps->maxComputeSharedMemorySize = props.limits.maxComputeSharedMemorySize;
     snprintf(outCaps->deviceName, sizeof(outCaps->deviceName), "%s", props.deviceName);
     snprintf(outCaps->vendorName, sizeof(outCaps->vendorName), "%s", usvkGetVendorName(props.vendorID));
 
@@ -143,6 +173,7 @@ bool usvkQueryDeviceCapabilities(
     const bool hasFloat8Ext = has_extension_in_list(exts, extCount, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
     const bool hasCoopMat2Ext = has_extension_in_list(exts, extCount, VK_NV_COOPERATIVE_MATRIX_2_EXTENSION_NAME);
     const bool hasImageAtomicInt64Ext = has_extension_in_list(exts, extCount, VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME);
+    const bool hasSharedLayoutExt = has_extension_in_list(exts, extCount, VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
     free(exts);
 
 #if defined(VK_VERSION_1_2)
@@ -167,6 +198,9 @@ bool usvkQueryDeviceCapabilities(
         VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT imgAtomic64Feat = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT
         };
+        VkPhysicalDeviceWorkgroupMemoryExplicitLayoutFeaturesKHR sharedLayoutFeat = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_FEATURES_KHR
+        };
 
         VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
         void **tail = &f2.pNext;
@@ -183,9 +217,14 @@ bool usvkQueryDeviceCapabilities(
         if (hasFloat8Ext)          { *tail = &float8Feat; tail = &float8Feat.pNext; }
         if (hasCoopMat2Ext)        { *tail = &coopMat2Feat; tail = &coopMat2Feat.pNext; }
         if (hasImageAtomicInt64Ext){ *tail = &imgAtomic64Feat; tail = &imgAtomic64Feat.pNext; }
+        if (hasSharedLayoutExt)    { *tail = &sharedLayoutFeat; tail = &sharedLayoutFeat.pNext; }
         (void)tail;
 
         vkGetPhysicalDeviceFeatures2(physicalDevice, &f2);
+        outCaps->supportsWorkgroupMemoryExplicitLayout = sharedLayoutFeat.workgroupMemoryExplicitLayout == VK_TRUE &&
+            sharedLayoutFeat.workgroupMemoryExplicitLayout8BitAccess == VK_TRUE &&
+            sharedLayoutFeat.workgroupMemoryExplicitLayout16BitAccess == VK_TRUE;
+        outCaps->supportsSubgroupExtendedTypes = vk12.shaderSubgroupExtendedTypes == VK_TRUE;
 
         outCaps->supportsFp16 = vk12.shaderFloat16 == VK_TRUE;
         outCaps->supportsInt8 = vk12.shaderInt8 == VK_TRUE;
@@ -199,6 +238,7 @@ bool usvkQueryDeviceCapabilities(
         outCaps->supportsRuntimeDescriptorArray = vk12.runtimeDescriptorArray == VK_TRUE;
         outCaps->supportsUniformBufferStandardLayout = vk12.uniformBufferStandardLayout == VK_TRUE;
         outCaps->supportsScalarBlockLayout = vk12.scalarBlockLayout == VK_TRUE;
+        outCaps->supportsBufferInt64Atomics = vk12.shaderBufferInt64Atomics == VK_TRUE;
         outCaps->supportsComputeDerivatives = hasDerivativesExt &&
             derivFeat.computeDerivativeGroupLinear == VK_TRUE;
         outCaps->supportsCooperativeMatrix = hasCoopMatExt &&
@@ -219,8 +259,12 @@ bool usvkQueryDeviceCapabilities(
             outCaps->supportsSubgroupSizeControl = vk13.subgroupSizeControl == VK_TRUE;
             outCaps->supportsComputeFullSubgroups = vk13.computeFullSubgroups == VK_TRUE;
 
+            VkPhysicalDeviceDriverProperties driver = {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES
+            };
             VkPhysicalDeviceVulkan13Properties props13 = {
-                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES,
+                .pNext = &driver
             };
             VkPhysicalDeviceProperties2 props2 = {
                 .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
@@ -229,6 +273,21 @@ bool usvkQueryDeviceCapabilities(
             vkGetPhysicalDeviceProperties2(physicalDevice, &props2);
             outCaps->minSubgroupSize = props13.minSubgroupSize;
             outCaps->maxSubgroupSize = props13.maxSubgroupSize;
+            /* Mesa 26.3 brought a new compiler for GPUs whose narrowest subgroup is 16 lanes. */
+            outCaps->needsSmallShaders = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ||
+                (props.vendorID == USVK_VENDOR_INTEL && !(driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && props13.minSubgroupSize >= 16u &&
+                  props.driverVersion >= VK_MAKE_VERSION(26, 3, 0)));
+            outCaps->needsWideDotProducts = props.vendorID == USVK_VENDOR_INTEL &&
+                driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && outCaps->supportsSubgroupSizeControl &&
+                props13.minSubgroupSize == 16u && props13.maxSubgroupSize >= 32u &&
+                (props13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+            /* Same rule as nr::arch::compute_wave_lanes. */
+            const bool selectable = (props13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+            if (props13.minSubgroupSize <= 32u && props13.maxSubgroupSize >= 32u &&
+                (selectable || props13.minSubgroupSize == props13.maxSubgroupSize))
+                outCaps->dlssNrWaveLanes = 32u;
+            else if (props13.minSubgroupSize == 64u && props13.maxSubgroupSize == 64u)
+                outCaps->dlssNrWaveLanes = 64u;
         }
 #endif
     }
@@ -270,6 +329,7 @@ bool usvkQueryRequiredDeviceFeatures(
     outFeatures->vk12.bufferDeviceAddress = hw.supportsBufferDeviceAddress ? VK_TRUE : VK_FALSE;
     outFeatures->vk12.runtimeDescriptorArray = hw.supportsRuntimeDescriptorArray ? VK_TRUE : VK_FALSE;
     outFeatures->vk12.uniformBufferStandardLayout = hw.supportsUniformBufferStandardLayout ? VK_TRUE : VK_FALSE;
+    outFeatures->vk12.shaderBufferInt64Atomics = hw.supportsBufferInt64Atomics ? VK_TRUE : VK_FALSE;
     outFeatures->vk12.scalarBlockLayout = hw.supportsScalarBlockLayout ? VK_TRUE : VK_FALSE;
 
     outFeatures->vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
@@ -396,6 +456,7 @@ void usvkIntersectEnabledCapabilities(
             outEffectiveCaps->supportsRuntimeDescriptorArray &= (v12->runtimeDescriptorArray == VK_TRUE);
             outEffectiveCaps->supportsUniformBufferStandardLayout &= (v12->uniformBufferStandardLayout == VK_TRUE);
             outEffectiveCaps->supportsScalarBlockLayout &= (v12->scalarBlockLayout == VK_TRUE);
+            outEffectiveCaps->supportsBufferInt64Atomics &= (v12->shaderBufferInt64Atomics == VK_TRUE);
             break;
         }
 #if defined(VK_VERSION_1_3)
@@ -525,9 +586,13 @@ void usvkProbeInstalledAssets(
     if (outAssets->hasFsr4Fp8)   outAssets->fsr4VariantMask |= (1u << USVK_FSR4_VARIANT_412_FP8);
 
     outAssets->hasXessQuality1 = usvkAssetLoaderFileExists(loader, "xess/xess-quality-1.xessvk");
-    outAssets->hasDlssWeightsK = usvkAssetLoaderFileExists(loader, "dlss_models/dlss_k.bin");
+    outAssets->hasDlssWeightsK = usvkAssetLoaderFileExists(loader, "dlss4_models/k/weights.bin");
+    outAssets->hasDlssWeightsM = usvkAssetLoaderFileExists(loader, "dlss4_models/m/weights.bin");
+    outAssets->hasDlssWeightsL = usvkAssetLoaderFileExists(loader, "dlss4_models/l/weights.bin");
     outAssets->hasNrFullModel = usvkAssetLoaderFileExists(loader, "dlss_models/CC_SILVER_AARDWOLD.bin");
     outAssets->hasNrCompactFp8Model = usvkAssetLoaderFileExists(loader, "dlss_models/CC_SMALL_FP8.bin");
+    outAssets->hasDlssFrameGenAssets = usvkAssetLoaderFileExists(loader, "dlssg_models/lite/weights.bin");
+    outAssets->hasXessFrameGenAssets = usvkAssetLoaderFileExists(loader, "xefg_models/weights.bin");
     outAssets->hasFsr4MlfgAssets =
         usvkAssetLoaderFileExists(loader, "fsr4_mlfg_shaders/mlfg_initializers.bin") &&
         usvkAssetLoaderFileExists(loader, "fsr4_mlfg_shaders/dilate_00.spv") &&
@@ -727,8 +792,21 @@ bool usvkCheckDlssBackendSupport(
         ok = true;
         break;
     case USVK_DLSS_BACKEND_DLSS4_K:
-        if (assets && !assets->hasDlssWeightsK)
-            reason = "Missing dlss_models/dlss_k.bin weights";
+        if (caps && !caps->supportsDlss4)
+            reason = "Needs FP16, 16-bit storage, Int64 and buffer addresses";
+        else if (assets && !assets->hasDlssWeightsK)
+            reason = "Missing dlss4_models/k (convert your nvngx_dlss.dll)";
+        else
+            ok = true;
+        break;
+    case USVK_DLSS_BACKEND_DLSS45_M:
+    case USVK_DLSS_BACKEND_DLSS45_L:
+        if (caps && !caps->supportsDlss4)
+            reason = "Needs FP16, 16-bit storage, Int64 and buffer addresses";
+        else if (assets && !(backend == USVK_DLSS_BACKEND_DLSS45_M ? assets->hasDlssWeightsM : assets->hasDlssWeightsL))
+            reason = backend == USVK_DLSS_BACKEND_DLSS45_M
+                ? "Missing dlss4_models/m (convert your nvngx_dlss.dll)"
+                : "Missing dlss4_models/l (convert your nvngx_dlss.dll)";
         else
             ok = true;
         break;
@@ -755,6 +833,12 @@ UsVkDlssBackend usvkSelectBestDlssBackend(
     if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_DLSS4_K, NULL) &&
         (!assets || assets->hasDlssWeightsK))
         return USVK_DLSS_BACKEND_DLSS4_K;
+    if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_DLSS45_M, NULL) &&
+        assets && assets->hasDlssWeightsM)
+        return USVK_DLSS_BACKEND_DLSS45_M;
+    if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_DLSS45_L, NULL) &&
+        assets && assets->hasDlssWeightsL)
+        return USVK_DLSS_BACKEND_DLSS45_L;
     if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_FSR4_EMULATED, NULL))
         return USVK_DLSS_BACKEND_FSR4_EMULATED;
     if (usvkCheckDlssBackendSupport(caps, assets, USVK_DLSS_BACKEND_XESS_EMULATED, NULL))
@@ -803,27 +887,29 @@ void usvkEvaluateDlssNrOptions(
         set_choice(&outModeAvail[USVK_NR_AUTO],
             caps && caps->supportsDlssNrWave32 && hasFull,
             caps && caps->supportsDlssNrWave32 && hasFull,
-            !caps || !caps->supportsDlssNrWave32 ? "Needs FP16 shader compute" :
+            !caps || !caps->supportsDlssNrWave32 ? dlss_nr_missing(caps) :
             (!hasFull ? "Missing dlss_models/CC_SILVER_AARDWOLD.bin" : ""));
         set_choice(&outModeAvail[USVK_NR_SMALL_FP8],
             caps && caps->supportsDlssNrCoopMatFp8 && hasCompact,
             false,
-            !caps || !caps->supportsDlssNrCoopMatFp8 ? "Needs FP8 Cooperative Matrix (RDNA4/RTX 50)" :
+            !caps || !caps->supportsDlssNrCoopMatFp8 ? "Needs FP8 Cooperative Matrix (RDNA4)" :
             (!hasCompact ? "Missing dlss_models/CC_SMALL_FP8.bin" : ""));
     }
     if (outTierAvail) {
         set_choice(&outTierAvail[USVK_NR_TIER_AUTO], true, true, "");
         set_choice(&outTierAvail[USVK_NR_TIER_WAVE32_SW],
             caps && caps->supportsDlssNrWave32, bestTier == USVK_NR_TIER_WAVE32_SW,
-            caps && caps->supportsDlssNrWave32 ? "" : "Needs shaderFloat16");
+            caps && caps->supportsDlssNrWave32 ? "" : dlss_nr_missing(caps));
         set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP16],
             caps && caps->supportsDlssNrCoopMatFp16, bestTier == USVK_NR_TIER_COOPMAT_FP16,
             caps && caps->supportsDlssNrCoopMatFp16 ? "" :
             caps && caps->vendorId == USVK_VENDOR_AMD && caps->supportsDlssNrCoopMatFp8 ?
-            "RDNA3 matrix layout; use FP8 on RDNA4" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
+            "RDNA3 matrix layout; use FP8 on RDNA4" :
+            caps && caps->vendorId != USVK_VENDOR_AMD ? "Uses AMD's matrix layout" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
         set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP8],
             caps && caps->supportsDlssNrCoopMatFp8, bestTier == USVK_NR_TIER_COOPMAT_FP8,
-            caps && caps->supportsDlssNrCoopMatFp8 ? "" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");
+            caps && caps->supportsDlssNrCoopMatFp8 ? "" :
+            caps && caps->vendorId != USVK_VENDOR_AMD ? "Uses AMD's matrix layout" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");
     }
 }
 
@@ -854,6 +940,9 @@ bool usvkCheckScalerSupport(
     case USVK_SCALER_OFF:
     case USVK_SCALER_SGSR2:
     case USVK_SCALER_NIS:
+    case USVK_SCALER_FSR1:
+    case USVK_SCALER_SGSR1:
+    case USVK_SCALER_ASR:
     case USVK_SCALER_AUTO:
         ok = true;
         break;
@@ -877,7 +966,7 @@ bool usvkCheckScalerSupport(
     case USVK_SCALER_DLSS5:
         if (caps && !caps->supportsDlssNrWave32) {
             ok = false;
-            reason = "Needs FP16 shader compute (shaderFloat16)";
+            reason = dlss_nr_missing(caps);
         } else if (assets && !assets->hasNrFullModel) {
             ok = false;
             reason = "Missing dlss_models/CC_SILVER_AARDWOLD.bin";
@@ -894,23 +983,30 @@ bool usvkCheckScalerSupport(
     return ok;
 }
 
-bool usvkCheckFrameGenSupport(
+bool usvkCheckFrameGenBackendSupport(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkScalerId scaler,
+    UsVkFrameGenBackend backend,
     const char **outMissingReason)
 {
     const char *reason = "";
-    bool ok = false;
 
     if (!caps) {
         reason = "No Vulkan GPU capability data";
-    } else if (scaler == USVK_SCALER_FSR3) {
+    } else if (backend == USVK_FRAMEGEN_BACKEND_FSR3) {
         if (!caps->supportsFsr3)
             reason = "Needs FP16 + Int16 + storage image extended formats";
-        else
-            ok = true;
-    } else if (scaler == USVK_SCALER_FSR4) {
+    } else if (backend == USVK_FRAMEGEN_BACKEND_DLSS) {
+        if (!caps->supportsDlssFrameGen)
+            reason = "Needs FP16, 16-bit storage and 64-bit buffer atomics";
+        else if (assets && !assets->hasDlssFrameGenAssets)
+            reason = "Missing dlssg_models/lite/ assets";
+    } else if (backend == USVK_FRAMEGEN_BACKEND_XESS) {
+        if (!caps->supportsXessFrameGen)
+            reason = "Needs INT8 dot products and writes to images of any format";
+        else if (assets && !assets->hasXessFrameGenAssets)
+            reason = "Missing xefg_models/ assets";
+    } else if (backend == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
         if (!caps->supportsFsr4Fp8)
             reason = "Needs RDNA4 FP8 CoopMat + CoopMat2 + VariablePointers";
         else if (!caps->supportsInt64 || !caps->supportsShaderImageInt64Atomics)
@@ -922,15 +1018,56 @@ bool usvkCheckFrameGenSupport(
             reason = "GPU does not support FSR 4.0.2 ML Frame Generation";
         else if (assets && !assets->hasFsr4MlfgAssets)
             reason = "Missing fsr4_mlfg_shaders/ assets";
-        else
-            ok = true;
     } else {
-        reason = "Frame generation not supported for this scaler";
+        reason = "Unknown frame generation backend";
     }
 
     if (outMissingReason)
         *outMissingReason = reason;
-    return ok;
+    return reason[0] == '\0';
+}
+
+bool usvkCheckFrameGenSupport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    const char **outMissingReason)
+{
+    if (scaler == USVK_SCALER_FSR3)
+        return usvkCheckFrameGenBackendSupport(caps, assets, USVK_FRAMEGEN_BACKEND_FSR3, outMissingReason);
+    if (scaler == USVK_SCALER_FSR4)
+        return usvkCheckFrameGenBackendSupport(caps, assets, USVK_FRAMEGEN_BACKEND_FSR4_ML, outMissingReason);
+    if (scaler == USVK_SCALER_XESS)
+        return usvkCheckFrameGenBackendSupport(caps, assets, USVK_FRAMEGEN_BACKEND_XESS, outMissingReason);
+    if (scaler == USVK_SCALER_DLSS)
+        return usvkCheckFrameGenBackendSupport(caps, assets, USVK_FRAMEGEN_BACKEND_DLSS, outMissingReason);
+    if (outMissingReason)
+        *outMissingReason = caps ? "Frame generation not supported for this scaler" : "No Vulkan GPU capability data";
+    return false;
+}
+
+bool usvkSelectFrameGenBackend(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    UsVkFrameGenChoice choice,
+    UsVkFrameGenBackend *outBackend,
+    const char **outMissingReason)
+{
+    UsVkFrameGenBackend backend = USVK_FRAMEGEN_BACKEND_FSR3;
+    if (choice > USVK_FRAMEGEN_CHOICE_AUTO && choice < USVK_FRAMEGEN_CHOICE_COUNT) {
+        backend = (UsVkFrameGenBackend)(choice - 1);
+    } else {
+        const UsVkFrameGenBackend preferred = scaler == USVK_SCALER_FSR4 ? USVK_FRAMEGEN_BACKEND_FSR4_ML
+            : scaler == USVK_SCALER_DLSS || scaler == USVK_SCALER_DLSS5 ? USVK_FRAMEGEN_BACKEND_DLSS
+            : scaler == USVK_SCALER_XESS ? USVK_FRAMEGEN_BACKEND_XESS
+            : USVK_FRAMEGEN_BACKEND_FSR3;
+        if (usvkCheckFrameGenBackendSupport(caps, assets, preferred, NULL))
+            backend = preferred;
+    }
+    if (outBackend)
+        *outBackend = backend;
+    return usvkCheckFrameGenBackendSupport(caps, assets, backend, outMissingReason);
 }
 
 void usvkEvaluateScalers(

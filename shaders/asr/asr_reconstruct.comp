@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Reconstructs the previous depth and dilates depth and motion. Arm runs this as a fragment shader; here each output is a storage image.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define FSR2_BIND_SRV_INPUT_MOTION_VECTORS 0
+#define FSR2_BIND_SRV_INPUT_DEPTH 1
+#define FSR2_BIND_SRV_INPUT_COLOR 2
+#define FSR2_BIND_SRV_INPUT_EXPOSURE 3
+#define FSR2_BIND_UAV_RECONSTRUCTED_PREV_NEAREST_DEPTH 4
+#define FSR2_BIND_CB_FSR2 0
+#include "asr_common.glsl"
+#include "fsr2/ffxm_fsr2_common.h"
+#include "fsr2/ffxm_fsr2_sample.h"
+#include "fsr2/ffxm_fsr2_reconstruct_dilated_velocity_and_previous_depth.h"
+layout (set = 1, binding = 5, r32f) writeonly uniform image2D outDepth;
+layout (set = 1, binding = 6, rg16f) writeonly uniform image2D outMotion;
+layout (set = 1, binding = 7, r16f) writeonly uniform image2D outLuma;
+layout (local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    const ivec2 position = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(position, RenderSize())))
+        return;
+    const ReconstructPrevDepthOutputs result = ReconstructAndDilate(position);
+    imageStore(outDepth, position, vec4(result.fDepth));
+    imageStore(outMotion, position, vec4(result.fMotionVector, 0.0, 0.0));
+    imageStore(outLuma, position, vec4(result.fLuma));
+}

@@ -109,5 +109,30 @@ int main(void)
     assets.hasNrFullModel = true;
     CHECK(usvkCheckScalerSupport(&rdna4, &assets, USVK_SCALER_DLSS5, &dlss5Reason));
 
+    /* DLSS 5 on a card like an RTX: 48 KB of shared memory, and matrices whose layout is not AMD's. */
+    UsVkGpuCapabilities rtx = make_base_caps(true, true, true, true, true), derived;
+    rtx.vendorId = USVK_VENDOR_NVIDIA;
+    rtx.supportsInt16 = rtx.supports8BitStorageBuffer = rtx.supportsSubgroupExtendedTypes = true;
+    rtx.supportsSubgroupSizeControl = rtx.supportsWorkgroupMemoryExplicitLayout = true;
+    rtx.dlssNrWaveLanes = 32u;
+    rtx.maxComputeSharedMemorySize = 49152u;
+    usvkIntersectEnabledCapabilities(&rtx, NULL, &derived);
+    CHECK(derived.supportsDlssNrWave32 && !derived.supportsDlssNrCoopMatFp16 && !derived.supportsDlssNrCoopMatFp8);
+    CHECK(usvkSelectBestNrTier(&derived, NULL) == USVK_NR_TIER_WAVE32_SW);
+    /* The same card from AMD: FP16 matrices, unless it has FP8 ones, which means RDNA4's layout. */
+    rtx.vendorId = USVK_VENDOR_AMD;
+    rtx.maxComputeSharedMemorySize = 65536u;
+    rtx.supportsCooperativeMatrix = rtx.supportsVulkanMemoryModelDeviceScope = true;
+    rtx.supportsFloat8 = rtx.supportsFloat8CooperativeMatrix = rtx.supportsCooperativeMatrixConversions = true;
+    usvkIntersectEnabledCapabilities(&rtx, NULL, &derived);
+    CHECK(derived.supportsDlssNrCoopMatFp8 && !derived.supportsDlssNrCoopMatFp16);
+    rtx.supportsCooperativeMatrixConversions = false;
+    usvkIntersectEnabledCapabilities(&rtx, NULL, &derived);
+    CHECK(!derived.supportsDlssNrCoopMatFp8 && derived.supportsDlssNrCoopMatFp16);
+    rtx.vendorId = USVK_VENDOR_NVIDIA;
+    rtx.maxComputeSharedMemorySize = 16384u;
+    usvkIntersectEnabledCapabilities(&rtx, NULL, &derived);
+    CHECK(!derived.supportsDlssNrWave32);
+
     return failures == 0 ? 0 : 1;
 }

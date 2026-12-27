@@ -1,0 +1,26 @@
+/*
+ * Copyright (C) 2026 Q2RTX contributors
+ * SPDX-License-Identifier: MIT
+ *
+ * DLSS Frame Generation works on display-encoded colour. Converts linear light
+ * to that encoding before it and back afterwards.
+ */
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1) writeonly uniform image2D target;
+layout(push_constant) uniform Constants { uint mode; float peak; } c; /* 0 encode, 1 decode, 2 copy */
+
+vec3 encode(vec3 x) { return mix(x * 12.92, 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, greaterThan(x, vec3(0.0031308))); }
+vec3 decode(vec3 x) { return mix(x / 12.92, pow(max((x + 0.055) / 1.055, vec3(0.0)), vec3(2.4)), greaterThan(x, vec3(0.04045))); }
+
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, imageSize(target))))
+        return;
+    vec3 x = texelFetch(source, p, 0).rgb;
+    if (c.mode != 2u)
+        x = c.mode == 1u ? decode(clamp(x, 0.0, 1.0)) * c.peak : encode(clamp(x / c.peak, 0.0, 1.0));
+    imageStore(target, p, vec4(x, 1.0));
+}

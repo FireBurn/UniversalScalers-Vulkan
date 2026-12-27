@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: MIT
  *
  * Unified Vulkan super-resolution upscaler API owning FSR 3.1.6, FSR 4.1.2,
- * XeSS 2.0.2 (DP4a U-Net & spatial), DLSS 4.5 (Swin/DFN & cross-vendor),
+ * XeSS 2.0.2 (DP4a U-Net & spatial), DLSS 4 (model K),
  * Qualcomm SGSR2, and NVIDIA Image Scaling v1.0.3 behind one lifecycle.
  */
 
@@ -50,7 +50,7 @@ typedef struct UsVkUpscalerCreateInfo {
     bool useReactiveMask;
     uint32_t frameSlots;
 
-    /* Optional VFS/disk asset loader for FSR 4.1.2, XeSS U-Net, and DLSS K weights. */
+    /* Optional VFS/disk asset loader for FSR 4.1.2, XeSS U-Net, and the DLSS 4 model. */
     const UsVkAssetLoader *assetLoader;
     /* Optional pre-queried effective capabilities; NULL auto-probes physicalDevice. */
     const UsVkGpuCapabilities *capabilities;

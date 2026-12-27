@@ -64,37 +64,46 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
     enum { kAllTemporalOptions =
         (1u << USVK_OPTION_QUALITY) |
         (1u << USVK_OPTION_SHARPNESS) };
+    enum { kFrameGenOptions =
+        (1u << USVK_OPTION_FRAME_GEN) |
+        (1u << USVK_OPTION_FRAME_GEN_BACKEND) |
+        (1u << USVK_OPTION_FRAME_GEN_MULTIPLIER) |
+        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS) };
     enum { kAutoOptions =
         kAllTemporalOptions |
+        kFrameGenOptions |
         (1u << USVK_OPTION_REACTIVE_MASK) };
     enum { kFsr3Options =
         kAllTemporalOptions |
-        (1u << USVK_OPTION_REACTIVE_MASK) |
-        (1u << USVK_OPTION_FRAME_GEN) |
-        (1u << USVK_OPTION_FRAME_GEN_MULTIPLIER) |
-        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS) };
+        kFrameGenOptions |
+        (1u << USVK_OPTION_REACTIVE_MASK) };
     enum { kFsr4Options =
         kAllTemporalOptions |
+        kFrameGenOptions |
         (1u << USVK_OPTION_FSR4_VARIANT) |
-        (1u << USVK_OPTION_REACTIVE_MASK) |
-        (1u << USVK_OPTION_FRAME_GEN) |
-        (1u << USVK_OPTION_FRAME_GEN_MIN_FPS) };
+        (1u << USVK_OPTION_REACTIVE_MASK) };
     enum { kXessOptions =
         kAllTemporalOptions |
+        kFrameGenOptions |
         (1u << USVK_OPTION_XESS_VARIANT) };
     enum { kDlssOptions =
         kAllTemporalOptions |
+        kFrameGenOptions |
         (1u << USVK_OPTION_DLSS_BACKEND) |
         (1u << USVK_OPTION_DLSS_PRESET) };
     enum { kDlss5Options =
+        kFrameGenOptions |
         (1u << USVK_OPTION_DLSS5_SCALE) |
         (1u << USVK_OPTION_DLSS5_INTENSITY) |
         (1u << USVK_OPTION_DLSS5_STYLE) |
         (1u << USVK_OPTION_DLSS5_TEMPORAL) |
         (1u << USVK_OPTION_DLSS5_TIER) };
+    enum { kSgsr2Options =
+        kAllTemporalOptions |
+        kFrameGenOptions };
     enum { kSpatialOptions =
-        (1u << USVK_OPTION_QUALITY) |
-        (1u << USVK_OPTION_SHARPNESS) };
+        kAllTemporalOptions |
+        kFrameGenOptions };
 
     static const UsVkScalerDescriptor kDescs[USVK_SCALER_COUNT] = {
         {
@@ -130,8 +139,8 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
             kXessOptions
         },
         {
-            USVK_SCALER_DLSS, "dlss", "NVIDIA DLSS 4.5 (Cross-Vendor Vulkan)", "DLSS 4.5", "NVIDIA",
-            "Cross-vendor Swin Transformer / DFN neural reconstruction or hardware-emulated DLSS pipeline.",
+            USVK_SCALER_DLSS, "dlss", "NVIDIA DLSS 4 / 4.5 (Any GPU)", "DLSS 4", "NVIDIA",
+            "Models K, L and M converted from your own nvngx_dlss.dll. Without them, another scaler stands in.",
             USVK_FAMILY_TEMPORAL_AI,
             USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
@@ -152,7 +161,7 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
             USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
                 USVK_SCALER_FLAG_CUSTOM_SCALE,
-            kSpatialOptions
+            kSgsr2Options
         },
         {
             USVK_SCALER_NIS, "nis", "NVIDIA Image Scaling v1.0.3 (Spatial)", "NIS 1.0.3", "NVIDIA",
@@ -169,6 +178,29 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
                 USVK_SCALER_FLAG_REACTIVE_MASK | USVK_SCALER_FLAG_CUSTOM_SCALE,
             kAutoOptions
+        },
+        {
+            USVK_SCALER_FSR1, "fsr1", "AMD FSR 1 (Spatial)", "FSR 1", "AMD",
+            "Single-frame edge-aware upscaling with RCAS sharpening. Runs on anything.",
+            USVK_FAMILY_SPATIAL,
+            USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kSpatialOptions
+        },
+        {
+            USVK_SCALER_SGSR1, "sgsr1", "Qualcomm SGSR 1 (Spatial)", "SGSR 1", "Qualcomm",
+            "The lightest option: one pass over a single frame, made for phones.",
+            USVK_FAMILY_SPATIAL,
+            USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kSpatialOptions
+        },
+        {
+            USVK_SCALER_ASR, "asr", "Arm ASR 25.06 (Temporal)", "Arm ASR", "Arm",
+            "Arm Accuracy Super Resolution, based on FSR 2. Needs no special GPU features.",
+            USVK_FAMILY_TEMPORAL_SPATIAL,
+            USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
+                USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
+                USVK_SCALER_FLAG_REACTIVE_MASK | USVK_SCALER_FLAG_CUSTOM_SCALE,
+            kFsr3Options
         }
     };
 
@@ -201,21 +233,30 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
     };
     static const UsVkChoiceItem kDlssBackends[] = {
         { "Auto (Best Available)", USVK_DLSS_BACKEND_AUTO, "auto" },
-        { "DLSS 4 Transformer K", USVK_DLSS_BACKEND_DLSS4_K, "dlss4_k" },
-        { "FSR 4.1.2 Emulated", USVK_DLSS_BACKEND_FSR4_EMULATED, "fsr4_emu" },
-        { "XeSS DP4a Emulated", USVK_DLSS_BACKEND_XESS_EMULATED, "xess_emu" },
-        { "FSR 3.1.6 Emulated", USVK_DLSS_BACKEND_FSR3_EMULATED, "fsr3_emu" },
-        { "Swin + DFN Spatial", USVK_DLSS_BACKEND_SWIN_DFN, "swin_dfn" }
+        { "DLSS 4 (Model K)", USVK_DLSS_BACKEND_DLSS4_K, "dlss4_k" },
+        { "DLSS 4.5 (Model M)", USVK_DLSS_BACKEND_DLSS45_M, "dlss45_m" },
+        { "DLSS 4.5 (Model L)", USVK_DLSS_BACKEND_DLSS45_L, "dlss45_l" },
+        { "FSR 4 Stand-in", USVK_DLSS_BACKEND_FSR4_EMULATED, "fsr4_emu" },
+        { "XeSS Stand-in", USVK_DLSS_BACKEND_XESS_EMULATED, "xess_emu" },
+        { "FSR 3 Stand-in", USVK_DLSS_BACKEND_FSR3_EMULATED, "fsr3_emu" },
+        { "Spatial (Not DLSS)", USVK_DLSS_BACKEND_SWIN_DFN, "swin_dfn" }
     };
     static const UsVkChoiceItem kDlssPresets[] = {
         { "Auto", USVK_DLSS_PRESET_AUTO, "auto" },
-        { "CNN Balanced", USVK_DLSS_PRESET_CNN_BALANCED, "cnn_balanced" },
-        { "Transformer K", USVK_DLSS_PRESET_TRANSFORMER_K, "transformer_k" },
-        { "Transformer Sharp", USVK_DLSS_PRESET_TRANSFORMER_SHARP, "transformer_sharp" }
+        { "Balanced", USVK_DLSS_PRESET_CNN_BALANCED, "cnn_balanced" },
+        { "Detailed", USVK_DLSS_PRESET_TRANSFORMER_K, "transformer_k" },
+        { "Sharp", USVK_DLSS_PRESET_TRANSFORMER_SHARP, "transformer_sharp" }
     };
     static const UsVkChoiceItem kBoolChoices[] = {
         { "Off", 0, "off" },
         { "On", 1, "on" }
+    };
+    static const UsVkChoiceItem kFgBackends[] = {
+        { "Auto (Match The Model)", USVK_FRAMEGEN_CHOICE_AUTO, "auto" },
+        { "FSR 3.1.6 (Any GPU)", USVK_FRAMEGEN_CHOICE_FSR3, "fsr3" },
+        { "FSR 4.0.2 ML (RDNA4)", USVK_FRAMEGEN_CHOICE_FSR4_ML, "fsr4" },
+        { "DLSS (Any GPU)", USVK_FRAMEGEN_CHOICE_DLSS, "dlss" },
+        { "XeSS (Any GPU)", USVK_FRAMEGEN_CHOICE_XESS, "xess" }
     };
     static const UsVkChoiceItem kFgMultipliers[] = {
         { "2x (1 gen)", 2, "2" },
@@ -232,8 +273,8 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
     static const UsVkChoiceItem kDlss5Tiers[] = {
         { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
         { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
-        { "CoopMat FP16 (RDNA3 / RTX / Arc)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
-        { "CoopMat FP8 (RDNA4 / RTX 50)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
+        { "CoopMat FP16 (RDNA3)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
+        { "CoopMat FP8 (RDNA4)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
     };
 
     static const UsVkOptionDescriptor kOptions[USVK_OPTION_COUNT] = {
@@ -265,14 +306,14 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         },
         {
             USVK_OPTION_DLSS_BACKEND, "dlss_backend", "DLSS backend",
-            "Select DLSS reconstruction or cross-vendor backend emulation.",
+            "The real DLSS 4 network, or another scaler standing in for it.",
             USVK_OPTION_TYPE_ENUM, (float)USVK_DLSS_BACKEND_AUTO, 0.0f,
             (float)(USVK_DLSS_BACKEND_COUNT - 1), 1.0f, kDlssBackends,
             sizeof(kDlssBackends) / sizeof(kDlssBackends[0])
         },
         {
             USVK_OPTION_DLSS_PRESET, "dlss_preset", "DLSS preset",
-            "Transformer / CNN quality preset for DLSS.",
+            "Filter preset for the Spatial backend; DLSS 4 itself ignores it.",
             USVK_OPTION_TYPE_ENUM, (float)USVK_DLSS_PRESET_AUTO, 0.0f,
             (float)(USVK_DLSS_PRESET_COUNT - 1), 1.0f, kDlssPresets,
             sizeof(kDlssPresets) / sizeof(kDlssPresets[0])
@@ -284,12 +325,12 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         },
         {
             USVK_OPTION_FRAME_GEN, "frame_gen", "frame generation",
-            "Enable scaler-native frame generation (FSR 3.1.6 analytical or FSR 4.0.2 ML on RDNA4).",
+            "Show generated frames between the rendered ones.",
             USVK_OPTION_TYPE_BOOL, 0.0f, 0.0f, 1.0f, 1.0f, kBoolChoices, 2u
         },
         {
             USVK_OPTION_FRAME_GEN_MULTIPLIER, "frame_gen_multiplier", "multi-frame multiplier",
-            "Analytical frame interpolation multiplier (2x up to 6x cadence).",
+            "Frames shown per rendered frame. Every method goes up to 6x.",
             USVK_OPTION_TYPE_ENUM, 2.0f, 2.0f, 6.0f, 1.0f, kFgMultipliers,
             sizeof(kFgMultipliers) / sizeof(kFgMultipliers[0])
         },
@@ -326,6 +367,13 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
             USVK_OPTION_TYPE_ENUM, (float)USVK_NR_TIER_AUTO, 0.0f,
             (float)(USVK_NR_TIER_COUNT - 1), 1.0f, kDlss5Tiers,
             sizeof(kDlss5Tiers) / sizeof(kDlss5Tiers[0])
+        },
+        {
+            USVK_OPTION_FRAME_GEN_BACKEND, "frame_gen_backend", "frame gen method",
+            "Which frame generator to use. DLSS and XeSS need files converted from your own nvngx_dlssg.dll or libxess_fg.dll.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_FRAMEGEN_CHOICE_AUTO, 0.0f,
+            (float)(USVK_FRAMEGEN_CHOICE_COUNT - 1), 1.0f, kFgBackends,
+            sizeof(kFgBackends) / sizeof(kFgBackends[0])
         }
     };
 
@@ -374,6 +422,12 @@ UsVkScalerId usvkScalerGetIdByKey(const char *str)
         return USVK_SCALER_SGSR2;
     if (str_case_eq(str, "nvidia_nis"))
         return USVK_SCALER_NIS;
+    if (str_case_eq(str, "amd_fsr1"))
+        return USVK_SCALER_FSR1;
+    if (str_case_eq(str, "qualcomm_sgsr1"))
+        return USVK_SCALER_SGSR1;
+    if (str_case_eq(str, "arm_asr"))
+        return USVK_SCALER_ASR;
     if (str_case_eq(str, "unified"))
         return USVK_SCALER_AUTO;
 
@@ -518,8 +572,8 @@ const UsVkOptionDescriptor *usvkNrOptionGetDescriptor(UsVkNrOptionId id)
     static const UsVkChoiceItem kTiers[] = {
         { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
         { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
-        { "CoopMat FP16 (RDNA3 / RTX / Arc)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
-        { "CoopMat FP8 (RDNA4 / RTX 50)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
+        { "CoopMat FP16 (RDNA3)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
+        { "CoopMat FP8 (RDNA4)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
     };
 
     static const UsVkOptionDescriptor kOptions[USVK_NR_OPTION_COUNT] = {

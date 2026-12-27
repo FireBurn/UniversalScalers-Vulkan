@@ -156,7 +156,7 @@ static void run_cpu_checks(void)
     CHECK(usvkUpscalerGetExactRenderExtent(USVK_SCALER_XESS, USVK_QUALITY_QUALITY, 0.0f, (UsVkExtent2D){1920u, 1080u}, &r));
     CHECK(r.width == 1130u && r.height == 636u);
     CHECK(usvkUpscalerGetExactRenderExtent(USVK_SCALER_XESS, USVK_QUALITY_QUALITY, 0.0f, (UsVkExtent2D){1280u, 720u}, &r));
-    CHECK(r.width == 753u && r.height == 424u);
+    CHECK(r.width == 754u && r.height == 424u);
     CHECK(usvkUpscalerGetExactRenderExtent(USVK_SCALER_FSR4, USVK_QUALITY_QUALITY, 0.0f, (UsVkExtent2D){1920u, 1080u}, &r));
     CHECK(r.width == 1280u && r.height == 720u);
 
@@ -600,6 +600,15 @@ int main(void)
                     128u, 72u, 192u, 108u, &mp);
     test_scaler_gpu("NIS v1.0.3", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
                     USVK_SCALER_NIS, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_AUTO, USVK_DLSS_BACKEND_AUTO,
+                    128u, 72u, 192u, 108u, &mp);
+    test_scaler_gpu("FSR 1", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
+                    USVK_SCALER_FSR1, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_AUTO, USVK_DLSS_BACKEND_AUTO,
+                    128u, 72u, 192u, 108u, &mp);
+    test_scaler_gpu("SGSR 1", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
+                    USVK_SCALER_SGSR1, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_AUTO, USVK_DLSS_BACKEND_AUTO,
+                    128u, 72u, 192u, 108u, &mp);
+    test_scaler_gpu("Arm ASR", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
+                    USVK_SCALER_ASR, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_AUTO, USVK_DLSS_BACKEND_AUTO,
                     128u, 72u, 192u, 108u, &mp);
 
     if (loaderPtr) {

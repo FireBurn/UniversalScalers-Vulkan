@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Shrinks the luminance down for exposure and lighting changes.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define FSR2_BIND_SRV_INPUT_COLOR 0
+#define FSR2_BIND_UAV_SPD_GLOBAL_ATOMIC 1
+#define FSR2_BIND_UAV_EXPOSURE_MIP_LUMA_CHANGE 2
+#define FSR2_BIND_UAV_EXPOSURE_MIP_5 3
+#define FSR2_BIND_UAV_AUTO_EXPOSURE 4
+#define FSR2_BIND_CB_FSR2 0
+#define FSR2_BIND_CB_SPD 1
+// Every reduction step then waits at a workgroup barrier.
+#define FFXM_SPD_NO_WAVE_OPERATIONS 1
+#include "asr_common.glsl"
+#include "fsr2/ffxm_fsr2_common.h"
+#include "fsr2/ffxm_fsr2_compute_luminance_pyramid.h"
+
+layout (local_size_x = 256) in;
+
+void main()
+{
+    ComputeAutoExposure(gl_WorkGroupID.xyz, gl_LocalInvocationIndex);
+}

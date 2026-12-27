@@ -31,8 +31,8 @@ pub use catalog::{
 };
 pub use error::{Error, Result};
 pub use framegen::{
-    FrameGenBackend, FrameGenCamera, FrameGenColor, FrameGenConfig, FrameGenDispatch,
-    FrameGenImage, FrameGenPrepare, FrameGenTransfer, FrameGenerator,
+    FrameGenBackend, FrameGenCamera, FrameGenChoice, FrameGenColor, FrameGenConfig,
+    FrameGenDispatch, FrameGenImage, FrameGenPrepare, FrameGenTransfer, FrameGenerator,
 };
 pub use image::Image;
 #[cfg(feature = "neural-render")]

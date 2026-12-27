@@ -1,0 +1,67 @@
+#version 460
+// DLSS 4.5 models L and M: turns the network's last values into what the
+// reconstruction reads: gates, history weights, filter shapes and the
+// network's memory for the next frame.
+// SPDX-License-Identifier: MIT
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const bool BLENDS_MEMORY = true; // M; L starts afresh each frame
+
+layout(binding = 0) uniform sampler2D motionNearest;
+layout(binding = 1) uniform sampler2D memoryBefore;
+layout(binding = 2, rgba8_snorm) writeonly uniform image2D memory;
+layout(binding = 3, rgba8) writeonly uniform image2D gates;
+layout(binding = 4, rgba8) writeonly uniform image2D weights;
+layout(binding = 5, rgba16f) writeonly uniform image2D covariance;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source { f16vec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Arguments {
+    Source source;
+    ivec2 grid;
+    ivec2 render;
+    vec2 reconstruction;
+    vec2 jitter;
+    vec2 jitterBefore;
+    float covarianceScale;
+    float correlationScale;
+    uint reset;
+};
+layout(push_constant) uniform Constants { Arguments arguments; };
+
+vec4 sigmoid(vec4 v) { return 1.0 / (1.0 + exp(-clamp(v, vec4(-20.0), vec4(20.0)))); }
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, arguments.render)))
+        return;
+    const uint from = uint(pixel.y * arguments.grid.x + pixel.x) * 9u;
+    vec2 v[9];
+    [[unroll]] for (uint n = 0u; n < 9u; ++n)
+        v[n] = vec2(arguments.source.v[from + n]);
+
+    imageStore(gates, pixel, vec4(sigmoid(vec4(v[0], v[1].x, 0.0)).xyz, 0.0));
+    const vec3 m = vec3(v[1].y, v[2]);
+    const vec3 e = exp(m - max(m.x, max(m.y, m.z)));
+    imageStore(weights, pixel, vec4(e / (e.x + e.y + e.z), 0.0));
+    const vec2 spread = arguments.covarianceScale * sigmoid(vec4(v[3], 0.0, 0.0)).xy;
+    const float correlation = tanh(clamp(v[4].x * arguments.correlationScale, -10.0, 10.0));
+    imageStore(covariance, pixel, vec4(spread * spread, spread.x * spread.y * correlation, 0.0));
+
+    vec4 next = tanh(clamp(vec4(v[4].y, v[5], v[6].x), vec4(-10.0), vec4(10.0)));
+    if (BLENDS_MEMORY) {
+        const vec4 gate = 0.5 + 0.5 * tanh(clamp(0.5 * vec4(v[6].y, v[7], v[8].x), vec4(-10.0), vec4(10.0)));
+        const vec2 size = vec2(arguments.render);
+        const vec2 at = (vec2(pixel) + 0.5 - arguments.jitter) * arguments.reconstruction / size +
+            texelFetch(motionNearest, pixel, 0).xy;
+        vec4 before = vec4(0.0);
+        if (arguments.reset == 0u && all(greaterThanEqual(at, vec2(0.0))) &&
+            all(lessThanEqual(at, arguments.reconstruction)))
+            before = textureLod(memoryBefore, at / arguments.reconstruction + arguments.jitterBefore / size, 0.0);
+        next = mix(before, next, gate);
+    }
+    imageStore(memory, pixel, next);
+}

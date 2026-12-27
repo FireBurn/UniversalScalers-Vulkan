@@ -1,0 +1,404 @@
+#version 460
+// DLSS 4.5 models L and M: layer45.comp on cooperative matrices. A subgroup of
+// 32 holds one window of 4x4 tokens, a workgroup the same 2x2 windows.
+// SPDX-License-Identifier: MIT
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_control_flow_attributes : require
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+layout(local_size_x = 128) in;
+
+const uint KIND_ENCODER = 0u;
+const uint KIND_MIDDLE = 1u;
+const uint KIND_DECODER = 2u;
+const uint KIND_FIRST = 3u; // encoder reading the pixels' features (L)
+const uint KIND_LAST = 4u;  // decoder writing the output head's values (L)
+layout(constant_id = 0) const uint KIND = KIND_ENCODER;
+layout(constant_id = 1) const uint CHANNELS = 64u;
+layout(constant_id = 2) const uint HEADS = 2u;
+layout(constant_id = 3) const uint OTHER = 96u; // merged or low-resolution channels
+
+const bool MERGES = KIND == KIND_ENCODER || KIND == KIND_FIRST;
+const bool EXPANDS = KIND == KIND_DECODER || KIND == KIND_LAST;
+const uint C2 = CHANNELS / 2u;
+const uint BLOCKS = CHANNELS / 16u;
+const uint OTHER_BLOCKS = EXPANDS ? OTHER / 16u : 1u;
+const uint HEAD_VALUES = 18u;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Weights { f16vec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Target { uint v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Arguments {
+    Source source;
+    Source skip;
+    Target target;
+    Target second;
+    Weights weights;
+    ivec2 size;
+    ivec2 shift;
+};
+layout(push_constant) uniform Constants { Arguments arguments; };
+
+const uint OUTER_WORDS = KIND == KIND_FIRST ? 32u * 16u + 16u + 32u * 16u + 16u
+    : EXPANDS ? 4u * (OTHER + 1u) * C2 : 0u;
+const uint HEAD_WORDS = CHANNELS * 48u + 128u;
+const uint ATTENTION = OUTER_WORDS + C2;
+const uint MLP = ATTENTION + HEADS * HEAD_WORDS + C2;
+const uint CHUNK_WORDS = CHANNELS * 32u + 16u;
+const uint TAIL = MLP + 2u * C2 + CHANNELS / 8u * CHUNK_WORDS;
+
+#define OPERAND_A coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>
+#define OPERAND_B coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>
+#define SUM coopmat<float16_t, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>
+const int ROWS = gl_CooperativeMatrixLayoutRowMajor;
+const int COLUMNS = gl_CooperativeMatrixLayoutColumnMajor;
+
+shared f16vec2 tokens[64u * (EXPANDS && OTHER > CHANNELS ? OTHER : CHANNELS) / 2u]; // a row of channels per token
+shared f16vec2 slices[4u * 512u];    // per window: two sets of 16 rows of 32
+
+void subgroupSync()
+{
+    subgroupMemoryBarrierShared();
+    subgroupBarrier();
+}
+
+Weights at(uint word) { return Weights(uint64_t(arguments.weights) + uint64_t(word) * 4ul); }
+
+ivec2 mirrored(ivec2 v, ivec2 n)
+{
+    v = abs(v);
+    return min(v, 2 * n - 2 - v);
+}
+
+uint wordIndex(ivec2 position, ivec2 size, uint word)
+{
+    return ((word >> 3u) * uint(size.x * size.y) + uint(position.y * size.x + position.x)) * 8u + (word & 7u);
+}
+
+float16_t total(f16vec2 v) { return v.x + v.y; }
+
+f16vec2 decode(uint pair)
+{
+    return unpackFloat2x16(((pair & 0x007F007Fu) << 7u) | ((pair & 0x00800080u) << 8u)) * 256.0hf;
+}
+
+uint encode(f16vec2 v)
+{
+    const uint bits = packFloat2x16(clamp(v * 0.00390625hf, f16vec2(-1.75hf), f16vec2(1.75hf)));
+    const uint magnitude = bits & 0x7FFF7FFFu;
+    return ((magnitude + 0x003F003Fu + ((magnitude >> 7u) & 0x00010001u)) >> 7u & 0x007F007Fu) |
+        ((bits >> 8u) & 0x00800080u);
+}
+
+f16vec2 activation(f16vec2 x)
+{
+    const f16vec2 c = clamp(x, f16vec2(-2.0hf), f16vec2(2.0hf));
+    return x * (0.5hf + c * (0.41216981hf - 0.08108133hf * abs(c)));
+}
+
+// The exponential: the curve below, shifted into the exponent of a binary16.
+f16vec2 attentionScore(f16vec2 s)
+{
+    const f16vec2 t = clamp(s * 0.01718710hf, f16vec2(-0.55615234hf), f16vec2(0.55615234hf));
+    const f16vec2 p = fma(t, fma(t, -t, f16vec2(0.92730713hf)), f16vec2(1.375hf));
+    return unpackFloat2x16((packFloat2x16(p) & 0x03FF03FFu) << 5u);
+}
+
+// Which of L's last channels hold gates (3), mix (3), covariance (3) and feature (4).
+const uint HEAD_CHANNELS[HEAD_VALUES] = uint[](0u, 1u, 12u, 13u, 16u, 17u, 20u, 21u, 24u, 4u, 5u, 8u, 9u, 0u, 0u, 0u, 0u, 0u);
+
+float16_t channel(uint row, uint n)
+{
+    const f16vec2 v = tokens[row + ((n & ~3u) | ((n & 1u) << 1u) | ((n >> 1u) & 1u)) / 2u];
+    return (n & 2u) == 0u ? v.x : v.y;
+}
+
+void main()
+{
+    const ivec2 size = arguments.size;
+    const ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - arguments.shift;
+    // Two invocations share a token, half of its channels each.
+    const uint window = gl_SubgroupID, half_ = gl_SubgroupInvocationID >> 4u, row = gl_SubgroupInvocationID & 15u;
+    const ivec2 inGroup = ivec2(window & 1u, window >> 1u) * 4 + ivec2(row & 3u, row >> 2u);
+    const ivec2 position = origin + inGroup;
+    const ivec2 from = mirrored(position, size);
+    const bool inside = all(greaterThanEqual(position, ivec2(0))) && all(lessThan(position, size));
+    const uint slice = window * 512u, second = slice + 256u;
+    const uint mine = slice + row * 16u + half_ * 8u;
+    const uint own = window * 16u * C2, ownRow = own + row * C2, first = half_ * (C2 / 2u);
+
+    f16vec2 x[C2 / 2u];
+    if (EXPANDS) {
+        // Each subgroup makes one of the four tokens every low-resolution one turns into.
+        const ivec2 lowSize = size / 2;
+        const ivec2 low = mirrored(origin / 2 + ivec2(row & 3u, row >> 2u), lowSize);
+        const uint lowRow = window * 8u * OTHER + row * (OTHER / 2u);
+        [[unroll]] for (uint k = half_ * (OTHER / 8u), i = 0u; i < OTHER / 8u; ++i) {
+            const uint word = arguments.source.v[wordIndex(low, lowSize, k + i)];
+            tokens[lowRow + (k + i) * 2u] = decode(word);
+            tokens[lowRow + (k + i) * 2u + 1u] = decode(word >> 8u);
+        }
+        subgroupSync();
+        OPERAND_A a[OTHER_BLOCKS];
+        [[unroll]] for (uint k = 0u; k < OTHER_BLOCKS; ++k)
+            coopMatLoad(a[k], tokens, window * 8u * OTHER + k * 8u, OTHER / 2u, ROWS);
+        Weights w = at(window * (OTHER + 1u) * C2);
+        SUM y[BLOCKS];
+        [[unroll]] for (uint n = 0u; n < BLOCKS; ++n) {
+            y[n] = SUM(0.0hf);
+            [[unroll]] for (uint k = 0u; k < OTHER_BLOCKS; ++k) {
+                OPERAND_B b;
+                coopMatLoad(b, w.v, k * 16u * C2 + n * 8u, C2, ROWS);
+                y[n] = coopMatMulAdd(a[k], b, y[n]);
+            }
+        }
+        barrier();
+        [[unroll]] for (uint n = 0u; n < BLOCKS; ++n)
+            coopMatStore(y[n], tokens, own + n * 8u, C2, ROWS);
+        barrier();
+        const uint corner = uint(inGroup.x & 1) + uint(inGroup.y & 1) * 2u;
+        const uint made = (corner * 16u + uint(inGroup.x / 2 + inGroup.y / 2 * 4)) * C2 + first;
+        Weights bias = at(corner * (OTHER + 1u) * C2 + OTHER * C2);
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; ++n)
+            x[n] = tokens[made + n] + bias.v[first + n];
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; n += 2u) {
+            const uint word = arguments.skip.v[wordIndex(from, size, (first + n) / 2u)];
+            x[n] += decode(word);
+            x[n + 1u] += decode(word >> 8u);
+        }
+        barrier();
+    } else {
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; n += 2u) {
+            const uint word = arguments.source.v[wordIndex(from, size, (first + n) / 2u)];
+            x[n] = decode(word);
+            x[n + 1u] = decode(word >> 8u);
+        }
+    }
+    if (KIND == KIND_FIRST) {
+        [[unroll]] for (uint n = 0u; n < 8u; ++n)
+            slices[mine + n] = x[n];
+        subgroupSync();
+        Weights w = at(0u);
+        OPERAND_A a[2];
+        SUM z[2];
+        [[unroll]] for (uint k = 0u; k < 2u; ++k)
+            coopMatLoad(a[k], slices, slice + k * 8u, 16u, ROWS);
+        [[unroll]] for (uint n = 0u; n < 2u; ++n) {
+            z[n] = SUM(0.0hf);
+            [[unroll]] for (uint k = 0u; k < 2u; ++k) {
+                OPERAND_B b;
+                coopMatLoad(b, w.v, k * 256u + n * 8u, 16u, ROWS);
+                z[n] = coopMatMulAdd(a[k], b, z[n]);
+            }
+        }
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < 2u; ++n)
+            coopMatStore(z[n], slices, slice + n * 8u, 16u, ROWS);
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < 8u; ++n)
+            slices[mine + n] = max(slices[mine + n] + w.v[512u + half_ * 8u + n], f16vec2(0.0hf));
+        subgroupSync();
+        [[unroll]] for (uint k = 0u; k < 2u; ++k)
+            coopMatLoad(a[k], slices, slice + k * 8u, 16u, ROWS);
+        [[unroll]] for (uint n = 0u; n < 2u; ++n) {
+            z[n] = SUM(0.0hf);
+            [[unroll]] for (uint k = 0u; k < 2u; ++k) {
+                OPERAND_B b;
+                coopMatLoad(b, w.v, 528u + k * 256u + n * 8u, 16u, ROWS);
+                z[n] = coopMatMulAdd(a[k], b, z[n]);
+            }
+        }
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < 2u; ++n)
+            coopMatStore(z[n], slices, slice + n * 8u, 16u, ROWS);
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < 8u; ++n)
+            x[n] = slices[mine + n] + w.v[528u + 512u + half_ * 8u + n];
+        subgroupSync();
+    }
+
+    // Attention: y starts as the input plus a bias.
+    Weights mlp = at(MLP - C2);
+    Weights norm = at(OUTER_WORDS);
+    SUM y[BLOCKS];
+    OPERAND_A a[BLOCKS];
+    [[unroll]] for (uint pass = 0u; pass < 2u; ++pass) {
+        // The second pass is the hidden layer, whose bias sits further along.
+        float squares = 0.00006103515625;
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; ++n) {
+            const vec2 v = vec2(x[n]);
+            squares += dot(v, v);
+            tokens[ownRow + first + n] = x[n] + mlp.v[(pass == 0u ? 0u : 2u * C2) + first + n];
+        }
+        const float16_t scale = float16_t(inversesqrt(squares + subgroupShuffleXor(squares, 16u)));
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < BLOCKS; ++n)
+            coopMatLoad(y[n], tokens, own + n * 8u, C2, ROWS);
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; ++n)
+            tokens[ownRow + first + n] = x[n] * (scale * (pass == 0u ? norm.v[first + n] : mlp.v[C2 + first + n]));
+        subgroupSync();
+        [[unroll]] for (uint k = 0u; k < BLOCKS; ++k)
+            coopMatLoad(a[k], tokens, own + k * 8u, C2, ROWS);
+
+        [[dont_unroll]] for (uint head = 0u; head < (pass == 0u ? HEADS : 0u); ++head) {
+            Weights w = at(ATTENTION + head * HEAD_WORDS);
+            Weights table = at(ATTENTION + head * HEAD_WORDS + CHANNELS * 32u + row * 8u + half_ * 4u);
+            [[unroll]] for (uint j = 0u; j < 2u; ++j) {
+                SUM projected[2];
+                [[unroll]] for (uint n = 0u; n < 2u; ++n) {
+                    projected[n] = SUM(0.0hf);
+                    [[unroll]] for (uint k = 0u; k < BLOCKS; ++k) {
+                        OPERAND_B b;
+                        coopMatLoad(b, w.v, (j * CHANNELS + k * 16u) * 16u + n * 8u, 16u, ROWS);
+                        projected[n] = coopMatMulAdd(a[k], b, projected[n]);
+                    }
+                }
+                subgroupSync();
+                [[unroll]] for (uint n = 0u; n < 2u; ++n)
+                    coopMatStore(projected[n], slices, slice + j * 256u + n * 8u, 16u, ROWS);
+            }
+            subgroupSync();
+            SUM scores = SUM(0.0hf);
+            OPERAND_B values[2];
+            [[unroll]] for (uint n = 0u; n < 2u; ++n) {
+                OPERAND_A query;
+                OPERAND_B key;
+                coopMatLoad(query, slices, slice + n * 8u, 16u, ROWS);
+                coopMatLoad(key, slices, slice + n * 8u, 16u, COLUMNS);
+                coopMatLoad(values[n], slices, second + n * 8u, 16u, ROWS);
+                scores = coopMatMulAdd(query, key, scores);
+            }
+            subgroupSync();
+            coopMatStore(scores, slices, slice, 8u, ROWS);
+            subgroupSync();
+            f16vec2 attention[4];
+            float sum = 0.0;
+            [[unroll]] for (uint j = 0u; j < 4u; ++j) {
+                attention[j] = attentionScore(slices[slice + row * 8u + half_ * 4u + j] + table.v[j]);
+                sum += float(total(attention[j]));
+            }
+            const float16_t inverse = float16_t(1.0 / (sum + subgroupShuffleXor(sum, 16u)));
+            subgroupSync();
+            [[unroll]] for (uint j = 0u; j < 4u; ++j)
+                slices[slice + row * 8u + half_ * 4u + j] = attention[j] * inverse;
+            subgroupSync();
+            OPERAND_A shares;
+            coopMatLoad(shares, slices, slice, 8u, ROWS);
+            SUM mixed[2];
+            [[unroll]] for (uint n = 0u; n < 2u; ++n)
+                mixed[n] = coopMatMulAdd(shares, values[n], SUM(0.0hf));
+            subgroupSync();
+            [[unroll]] for (uint n = 0u; n < 2u; ++n)
+                coopMatStore(mixed[n], slices, slice + n * 8u, 16u, ROWS);
+            subgroupSync();
+            [[unroll]] for (uint k = 0u; k < 2u; ++k) {
+                OPERAND_A m;
+                coopMatLoad(m, slices, slice + k * 8u, 16u, ROWS);
+                [[unroll]] for (uint n = 0u; n < BLOCKS; ++n) {
+                    OPERAND_B b;
+                    coopMatLoad(b, w.v, CHANNELS * 32u + 128u + k * 16u * C2 + n * 8u, C2, ROWS);
+                    y[n] = coopMatMulAdd(m, b, y[n]);
+                }
+            }
+            subgroupSync();
+        }
+        [[dont_unroll]] for (uint chunk = 0u; chunk < (pass == 0u ? 0u : CHANNELS / 8u); ++chunk) {
+            Weights w = at(MLP + 2u * C2 + chunk * CHUNK_WORDS);
+            SUM hidden[2];
+            [[unroll]] for (uint n = 0u; n < 2u; ++n) {
+                hidden[n] = SUM(0.0hf);
+                [[unroll]] for (uint k = 0u; k < BLOCKS; ++k) {
+                    OPERAND_B b;
+                    coopMatLoad(b, w.v, k * 256u + n * 8u, 16u, ROWS);
+                    hidden[n] = coopMatMulAdd(a[k], b, hidden[n]);
+                }
+            }
+            [[unroll]] for (uint n = 0u; n < 2u; ++n)
+                coopMatStore(hidden[n], slices, slice + n * 8u, 16u, ROWS);
+            subgroupSync();
+            [[unroll]] for (uint n = 0u; n < 8u; ++n)
+                slices[mine + n] = activation(slices[mine + n] + w.v[CHANNELS * 16u + half_ * 8u + n]);
+            subgroupSync();
+            [[unroll]] for (uint k = 0u; k < 2u; ++k) {
+                OPERAND_A m;
+                coopMatLoad(m, slices, slice + k * 8u, 16u, ROWS);
+                [[unroll]] for (uint n = 0u; n < BLOCKS; ++n) {
+                    OPERAND_B b;
+                    coopMatLoad(b, w.v, CHANNELS * 16u + 16u + k * 16u * C2 + n * 8u, C2, ROWS);
+                    y[n] = coopMatMulAdd(m, b, y[n]);
+                }
+            }
+            subgroupSync();
+        }
+
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < BLOCKS; ++n)
+            coopMatStore(y[n], tokens, own + n * 8u, C2, ROWS);
+        subgroupSync();
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; ++n)
+            x[n] = tokens[ownRow + first + n];
+        subgroupSync();
+    }
+
+    if (KIND == KIND_LAST) {
+        if (inside && half_ == 0u) {
+            const uint target = uint(position.y * size.x + position.x) * (HEAD_VALUES / 2u);
+            [[unroll]] for (uint n = 0u; n < HEAD_VALUES / 2u; ++n)
+                arguments.target.v[target + n] = packFloat2x16(f16vec2(
+                    channel(ownRow, HEAD_CHANNELS[2u * n]), channel(ownRow, HEAD_CHANNELS[2u * n + 1u])));
+        }
+    } else if (inside) {
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; n += 2u) {
+            const uint word = encode(x[n]) | (encode(x[n + 1u]) << 8u);
+            if (MERGES)
+                arguments.second.v[wordIndex(position, size, (first + n) / 2u)] = word;
+            else
+                arguments.target.v[wordIndex(position, size, (first + n) / 2u)] = word;
+        }
+    }
+    if (MERGES) {
+        // Rows of merged tokens, one set per corner; each subgroup makes 16 or 32 of the merged channels.
+        barrier();
+        const uint corner = uint(inGroup.x & 1) + uint(inGroup.y & 1) * 2u;
+        const uint place = (corner * 16u + uint(inGroup.x / 2 + inGroup.y / 2 * 4)) * C2 + first;
+        [[unroll]] for (uint n = 0u; n < C2 / 2u; ++n)
+            tokens[place + n] = x[n];
+        barrier();
+        SUM merged[2];
+        merged[0] = merged[1] = SUM(0.0hf);
+        const bool both = window + 4u < OTHER / 16u;
+        const uint part = (4u * CHANNELS + 1u) * 8u;
+        Weights w = at(TAIL + window * part);
+        [[unroll]] for (uint k = 0u; k < 4u * BLOCKS; ++k) {
+            OPERAND_A m;
+            OPERAND_B b;
+            coopMatLoad(m, tokens, k / BLOCKS * 16u * C2 + k % BLOCKS * 8u, C2, ROWS);
+            coopMatLoad(b, w.v, k * 128u, 8u, ROWS);
+            merged[0] = coopMatMulAdd(m, b, merged[0]);
+            if (OTHER > 64u && both) {
+                coopMatLoad(b, w.v, 4u * part + k * 128u, 8u, ROWS);
+                merged[1] = coopMatMulAdd(m, b, merged[1]);
+            }
+        }
+        [[unroll]] for (uint n = 0u; n < 2u; ++n)
+            coopMatStore(merged[n], slices, slice + n * 8u, 16u, ROWS);
+        subgroupSync();
+        const ivec2 mergedSize = size / 2;
+        const ivec2 to = origin / 2 + ivec2(row & 3u, row >> 2u);
+        if (all(greaterThanEqual(to, ivec2(0))) && all(lessThan(to, mergedSize)) && (half_ == 0u || both)) {
+            const uint block = window + half_ * 4u;
+            Weights bias = at(TAIL + block * part + 4u * CHANNELS * 8u);
+            [[unroll]] for (uint n = 0u; n < 8u; n += 2u) {
+                const f16vec2 low = clamp(slices[mine + n] + bias.v[n], f16vec2(-6.28125hf), f16vec2(6.28125hf));
+                const f16vec2 high = clamp(slices[mine + n + 1u] + bias.v[n + 1u], f16vec2(-6.28125hf), f16vec2(6.28125hf));
+                arguments.target.v[wordIndex(to, mergedSize, block * 4u + n / 2u)] = encode(low) | (encode(high) << 8u);
+            }
+        }
+    }
+}

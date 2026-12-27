@@ -182,6 +182,16 @@ extern "C" VkResult ffxVkXeSSRecoveredDiscardHistory(FfxVkXeSSRecoveredContext* 
 extern "C" uint32_t ffxVkXeSSRecoveredFrameSlotCount(const FfxVkXeSSRecoveredContext* context) {
     return context && context->implementation?context->implementation->frameSlotCount():0;
 }
+extern "C" VkResult ffxVkXeSSRecoveredSetInputExtent(FfxVkXeSSRecoveredContext* context,VkExtent2D input,
+    char* diagnostic,size_t capacity) {
+    return boundary(diagnostic,capacity,[&] {
+        require(context && context->implementation,"XeSS input extent requires a context");
+        context->implementation->setInputExtent(input.width,input.height);
+        context->extent.inputWidth=input.width;context->extent.inputHeight=input.height;
+        if(context->conversion) context->conversion->setInputExtent(input.width,input.height);
+        return VK_SUCCESS;
+    });
+}
 extern "C" VkBool32 ffxVkXeSSRecoveredGetExtent(VkExtent2D output,FfxVkXeSSReplayExtent* extent) {
     return ffxVkXeSSReplayExtentForOutput(output.width,output.height,extent)?VK_TRUE:VK_FALSE;
 }

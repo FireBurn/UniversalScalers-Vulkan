@@ -34,6 +34,9 @@ catalog_enum!(Scaler: UsVkScalerId {
     Sgsr2 = USVK_SCALER_SGSR2,
     Nis = USVK_SCALER_NIS,
     Auto = USVK_SCALER_AUTO,
+    Fsr1 = USVK_SCALER_FSR1,
+    Sgsr1 = USVK_SCALER_SGSR1,
+    Asr = USVK_SCALER_ASR,
 });
 catalog_enum!(Quality: UsVkQualityPreset {
     NativeAa = USVK_QUALITY_NATIVE_AA,
@@ -58,6 +61,8 @@ catalog_enum!(XessVariant: UsVkXessVariant {
 catalog_enum!(DlssBackend: UsVkDlssBackend {
     Auto = USVK_DLSS_BACKEND_AUTO,
     Dlss4K = USVK_DLSS_BACKEND_DLSS4_K,
+    Dlss45M = USVK_DLSS_BACKEND_DLSS45_M,
+    Dlss45L = USVK_DLSS_BACKEND_DLSS45_L,
     Fsr4Emulated = USVK_DLSS_BACKEND_FSR4_EMULATED,
     XessEmulated = USVK_DLSS_BACKEND_XESS_EMULATED,
     Fsr3Emulated = USVK_DLSS_BACKEND_FSR3_EMULATED,
@@ -106,6 +111,7 @@ catalog_enum!(ScalerOption: UsVkScalerOptionId {
     Dlss5Style = USVK_OPTION_DLSS5_STYLE,
     Dlss5Temporal = USVK_OPTION_DLSS5_TEMPORAL,
     Dlss5Tier = USVK_OPTION_DLSS5_TIER,
+    FrameGenBackend = USVK_OPTION_FRAME_GEN_BACKEND,
 });
 
 /// One choice of an option, for a menu.

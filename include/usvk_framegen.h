@@ -28,12 +28,17 @@ enum {
     USVK_FRAMEGEN_FLAG_ASYNC_WORKLOAD = 1u << 0,
     USVK_FRAMEGEN_FLAG_DEPTH_INVERTED = 1u << 1,
     USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS = 1u << 2,
-    USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION = 1u << 3
+    USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION = 1u << 3,
+    /* Colour images hold linear light rather than display-encoded values. Used by the DLSS and XeSS backends. */
+    USVK_FRAMEGEN_FLAG_LINEAR_COLOR = 1u << 4
 };
 
 typedef enum UsVkFrameGenBackend {
     USVK_FRAMEGEN_BACKEND_FSR3 = 0,
-    USVK_FRAMEGEN_BACKEND_FSR4_ML = 1
+    USVK_FRAMEGEN_BACKEND_FSR4_ML = 1,
+    USVK_FRAMEGEN_BACKEND_DLSS = 2,
+    USVK_FRAMEGEN_BACKEND_XESS = 3,
+    USVK_FRAMEGEN_BACKEND_COUNT
 } UsVkFrameGenBackend;
 
 typedef struct UsVkFrameGenImage {
@@ -106,6 +111,9 @@ typedef struct UsVkFrameGenDispatchDesc {
     UsVkFrameGenImage color;
     UsVkFrameGenImage output;
     UsVkFrameGenImage distortionField;
+    /* Where between the previous (0) and current (1) frame to generate; 0 means halfway.
+     * A backend may be dispatched up to USVK_FRAMEGEN_MAX_SLOTS - 1 times per prepared frame. */
+    float interpolationPhase;
 } UsVkFrameGenDispatchDesc;
 
 UsVkResult usvkFrameGenCreate(
@@ -184,6 +192,20 @@ VkPresentModeKHR usvkFrameGenSelectPresentMode(
     bool vsyncEnabled,
     const VkPresentModeKHR *availableModes,
     uint32_t availableModeCount);
+
+/* Most frames shown per rendered frame: all current backends allow 6. */
+uint32_t usvkFrameGenMaxMultiplier(UsVkFrameGenBackend backend);
+
+/* Acquires up to `count` images, one semaphore each, stopping early when no more can be had.
+ * Every image counted in outAcquired is held by the caller, whatever the result. */
+VkResult usvkFrameGenAcquireImages(
+    UsVkFrameGenAcquireImageFn acquireImage,
+    void *userData,
+    const VkSemaphore *availableSemaphores,
+    uint32_t count,
+    uint32_t swapchainImageCount,
+    uint32_t *outImageIndices,
+    uint32_t *outAcquired);
 
 uint32_t usvkFrameGenRequiredImageCount(
     uint32_t minImageCount,

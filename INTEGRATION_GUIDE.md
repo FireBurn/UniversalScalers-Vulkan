@@ -28,8 +28,9 @@ usvkIntersectEnabledCapabilities(&hwCaps, &deviceCreateInfo, &caps);
 
 ## 3. Asset Loading (`UsVkAssetLoader`)
 
-Optional extracted assets (`fsr4_shaders/*`, `xess/xess-quality-1.xessvk`, `dlss_models/dlss_k.bin`, `dlss_models/CC_SILVER_AARDWOLD.bin`) are supplied via `UsVkAssetLoader` (either custom VFS callbacks or `usvkAssetLoaderInitDirectory(&loader, "/path/to/assets")`).
+Optional extracted assets (`fsr4_shaders/*`, `xess/xess-quality-1.xessvk`, `dlss4_models/{k,l,m}/*`, `dlssg_models/lite/*`, `xefg_models/*`, `dlss_models/CC_SILVER_AARDWOLD.bin`) are supplied via `UsVkAssetLoader` (either custom VFS callbacks or `usvkAssetLoaderInitDirectory(&loader, "/path/to/assets")`).
 
+- Convert XeSS frame generation: see `tools/xefg/README.md`
 
 ## 4. Unified Upscaler Lifecycle
 

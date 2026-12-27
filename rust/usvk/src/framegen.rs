@@ -6,7 +6,25 @@ use usvk_sys as sys;
 catalog_enum!(FrameGenBackend: UsVkFrameGenBackend {
     Fsr3 = USVK_FRAMEGEN_BACKEND_FSR3,
     Fsr4Ml = USVK_FRAMEGEN_BACKEND_FSR4_ML,
+    Dlss = USVK_FRAMEGEN_BACKEND_DLSS,
+    Xess = USVK_FRAMEGEN_BACKEND_XESS,
 });
+catalog_enum!(FrameGenChoice: UsVkFrameGenChoice {
+    /// The generator made for the upscaler, otherwise FSR 3.
+    Auto = USVK_FRAMEGEN_CHOICE_AUTO,
+    Fsr3 = USVK_FRAMEGEN_CHOICE_FSR3,
+    Fsr4Ml = USVK_FRAMEGEN_CHOICE_FSR4_ML,
+    Dlss = USVK_FRAMEGEN_CHOICE_DLSS,
+    Xess = USVK_FRAMEGEN_CHOICE_XESS,
+});
+
+impl FrameGenBackend {
+    /// The most frames it can show for each one rendered.
+    pub fn max_multiplier(self) -> u32 {
+        // SAFETY: the call takes no pointers.
+        unsafe { sys::usvkFrameGenMaxMultiplier(self.to_raw()) }
+    }
+}
 catalog_enum!(FrameGenTransfer: UsVkFrameGenTransferFunction {
     Srgb = USVK_FRAMEGEN_TRANSFER_SRGB,
     Gamma22 = USVK_FRAMEGEN_TRANSFER_GAMMA22,
@@ -24,6 +42,8 @@ pub struct FrameGenConfig {
     pub inverted_depth: bool,
     pub display_size_motion_vectors: bool,
     pub jittered_motion_vectors: bool,
+    /// Colour images hold linear light, not display-encoded values.
+    pub linear_color: bool,
     pub assets: Option<AssetLoader>,
 }
 
@@ -100,6 +120,9 @@ pub struct FrameGenDispatch {
     pub color: FrameGenImage,
     pub output: FrameGenImage,
     pub distortion: Option<FrameGenImage>,
+    /// Where to generate, from the previous frame (0) to this one (1); 0 means
+    /// halfway. DLSS can be dispatched several times for each prepared frame.
+    pub phase: f32,
 }
 
 /// Makes a frame between the last two. Presenting it at the right time is up
@@ -132,6 +155,7 @@ impl FrameGenerator {
                 config.jittered_motion_vectors,
                 sys::USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION,
             ),
+            (config.linear_color, sys::USVK_FRAMEGEN_FLAG_LINEAR_COLOR),
         ]
         .iter()
         .filter(|(on, _)| *on)
@@ -239,6 +263,7 @@ impl FrameGenerator {
                 .distortion
                 .map(FrameGenImage::to_raw)
                 .unwrap_or_default(),
+            interpolationPhase: frame.phase,
         };
         Error::check(sys::usvkFrameGenDispatch(self.context, &desc))
     }

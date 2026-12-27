@@ -20,6 +20,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+#include <utility>
 #include <algorithm>    // for max used inside SPD CPU code.
 #include <cmath>        // for fabs, abs, sinf, sqrt, etc.
 #include <string>       // for memset
@@ -427,6 +428,10 @@ static void getInternalResourceDescriptions(const FfxApiDimensions2D* maxRenderS
     internalResourceDescriptions->opticalFlowMotionVectorFieldX = { FfxResourceHeapPlacementInfo::InitDefault(), { FFX_API_RESOURCE_TYPE_TEXTURE2D, FFX_API_SURFACE_FORMAT_R32_UINT, maxRenderSize->width, maxRenderSize->height, 1, 1, FFX_API_RESOURCE_FLAGS_ALIASABLE, FFX_API_RESOURCE_USAGE_UAV }, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, L"FI_OpticalFlowMotionVectorFieldX", FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_MOTION_VECTOR_FIELD_X, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED} };
     internalResourceDescriptions->opticalFlowMotionVectorFieldY = { FfxResourceHeapPlacementInfo::InitDefault(), { FFX_API_RESOURCE_TYPE_TEXTURE2D, FFX_API_SURFACE_FORMAT_R32_UINT, maxRenderSize->width, maxRenderSize->height, 1, 1, FFX_API_RESOURCE_FLAGS_ALIASABLE, FFX_API_RESOURCE_USAGE_UAV }, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, L"FI_OpticalFlowMotionVectorFieldY", FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OPTICAL_FLOW_MOTION_VECTOR_FIELD_Y, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED} };
     internalResourceDescriptions->previousInterpolationSource = { FfxResourceHeapPlacementInfo::InitDefault(), { FFX_API_RESOURCE_TYPE_TEXTURE2D, (uint32_t)previousInterpolationSourceFormat, displaySize->width, displaySize->height, 1, 1, FFX_API_RESOURCE_FLAGS_NONE, FFX_API_RESOURCE_USAGE_UAV }, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, L"FI_PreviousInterpolationSouce", FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED} };
+    // Portable port: a pair, so that one frame can be interpolated several times before its colour becomes the previous one.
+    internalResourceDescriptions->latestInterpolationSource = internalResourceDescriptions->previousInterpolationSource;
+    internalResourceDescriptions->latestInterpolationSource.name = L"FI_LatestInterpolationSource";
+    internalResourceDescriptions->latestInterpolationSource.id = FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5;
     internalResourceDescriptions->inpaintingMask = { FfxResourceHeapPlacementInfo::InitDefault(), { FFX_API_RESOURCE_TYPE_TEXTURE2D, FFX_API_SURFACE_FORMAT_R8_UNORM, displaySize->width, displaySize->height, 1, 1, FFX_API_RESOURCE_FLAGS_ALIASABLE, FFX_API_RESOURCE_USAGE_UAV }, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, L"FI_InpaintingMask", FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_INPAINTING_MASK, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED} };
     internalResourceDescriptions->disocclusionMask = { FfxResourceHeapPlacementInfo::InitDefault(), { FFX_API_RESOURCE_TYPE_TEXTURE2D, FFX_API_SURFACE_FORMAT_R8G8_UNORM, maxRenderSize->width, maxRenderSize->height, 1, 1, FFX_API_RESOURCE_FLAGS_ALIASABLE, FFX_API_RESOURCE_USAGE_UAV }, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, L"FI_DisocclusionMask", FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_DISOCCLUSION_MASK, {FFX_RESOURCE_INIT_DATA_TYPE_UNINITIALIZED} };
 
@@ -517,6 +522,7 @@ static FfxErrorCode frameinterpolationCreate(FfxFrameInterpolationContext_Privat
         &frameInterpolationInternalResourceDescs.opticalFlowMotionVectorFieldX,
         &frameInterpolationInternalResourceDescs.opticalFlowMotionVectorFieldY,
         &frameInterpolationInternalResourceDescs.previousInterpolationSource,
+        &frameInterpolationInternalResourceDescs.latestInterpolationSource,
         &frameInterpolationInternalResourceDescs.inpaintingMask,
         &frameInterpolationInternalResourceDescs.disocclusionMask,
         &frameInterpolationInternalResourceDescs.defaultDistortionField,
@@ -759,6 +765,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationGetGpuMemoryUsage(FfxDevice device, Ff
         &frameInterpolationInternalResourceDescs.opticalFlowMotionVectorFieldX,
         &frameInterpolationInternalResourceDescs.opticalFlowMotionVectorFieldY,
         &frameInterpolationInternalResourceDescs.previousInterpolationSource,
+        &frameInterpolationInternalResourceDescs.latestInterpolationSource,
         &frameInterpolationInternalResourceDescs.inpaintingMask,
         &frameInterpolationInternalResourceDescs.disocclusionMask,
         &frameInterpolationInternalResourceDescs.defaultDistortionField,
@@ -1023,8 +1030,17 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
     const bool bFrameID_Decreased   = params->frameID < contextPrivate->previousFrameID;
     const bool bFrameID_Skipped     = (params->frameID - contextPrivate->previousFrameID) > 1;
     const bool bDisjointFrameID     = bFrameID_Decreased || bFrameID_Skipped;
+    const bool bNewFrame            = (contextPrivate->dispatchCount == 0) || params->frameID != contextPrivate->previousFrameID;
     contextPrivate->previousFrameID = params->frameID;
     contextPrivate->dispatchCount++;
+    if (bNewFrame)
+    {
+        std::swap(contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE],
+                  contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5]);
+        std::swap(contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE],
+                  contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5]);
+    }
+    contextPrivate->constants._pad1 = (params->interpolationPhase > 0.0f && params->interpolationPhase < 1.0f) ? params->interpolationPhase : 0.5f;
 
     contextPrivate->constants.renderSize[0]         = params->renderSize.width;
     contextPrivate->constants.renderSize[1]         = params->renderSize.height;
@@ -1035,7 +1051,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
     contextPrivate->constants.upscalerTargetSize[0] = params->interpolationRect.width;
     contextPrivate->constants.upscalerTargetSize[1] = params->interpolationRect.height;
     contextPrivate->constants.Mode                  = 0;
-    contextPrivate->constants.Reset                 = bReset || bDisjointFrameID;
+    contextPrivate->constants.Reset                 = bNewFrame ? (bReset || bDisjointFrameID) : (contextPrivate->constants.Reset || params->reset);
     contextPrivate->constants.deltaTime             = params->frameTimeDelta;
     contextPrivate->constants.HUDLessAttachedFactor = params->currentBackBuffer_HUDLess.resource ? 1 : 0;
 
@@ -1285,10 +1301,11 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
         }
 
         // store current buffer
+        if (bNewFrame)
         {
             FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
             FfxResourceInternal  copySources[_countof(copyJobs)] = { contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE] };
-            FfxResourceInternal destSources[_countof(copyJobs)] = { contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE] };
+            FfxResourceInternal destSources[_countof(copyJobs)] = { contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5] };
 
             for (int i = 0; i < _countof(copyJobs); ++i)
             {

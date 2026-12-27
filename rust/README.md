@@ -46,8 +46,8 @@ frame.reset = camera_cut;
 upscaler.dispatch(command_buffer, &frame)?;
 ```
 
-`Scaler::Nis` needs only a color image. Every other scaler also needs depth and motion vectors.
-FSR 4, the DLSS K model and DLSS 5 need files you extract yourself: see the
+The spatial scalers (NIS, FSR 1, SGSR 1) need only a color image. Every other scaler also needs depth and motion vectors.
+FSR 4, DLSS 4 and 4.5, DLSS and XeSS frame generation, and DLSS 5 need files you extract yourself: see the
 [integration guide](../INTEGRATION_GUIDE.md).
 
 ## Check

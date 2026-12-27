@@ -30,7 +30,10 @@ typedef enum UsVkScalerId {
     USVK_SCALER_SGSR2 = 6,
     USVK_SCALER_NIS = 7,
     USVK_SCALER_AUTO = 8,
-    USVK_SCALER_COUNT = 9
+    USVK_SCALER_FSR1 = 9,
+    USVK_SCALER_SGSR1 = 10,
+    USVK_SCALER_ASR = 11,
+    USVK_SCALER_COUNT = 12
 } UsVkScalerId;
 
 typedef enum UsVkScalerFamily {
@@ -75,7 +78,9 @@ typedef enum UsVkDlssBackend {
     USVK_DLSS_BACKEND_XESS_EMULATED = 3,
     USVK_DLSS_BACKEND_FSR3_EMULATED = 4,
     USVK_DLSS_BACKEND_SWIN_DFN = 5,
-    USVK_DLSS_BACKEND_COUNT = 6
+    USVK_DLSS_BACKEND_DLSS45_M = 6,
+    USVK_DLSS_BACKEND_DLSS45_L = 7,
+    USVK_DLSS_BACKEND_COUNT = 8
 } UsVkDlssBackend;
 
 typedef enum UsVkDlssPreset {
@@ -108,8 +113,19 @@ typedef enum UsVkScalerOptionId {
     USVK_OPTION_DLSS5_STYLE = 12,
     USVK_OPTION_DLSS5_TEMPORAL = 13,
     USVK_OPTION_DLSS5_TIER = 14,
-    USVK_OPTION_COUNT = 15
+    USVK_OPTION_FRAME_GEN_BACKEND = 15,
+    USVK_OPTION_COUNT = 16
 } UsVkScalerOptionId;
+
+/* Values of USVK_OPTION_FRAME_GEN_BACKEND: Auto, then UsVkFrameGenBackend + 1. */
+typedef enum UsVkFrameGenChoice {
+    USVK_FRAMEGEN_CHOICE_AUTO = 0,
+    USVK_FRAMEGEN_CHOICE_FSR3 = 1,
+    USVK_FRAMEGEN_CHOICE_FSR4_ML = 2,
+    USVK_FRAMEGEN_CHOICE_DLSS = 3,
+    USVK_FRAMEGEN_CHOICE_XESS = 4,
+    USVK_FRAMEGEN_CHOICE_COUNT = 5
+} UsVkFrameGenChoice;
 
 enum {
     USVK_SCALER_FLAG_TEMPORAL = 1u << 0,

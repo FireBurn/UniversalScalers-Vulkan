@@ -220,10 +220,32 @@ static void run_cpu_checks(void)
     CHECK(usvkCheckFrameGenSupport(&caps, &assets, USVK_SCALER_FSR4, &why));
     CHECK(why != NULL && why[0] == '\0');
 
-    /* 3. Verify catalog exposes FG (2x only) + Min FPS under FSR4. */
+    /* 3. Verify catalog exposes FG + Min FPS under FSR4. */
     CHECK(usvkScalerOptionVisible(USVK_SCALER_FSR4, USVK_OPTION_FRAME_GEN));
     CHECK(usvkScalerOptionVisible(USVK_SCALER_FSR4, USVK_OPTION_FRAME_GEN_MIN_FPS));
-    CHECK(!usvkScalerOptionVisible(USVK_SCALER_FSR4, USVK_OPTION_FRAME_GEN_MULTIPLIER));
+    CHECK(usvkFrameGenMaxMultiplier(USVK_FRAMEGEN_BACKEND_FSR4_ML) == 6u);
+
+    /* 4. Auto follows the upscaler and falls back to FSR 3; a named choice does not. */
+    UsVkFrameGenBackend backend = USVK_FRAMEGEN_BACKEND_COUNT;
+    caps.supportsFsr3 = true;
+    CHECK(usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR4, USVK_FRAMEGEN_CHOICE_AUTO, &backend, NULL));
+    CHECK(backend == USVK_FRAMEGEN_BACKEND_FSR4_ML);
+    CHECK(usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_DLSS, USVK_FRAMEGEN_CHOICE_AUTO, &backend, NULL));
+    CHECK(backend == USVK_FRAMEGEN_BACKEND_FSR3);
+    CHECK(!usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR3, USVK_FRAMEGEN_CHOICE_DLSS, &backend, &why));
+    caps.supportsDlssFrameGen = true;
+    CHECK(!usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR3, USVK_FRAMEGEN_CHOICE_DLSS, &backend, &why));
+    CHECK(strstr(why, "dlssg_models") != NULL);
+    assets.hasDlssFrameGenAssets = true;
+    CHECK(usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_DLSS, USVK_FRAMEGEN_CHOICE_AUTO, &backend, NULL));
+    CHECK(backend == USVK_FRAMEGEN_BACKEND_DLSS);
+    CHECK(usvkFrameGenMaxMultiplier(backend) == 6u);
+    caps.supportsXessFrameGen = true;
+    CHECK(!usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR3, USVK_FRAMEGEN_CHOICE_XESS, &backend, &why));
+    CHECK(strstr(why, "xefg_models") != NULL);
+    assets.hasXessFrameGenAssets = true;
+    CHECK(usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_XESS, USVK_FRAMEGEN_CHOICE_AUTO, &backend, NULL));
+    CHECK(backend == USVK_FRAMEGEN_BACKEND_XESS);
 }
 
 static void fill_bar_frame(

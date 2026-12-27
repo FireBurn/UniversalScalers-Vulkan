@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Blends the new samples into the history. Arm runs this as a fragment shader; here each output is a storage image.
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_samplerless_texture_functions : require
+#define FSR2_BIND_SRV_INPUT_EXPOSURE 0
+#define FSR2_BIND_SRV_DILATED_REACTIVE_MASKS 1
+#define FSR2_BIND_SRV_DILATED_MOTION_VECTORS 2
+#define FSR2_BIND_SRV_INTERNAL_UPSCALED 3
+#define FSR2_BIND_SRV_LOCK_STATUS 4
+#define FSR2_BIND_SRV_PREPARED_INPUT_COLOR 5
+#define FSR2_BIND_SRV_LANCZOS_LUT 6
+#define FSR2_BIND_SRV_UPSCALE_MAXIMUM_BIAS_LUT 7
+#define FSR2_BIND_SRV_SCENE_LUMINANCE_MIPS 8
+#define FSR2_BIND_SRV_AUTO_EXPOSURE 9
+#define FSR2_BIND_SRV_LUMA_HISTORY 10
+#define FSR2_BIND_UAV_NEW_LOCKS 11
+#define FSR2_BIND_CB_FSR2 0
+#include "asr_common.glsl"
+#include "fsr2/ffxm_fsr2_common.h"
+#include "fsr2/ffxm_fsr2_sample.h"
+#include "fsr2/ffxm_fsr2_upsample.h"
+#include "fsr2/ffxm_fsr2_postprocess_lock_status.h"
+#include "fsr2/ffxm_fsr2_reproject.h"
+#include "fsr2/ffxm_fsr2_accumulate.h"
+layout (set = 1, binding = 12, rgba16f) writeonly uniform image2D outHistory;
+layout (set = 1, binding = 13, rg16f) writeonly uniform image2D outLockStatus;
+layout (set = 1, binding = 14, rgba8) writeonly uniform image2D outLumaHistory;
+layout (set = 1, binding = 15, rgba16f) writeonly uniform image2D outColour;
+layout (local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    const ivec2 position = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(position, DisplaySize())))
+        return;
+    const AccumulateOutputs result = Accumulate(position);
+    imageStore(outHistory, position, result.fColorAndWeight);
+    imageStore(outLockStatus, position, vec4(result.fLockStatus, 0.0, 0.0));
+    imageStore(outLumaHistory, position, result.fLumaHistory);
+#if FFXM_FSR2_OPTION_APPLY_SHARPENING == 0
+    imageStore(outColour, position, vec4(result.fColor, 1.0));
+#endif
+}
