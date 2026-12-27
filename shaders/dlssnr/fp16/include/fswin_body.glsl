@@ -108,7 +108,7 @@
     for(int n=0;n<2;++n) uacc[n]=NR_ACC_ZERO;
     for(int k=0;k<4;++k) {
         for(int j=0;j<16;++j)
-            upsrc[k][j]=act_e4m3[pc.blend_p_off+(ups_tile*4u+uint(k))*256u+ups_in_slot*16u+uint(j)];
+            NR_OPC(upsrc[k],j)=act_e4m3[pc.blend_p_off+(ups_tile*4u+uint(k))*256u+ups_in_slot*16u+uint(j)];
         for(int n=0;n<2;++n) {
             NR_FRAG_A w;
             NR_LOAD_A(w,wgt_e4m3,pc.ups_weight_off+uint(n*4+k)*256u,16u);
@@ -123,7 +123,7 @@
 #else
     for(int k=0;k<4;++k)
         for(int j=0;j<16;++j)
-            upsrc[k][j]=act_e4m3[pc.blend_p_off+(ups_tile*4u+uint(k))*256u+ups_in_slot*16u+uint(j)];
+            NR_OPC(upsrc[k],j)=act_e4m3[pc.blend_p_off+(ups_tile*4u+uint(k))*256u+ups_in_slot*16u+uint(j)];
     for(int n=0;n<2;++n) {
         NR_FRAG_ACC acc=NR_ACC_ZERO;
         for(int k=0;k<4;++k) {
@@ -163,7 +163,7 @@
     for(int k=0;k<2*NR_CF;++k) {
         NR_FRAG_B us;
         for(int j=0;j<16;++j)
-            us[j]=act_e4m3[pc.blend_p_off+(ups_tile*uint(2*NR_CF)+uint(k))*256u+ups_in_slot*16u+uint(j)];
+            NR_OPC(us,j)=act_e4m3[pc.blend_p_off+(ups_tile*uint(2*NR_CF)+uint(k))*256u+ups_in_slot*16u+uint(j)];
         for(int n=0;n<NR_DF;++n) {
             const uint nf=uint(nrhw_h*NR_DF+n);
             NR_FRAG_A w;
@@ -185,7 +185,7 @@
             const uint token=ups_tile*16u+ups_in_slot;
             const uint ch=uint(k)*16u+uint(j);
             if(pc.blend_o_off==0u) {
-                upsrc[k][j]=act_e4m3[pc.blend_p_off+(ups_tile*uint(2*NR_CF)+uint(k))*256u+ups_in_slot*16u+uint(j)];
+                NR_OPC(upsrc[k],j)=act_e4m3[pc.blend_p_off+(ups_tile*uint(2*NR_CF)+uint(k))*256u+ups_in_slot*16u+uint(j)];
             } else {
                 // Exact byte view from upsample_view.comp, fused into gather.
                 const uint W=pc.blend_o_off,H=pc.blend_mode;
@@ -198,11 +198,11 @@
                 const uint st=(sy/4u*(W/4u)+sx/4u)*16u+sy%4u*4u+sx%4u;
                 upsrc[k][j]=NR_E4M3(0.0);
                 if(y<rh && sc<uint(2*NR_C) && sx<(W/4u)*4u)
-                    upsrc[k][j]=act_e4m3[pc.blend_p_off+(st/16u*uint(2*NR_CF)+sc/16u)*256u+st%16u*16u+sc%16u];
+                    NR_OPC(upsrc[k],j)=act_e4m3[pc.blend_p_off+(st/16u*uint(2*NR_CF)+sc/16u)*256u+st%16u*16u+sc%16u];
             }
         }
 #else
-            upsrc[k][j]=act_e4m3[pc.blend_p_off+(ups_tile*uint(2*NR_CF)+uint(k))*256u+ups_in_slot*16u+uint(j)];
+            NR_OPC(upsrc[k],j)=act_e4m3[pc.blend_p_off+(ups_tile*uint(2*NR_CF)+uint(k))*256u+ups_in_slot*16u+uint(j)];
 #endif
     for(int n=0;n<NR_DF;++n) {
         const uint nf=uint(nrhw_h*NR_DF+n);
@@ -340,7 +340,7 @@
 #endif
             // Tile-blocked [token][16 channels]: the layout NR_STORE_ACC_COL(.., 16u) writes.
             for (int j = 0; j < 8; ++j)
-                lds_x[NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u + slot * 16u + rbase + uint(j)] = src[j];
+                nr_put(lds_x[NR_LXB_ (uint(m) * uint(NR_CF) + k) * 256u + slot * 16u + rbase + uint(j)], src[j]);
 #else
             NR_FRAG_E4M3 dst;
             NR_LOAD_ACC_COL(dst, act_e4m3, tbase[m] + k * 256u, 16u);
@@ -409,17 +409,17 @@
         // lane L loads one gain pair - main (bit 3 = 0) or skip (bit 3 = 1) pair
         // 8*((L>>2)&1) + 4*(L>>4) + (L&3) of the 16; channel pair (k, j) of lane L is then at lane
         // (L & 16) | main/skip<<3 | k<<2 | j/2: a DPP row_share read, no per-lane gain loads.
-        const uint nr_gl = gl_SubgroupInvocationID;
+        const uint nr_gl = NR_LANE;
         const uint nr_gp = 8u * ((nr_gl >> 2u) & 1u) + 4u * (nr_gl >> 4u) + (nr_gl & 3u);
         const uint nr_gword = wgt_u32[(pc.blend_g_off + (((nr_gl >> 3u) & 1u) != 0u ? 0u : uint(NR_C)) + 2u * nr_gp) >> 1u];
-#define NR_GAIN_MAIN(k_, j_) unpackFloat2x16(subgroupShuffle(nr_gword, (gl_SubgroupInvocationID & 16u) | (uint(k_) << 2u) | (uint(j_) >> 1u)))
-#define NR_GAIN_SKIP(k_, j_) unpackFloat2x16(subgroupShuffle(nr_gword, (gl_SubgroupInvocationID & 16u) | 8u | (uint(k_) << 2u) | (uint(j_) >> 1u)))
+#define NR_GAIN_MAIN(k_, j_) unpackFloat2x16(NR_WAVE_SHUFFLE(nr_gword, (NR_LANE & 16u) | (uint(k_) << 2u) | (uint(j_) >> 1u)))
+#define NR_GAIN_SKIP(k_, j_) unpackFloat2x16(NR_WAVE_SHUFFLE(nr_gword, (NR_LANE & 16u) | 8u | (uint(k_) << 2u) | (uint(j_) >> 1u)))
 #endif
         uint nr_mp[NR_CF][4];
         // Lane L makes main pixel (2*b0 + b1, 2*b2 + b3) of the window's 4x4 (b = L's bits), so the
         // lane a tile's destination reads is (lane & 0x1A) | tile bits: a masked swizzle, which
         // RADV's tid-function pass turns into DPP8 (a VALU move) instead of ds_bpermute.
-        const uint nr_sl = gl_SubgroupInvocationID;
+        const uint nr_sl = NR_LANE;
         const uint nr_px = uint(2 * nr_rx0) + 2u * (nr_sl & 1u) + ((nr_sl >> 1u) & 1u);
         const uint nr_py = uint(2 * nr_ry0) + 2u * ((nr_sl >> 2u) & 1u) + ((nr_sl >> 3u) & 1u);
         const uint nr_it = (nr_py / 4u) * pc.blend_itiles_x + nr_px / 4u, nr_is = (nr_py % 4u) * 4u + nr_px % 4u;
@@ -445,7 +445,7 @@
                 const uint nr_stile = (uint(nr_ry0) + (uint(m) >> 1u)) * nr_stw + uint(nr_rx0) + (uint(m) & 1u);
                 const uint saddr = pc.blend_s_off + (nr_stile * uint(NR_CF) + uint(k)) * 256u + nr_slot * 16u + rbase;
                 const fe4m3vec4 sv4[2] = {blend_e4m3x4[saddr / 4u], blend_e4m3x4[saddr / 4u + 1u]};
-                const uint nr_sup = (gl_SubgroupInvocationID & 0x1Au) | (uint(m) & 1u) | ((uint(m) >> 1u) << 2u);
+                const uint nr_sup = (NR_LANE & 0x1Au) | (uint(m) & 1u) | ((uint(m) >> 1u) << 2u);
                 for (int j = 0; j < 8; j += 2) {
                     const uint ch = uint(k) * 16u + rbase + uint(j);
                     const f16vec2 sv2 = unpackFloat2x16(packHalf2x16(vec2(float(sv4[j / 4][j % 4]), float(sv4[j / 4][j % 4 + 1]))));
@@ -457,7 +457,7 @@
 #if NR_DIAG_NOBLEND
                     const f16vec2 xh2 = sv2;   // diagnostic (wrong picture): no main/gain math
 #else
-                    const f16vec2 xh2 = fma(sv2, gs2, unpackFloat2x16(subgroupShuffle(nr_mp[k][j / 2], nr_sup)));
+                    const f16vec2 xh2 = fma(sv2, gs2, unpackFloat2x16(NR_WAVE_SHUFFLE(nr_mp[k][j / 2], nr_sup)));
 #endif
                     NR_OPLIN(xh[m][k], j, xh2)
                 }
@@ -645,16 +645,16 @@
             {
                 // a store behind a condition that is never true keeps this
                 // a scalar branch; flattened, it was four v_cndmask a fragment.
-                for (int j=0;j<NR_XH_N;++j) xh[m][k][j]=NR_F16(0.0);
+                for (int j=0;j<NR_XH_N;++j) NR_XHC(xh[m][k],j)=NR_F16(0.0);
                 if (gl_NumWorkGroups.x == 0xffffffffu) act_e4m3[pc.o_off] = NR_E4M3(0.0);
             }
 #else
-                for (int j=0;j<NR_XH_N;++j) xh[m][k][j]=NR_F16(0.0);
+                for (int j=0;j<NR_XH_N;++j) NR_XHC(xh[m][k],j)=NR_F16(0.0);
 #endif
 #endif
 #if !NR_OOB_BRANCH
             if(NR_TOOB((tok0+uint(m)*16u)/16u))
-                for (int j=0;j<NR_XH_N;++j) xh[m][k][j]=NR_F16(0.0);
+                for (int j=0;j<NR_XH_N;++j) NR_XHC(xh[m][k],j)=NR_F16(0.0);
 #endif
             // Quantise the pair of components that are accumulator components j, j+1 of
             // this lane (rows 2j+h, 2j+2+h) and hand them to the operand across the halves.
@@ -672,15 +672,15 @@
             [[dont_flatten]] if(NR_TOOB((tok0+uint(m)*16u)/16u))
 #if NR_OOB_NOFLAT
             {
-                for(int j=0;j<16;++j)xb[m][k][j]=NR_E4M3(0.0);
+                for(int j=0;j<16;++j)NR_OPC(xb[m][k],j)=NR_E4M3(0.0);
                 if (gl_NumWorkGroups.x == 0xffffffffu) act_e4m3[pc.o_off] = NR_E4M3(0.0);
             }
 #else
-                for(int j=0;j<16;++j)xb[m][k][j]=NR_E4M3(0.0);
+                for(int j=0;j<16;++j)NR_OPC(xb[m][k],j)=NR_E4M3(0.0);
 #endif
 #else
             if(NR_TOOB((tok0+uint(m)*16u)/16u))
-                for(int j=0;j<16;++j)xb[m][k][j]=NR_E4M3(0.0);
+                for(int j=0;j<16;++j)NR_OPC(xb[m][k],j)=NR_E4M3(0.0);
 #endif
 #endif
         }
@@ -2477,7 +2477,7 @@
             // the same swap there, or those rows multiply each key's value by its neighbour's probability.
             if (nr_hi)
                 for (int c = 0; c < 16; c += 2) {
-                    const NR_E4M3 t = pb[m][j][c]; pb[m][j][c] = pb[m][j][c + 1]; pb[m][j][c + 1] = t;
+                    const NR_E4M3 t = NR_OPC(pb[m][j],c); NR_OPC(pb[m][j],c) = NR_OPC(pb[m][j],c + 1); NR_OPC(pb[m][j],c + 1) = t;
                 }
 #endif
         }
@@ -3055,8 +3055,8 @@
                               + uint(2*int(q&1u) + int((lane%4u)/2u));
                 const uint cc = 4u*(lane&1u) + 2u*((lane>>2u)&1u);   // first component of the pair
 #if NR_HWAVES
-                lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc)] = q0.x;
-                lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc + 1u)] = q0.y;
+                nr_put(lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc)], q0.x);
+                nr_put(lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc + 1u)], q0.y);
 #else
                 lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(cc)] = q0.x;
                 lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(cc + 1u)] = q0.y;
@@ -3074,7 +3074,7 @@
                 const uint cc = 4u*(lane&1u);                        // first component of the four
 #if NR_HWAVES
                 for (int c=0;c<4;++c)
-                    lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc + uint(c))] = pooled[0][c];
+                    nr_put(lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(cc + uint(c))], pooled[0][c]);
 #else
                 for (int c=0;c<4;++c)
                     lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(cc + uint(c))] = pooled[0][c];
@@ -3090,7 +3090,7 @@
                               + uint(2*int(q&1u) + int((lane%4u)/2u));
 #if NR_HWAVES
                 for (int c=0;c<8;++c)
-                    lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(c)] = pooled[c/4][c%4];
+                    nr_put(lds_x[NR_LXB_ uint(n)*256u + lp*16u + NR_ROW(c)], pooled[c/4][c%4]);
 #else
                 for (int c=0;c<8;++c)
                     lds_v[lp*uint(NR_C) + uint(n)*16u + NR_ROW(c)] = pooled[c/4][c%4];

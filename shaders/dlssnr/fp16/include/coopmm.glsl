@@ -5,8 +5,8 @@
 //
 // RDNA3 (gfx11, RX 7000) and Card-Agnostic Wave32 counterpart of fp8/include/coopmm.glsl.
 // When NR_SOFT_MMA == 0 (RDNA3 / CoopMat FP16), 16x16x16 WMMA uses GL_KHR_cooperative_matrix.
-// When NR_SOFT_MMA == 1 (Generic Wave32: RDNA2 RX 6800M, etc.), 16x16x16 FP16->FP32 MMA
-// runs via portable subgroupShuffle over the identical Wave32 accumulator layout.
+// When NR_SOFT_MMA == 1 (any GPU with FP16 and 32- or 64-lane subgroups), 16x16x16 FP16->FP32 MMA
+// runs via portable constant subgroupShuffleXor over the identical Wave32 accumulator layout.
 #include "coherent_act.glsl"
 #extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_shuffle : require
@@ -14,6 +14,13 @@
 
 #ifndef NR_SOFT_MMA
 #define NR_SOFT_MMA 0
+#endif
+#ifndef NR_LDS_BYTES
+#if NR_SOFT_MMA && (NR_C == 256 || (NR_C == 128 && defined(NR_WIDE_UPS_PROJECT)))
+#define NR_LDS_BYTES 1
+#else
+#define NR_LDS_BYTES 0
+#endif
 #endif
 
 #if NR_SOFT_MMA
@@ -30,6 +37,11 @@
 
 #define NR_E4M3 float16_t
 #define NR_F16  float16_t
+#if NR_LDS_BYTES
+#define NR_LDS_T uint8_t
+#else
+#define NR_LDS_T NR_E4M3
+#endif
 #ifndef NR_ROUND_HALF_UP
 #define NR_ROUND_HALF_UP 0
 #endif
@@ -38,17 +50,24 @@
 #define NR_OPERAND NR_F16
 
 #if NR_SOFT_MMA
-#define NR_FRAG_A     float16_t[16]
-#define NR_FRAG_B     float16_t[16]
+#define NR_FRAG_A     f16vec2[8]
+#define NR_FRAG_B     f16vec2[8]
+// A GPU whose narrowest subgroup is 64 lanes runs each half as a wave of its own: lane numbers are
+// taken modulo 32, and a value that is one per wave is not one per subgroup.
+#define NR_LANE (gl_SubgroupInvocationID & 31u)
+#define NR_WAVE_CONST(v) (gl_SubgroupSize > 32u ? (v) : subgroupBroadcastFirst(v))
+#define NR_WAVE_SHUFFLE(v, l) subgroupShuffle((v), (gl_SubgroupInvocationID & ~31u) | (l))
+// Operand component k as an lvalue: the software fragments pack two to a register.
+#define NR_OPC(f, k) (f)[(k) / 2][(k) % 2]
 #define NR_FRAG_ACC   float[8]
-#define NR_FRAG_A16   float16_t[16]
-#define NR_FRAG_B16   float16_t[16]
+#define NR_FRAG_A16   f16vec2[8]
+#define NR_FRAG_B16   f16vec2[8]
 #define NR_FRAG_ACC16 float16_t[8]
 #define NR_FRAG_E4M3  float16_t[8]
 
 #define NR_ACC_ZERO     float[8](0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0)
 #define NR_ACC16_ZERO   float16_t[8](NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0))
-#define NR_FRAG_A_ZERO  float16_t[16](NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0),NR_F16(0.0))
+#define NR_FRAG_A_ZERO f16vec2[8](f16vec2(0.0hf),f16vec2(0.0hf),f16vec2(0.0hf),f16vec2(0.0hf),f16vec2(0.0hf),f16vec2(0.0hf),f16vec2(0.0hf),f16vec2(0.0hf))
 #define NR_FRAG_B_ZERO  NR_FRAG_A_ZERO
 
 float16_t[8] nr_narrow_acc(const float acc[8]) {
@@ -68,60 +87,83 @@ float[8] nr_widen_acc(const float acc[8]) { return acc; }
 #define NR_WIDEN_ACC(acc)  nr_widen_acc(acc)
 #define NR_WIDEN_A16(a)    (a)
 
+// Every value the network keeps in shared memory is already on the e4m3 grid. NR_LDS_BYTES stores it as
+// its code byte, which halves the 64 KB the widest layers need: many GPUs offer 48 KB, and some 32. Exact, and
+// free of f16 subnormals, which a GPU may flush.
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+f16vec2 nr_e4m3_unpack(u16vec2 code) {
+    const u16vec2 m = code & 0x7Fus;
+    const f16vec2 v = mix(uint16BitsToFloat16((m << 7us) + 0x2000us), f16vec2(m) * 0.001953125hf, lessThan(m, u16vec2(8us)));
+    return uint16BitsToFloat16(float16BitsToUint16(v) | ((code & 0x80us) << 8us));
+}
+uint8_t nr_e4m3_pack(float16_t v) {
+    const uint16_t u = float16BitsToUint16(v), a = u & 0x7FFFus;
+    const uint16_t m = a < 0x2400us ? uint16_t(uint16BitsToFloat16(a) * 512.0hf) : (a - 0x2000us) >> 7us;
+    return uint8_t(m | ((u >> 8us) & 0x80us));
+}
+f16vec2 nr_get2(float16_t x, float16_t y) { return f16vec2(x, y); }
+f16vec2 nr_get2(uint8_t x, uint8_t y) { return nr_e4m3_unpack(u16vec2(x, y)); }
+float16_t nr_get1(float16_t x) { return x; }
+float nr_get1(float x) { return x; }
+void nr_put(out float16_t d, float16_t v) { d = v; }
+void nr_put(out float d, float v) { d = v; }
+void nr_put(out uint8_t d, float16_t v) { d = nr_e4m3_pack(v); }
+
 #define NR_LOAD_A(frag, arr, off, stride) do { \
-    const uint nr_r_ = gl_SubgroupInvocationID & 15u; \
+    const uint nr_r_ = NR_LANE & 15u; \
     const uint nr_base_ = uint(off) + nr_r_ * uint(stride); \
-    for (uint nr_k_ = 0u; nr_k_ < 16u; ++nr_k_) (frag)[nr_k_] = (arr)[nr_base_ + nr_k_]; \
+    for (uint nr_k_ = 0u; nr_k_ < 8u; ++nr_k_) (frag)[nr_k_] = nr_get2((arr)[nr_base_ + 2u * nr_k_], (arr)[nr_base_ + 2u * nr_k_ + 1u]); \
 } while (false)
 
 #define NR_LOAD_A_COL(frag, arr, off, stride) do { \
-    const uint nr_r_ = gl_SubgroupInvocationID & 15u; \
+    const uint nr_r_ = NR_LANE & 15u; \
     const uint nr_base_ = uint(off) + nr_r_; \
     const uint nr_st_ = uint(stride); \
-    for (uint nr_k_ = 0u; nr_k_ < 16u; ++nr_k_) (frag)[nr_k_] = (arr)[nr_base_ + nr_k_ * nr_st_]; \
+    for (uint nr_k_ = 0u; nr_k_ < 8u; ++nr_k_) (frag)[nr_k_] = nr_get2((arr)[nr_base_ + (2u * nr_k_) * nr_st_], (arr)[nr_base_ + (2u * nr_k_ + 1u) * nr_st_]); \
 } while (false)
 
 #define NR_LOAD_B(frag, arr, off, stride) do { \
-    const uint nr_c_ = gl_SubgroupInvocationID & 15u; \
+    const uint nr_c_ = NR_LANE & 15u; \
     const uint nr_base_ = uint(off) + nr_c_ * uint(stride); \
-    for (uint nr_k_ = 0u; nr_k_ < 16u; ++nr_k_) (frag)[nr_k_] = (arr)[nr_base_ + nr_k_]; \
+    for (uint nr_k_ = 0u; nr_k_ < 8u; ++nr_k_) (frag)[nr_k_] = nr_get2((arr)[nr_base_ + 2u * nr_k_], (arr)[nr_base_ + 2u * nr_k_ + 1u]); \
 } while (false)
 
 #define NR_LOAD_B_ROW(frag, arr, off, stride) do { \
-    const uint nr_c_ = gl_SubgroupInvocationID & 15u; \
+    const uint nr_c_ = NR_LANE & 15u; \
     const uint nr_base_ = uint(off) + nr_c_; \
     const uint nr_st_ = uint(stride); \
-    for (uint nr_k_ = 0u; nr_k_ < 16u; ++nr_k_) (frag)[nr_k_] = (arr)[nr_base_ + nr_k_ * nr_st_]; \
+    for (uint nr_k_ = 0u; nr_k_ < 8u; ++nr_k_) (frag)[nr_k_] = nr_get2((arr)[nr_base_ + (2u * nr_k_) * nr_st_], (arr)[nr_base_ + (2u * nr_k_ + 1u) * nr_st_]); \
 } while (false)
 
 #define NR_LOAD_ACC(frag, arr, off, stride) do { \
-    const uint nr_c_ = gl_SubgroupInvocationID & 15u; \
-    const uint nr_p_ = gl_SubgroupInvocationID >> 4; \
+    const uint nr_c_ = NR_LANE & 15u; \
+    const uint nr_p_ = NR_LANE >> 4; \
     const uint nr_base_ = uint(off) + nr_c_; \
     const uint nr_st_ = uint(stride); \
-    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) (frag)[nr_i_] = (arr)[nr_base_ + (2u * nr_i_ + nr_p_) * nr_st_]; \
+    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) (frag)[nr_i_] = nr_get1((arr)[nr_base_ + (2u * nr_i_ + nr_p_) * nr_st_]); \
 } while (false)
 
 #define NR_LOAD_ACC_COL(frag, arr, off, stride) do { \
-    const uint nr_c_ = gl_SubgroupInvocationID & 15u; \
-    const uint nr_p_ = gl_SubgroupInvocationID >> 4; \
+    const uint nr_c_ = NR_LANE & 15u; \
+    const uint nr_p_ = NR_LANE >> 4; \
     const uint nr_base_ = uint(off) + nr_c_ * uint(stride) + nr_p_; \
-    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) (frag)[nr_i_] = (arr)[nr_base_ + 2u * nr_i_]; \
+    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) (frag)[nr_i_] = nr_get1((arr)[nr_base_ + 2u * nr_i_]); \
 } while (false)
 
 #define NR_STORE_ACC(frag, arr, off, stride) do { \
-    const uint nr_c_ = gl_SubgroupInvocationID & 15u; \
-    const uint nr_p_ = gl_SubgroupInvocationID >> 4; \
+    const uint nr_c_ = NR_LANE & 15u; \
+    const uint nr_p_ = NR_LANE >> 4; \
     const uint nr_base_ = uint(off) + nr_c_; \
     const uint nr_st_ = uint(stride); \
-    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) (arr)[nr_base_ + (2u * nr_i_ + nr_p_) * nr_st_] = (frag)[nr_i_]; \
+    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) nr_put((arr)[nr_base_ + (2u * nr_i_ + nr_p_) * nr_st_], (frag)[nr_i_]); \
 } while (false)
 
 #define NR_STORE_ACC_COL(frag, arr, off, stride) do { \
-    const uint nr_c_ = gl_SubgroupInvocationID & 15u; \
-    const uint nr_p_ = gl_SubgroupInvocationID >> 4; \
+    const uint nr_c_ = NR_LANE & 15u; \
+    const uint nr_p_ = NR_LANE >> 4; \
     const uint nr_base_ = uint(off) + nr_c_ * uint(stride) + nr_p_; \
-    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) (arr)[nr_base_ + 2u * nr_i_] = (frag)[nr_i_]; \
+    for (uint nr_i_ = 0u; nr_i_ < 8u; ++nr_i_) nr_put((arr)[nr_base_ + 2u * nr_i_], (frag)[nr_i_]); \
 } while (false)
 
 #define fe4m3vec2 f16vec2
@@ -136,31 +178,81 @@ float[8] nr_widen_acc(const float acc[8]) { return acc; }
     (v) += subgroupShuffleXor((v), 4u); \
     (v) += subgroupShuffleXor((v), 8u); }
 
-void nr_soft_mma_f32(inout float acc[8], const float16_t a[16], const float16_t b[16]) {
-    const uint par = gl_SubgroupInvocationID >> 4;
-    uint apack[8];
-    for (int p = 0; p < 8; ++p)
-        apack[p] = packFloat2x16(f16vec2(a[2 * p], a[2 * p + 1]));
-    [[dont_unroll]] for (int c = 0; c < 8; ++c) {
-        const uint src = 2u * uint(c) + par;
-        float s = acc[c];
-        for (int p = 0; p < 8; ++p) {
-            const f16vec2 av = unpackFloat2x16(subgroupShuffle(apack[p], src));
-            s = fma(float(av.x), float(b[2 * p]),     s);
-            s = fma(float(av.y), float(b[2 * p + 1]), s);
-        }
-        acc[c] = s;
+// 1: sum a product's eight k pairs in FP16 before the FP32 accumulator (packed, two sums an
+// instruction). 0: FP32 throughout, 40-60% slower. Against the FP16 matrix picture: RMS 0.0029 and
+// 0.0016, where the FP8 and FP16 matrix versions differ by 0.0021.
+#ifndef NR_SOFT_ACC16
+#define NR_SOFT_ACC16 1
+#endif
+#if NR_SOFT_ACC16
+#define NR_SOFT_T f16vec2
+#define NR_SOFT_ADD(t, r) t = fma(unpackFloat2x16(r), nr_b, t);
+#define NR_SOFT_SUM(t) (float((t).x) + float((t).y))
+#else
+#define NR_SOFT_T float
+#define NR_SOFT_ADD(t, r) { const f16vec2 nr_v = unpackFloat2x16(r); \
+    t = fma(float(nr_v.y), float(nr_b.y), fma(float(nr_v.x), float(nr_b.x), t)); }
+#define NR_SOFT_SUM(t) (t)
+#endif
+#define NR_SOFT_K(k) { \
+    const f16vec2 nr_b = b[k]; \
+    uint nr_r = packFloat2x16(a[k]); \
+    const uint nr_o = subgroupShuffleXor(nr_r, 1u); \
+    nr_r = nr_odd ? nr_o : nr_r; \
+    NR_SOFT_ADD(t0, nr_r) \
+    NR_SOFT_ADD(t1, subgroupShuffleXor(nr_r, 2u)) \
+    NR_SOFT_ADD(t2, subgroupShuffleXor(nr_r, 4u)) \
+    NR_SOFT_ADD(t3, subgroupShuffleXor(nr_r, 6u)) \
+    NR_SOFT_ADD(t4, subgroupShuffleXor(nr_r, 8u)) \
+    NR_SOFT_ADD(t5, subgroupShuffleXor(nr_r, 10u)) \
+    NR_SOFT_ADD(t6, subgroupShuffleXor(nr_r, 12u)) \
+    NR_SOFT_ADD(t7, subgroupShuffleXor(nr_r, 14u)) }
+#define NR_SOFT_SWAP(f, x, y) { const float nr_p = x, nr_q = y; x = (f) ? nr_q : nr_p; y = (f) ? nr_p : nr_q; }
+
+// One 16x16x16 product, laid out as the hardware's: lane l = 16h + n of a wave accumulates column n
+// of rows 2i + h, i = 0..7, from lane half h's OWN A rows and OWN B columns. The halves may hold
+// their k pairs in different orders (NR_OP_KSWAP), so A must never be read from the other half.
+//
+// Every exchange is a constant XOR, which is one permute or swizzle instruction on every GPU
+// that has them, where a computed subgroupShuffle index is a loop over lanes on some. Step i
+// therefore holds row 2(i ^ (n >> 1)) + h, and the three swap rounds put the rows in order.
+//
+// NR_LOW_REGISTERS keeps the operands out of registers and the code small, for compilers that cannot
+// allocate the unrolled version (Mesa's older Intel one). Same bits, up to twice the time on RADV.
+//
+// The condition is always true. It keeps the exchanged operands out of common subexpression
+// elimination: a fragment is multiplied several times over, and sharing its 64 exchanged pairs
+// between the products kept them all live. RADV spilled thousands of registers, for 2-3x the time.
+void nr_soft_mma_f32(inout float acc[8], const f16vec2 a[8], const f16vec2 b[8]) {
+    [[dont_flatten]] if (gl_NumWorkGroups.x != 0xffffffffu) {
+        const uint nr_l = NR_LANE;
+        const bool nr_odd = ((nr_l ^ (nr_l >> 4)) & 1u) != 0u;
+        NR_SOFT_T t0 = NR_SOFT_T(0.0), t1 = t0, t2 = t0, t3 = t0, t4 = t0, t5 = t0, t6 = t0, t7 = t0;
+#if NR_LOW_REGISTERS
+        [[dont_unroll]] for (int nr_k = 0; nr_k < 8; ++nr_k) NR_SOFT_K(nr_k)
+#else
+        NR_SOFT_K(0) NR_SOFT_K(1) NR_SOFT_K(2) NR_SOFT_K(3)
+        NR_SOFT_K(4) NR_SOFT_K(5) NR_SOFT_K(6) NR_SOFT_K(7)
+#endif
+        float u0 = NR_SOFT_SUM(t0), u1 = NR_SOFT_SUM(t1), u2 = NR_SOFT_SUM(t2), u3 = NR_SOFT_SUM(t3),
+              u4 = NR_SOFT_SUM(t4), u5 = NR_SOFT_SUM(t5), u6 = NR_SOFT_SUM(t6), u7 = NR_SOFT_SUM(t7);
+        const bool nr_f0 = (nr_l & 2u) != 0u, nr_f1 = (nr_l & 4u) != 0u, nr_f2 = (nr_l & 8u) != 0u;
+        NR_SOFT_SWAP(nr_f0, u0, u1) NR_SOFT_SWAP(nr_f0, u2, u3) NR_SOFT_SWAP(nr_f0, u4, u5) NR_SOFT_SWAP(nr_f0, u6, u7)
+        NR_SOFT_SWAP(nr_f1, u0, u2) NR_SOFT_SWAP(nr_f1, u1, u3) NR_SOFT_SWAP(nr_f1, u4, u6) NR_SOFT_SWAP(nr_f1, u5, u7)
+        NR_SOFT_SWAP(nr_f2, u0, u4) NR_SOFT_SWAP(nr_f2, u1, u5) NR_SOFT_SWAP(nr_f2, u2, u6) NR_SOFT_SWAP(nr_f2, u3, u7)
+        acc[0] += u0; acc[1] += u1; acc[2] += u2; acc[3] += u3;
+        acc[4] += u4; acc[5] += u5; acc[6] += u6; acc[7] += u7;
     }
 }
-void nr_soft_mma_f32(inout float16_t acc[8], const float16_t a[16], const float16_t b[16]) {
-    float tmp[8];
-    for (int i = 0; i < 8; ++i) tmp[i] = float(acc[i]);
-    nr_soft_mma_f32(tmp, a, b);
-    for (int i = 0; i < 8; ++i) acc[i] = float16_t(tmp[i]);
-}
+
 #define NR_MMA(acc, a, b) nr_soft_mma_f32((acc), (a), (b))
 
 #else
+#define NR_OPC(f, k) (f)[k]
+#define nr_put(d, v) (d) = (v)
+#define NR_LANE gl_SubgroupInvocationID
+#define NR_WAVE_CONST(v) subgroupBroadcastFirst(v)
+#define NR_WAVE_SHUFFLE(v, l) subgroupShuffle((v), (l))
 #define NR_FRAG_A   coopmat<NR_OPERAND, gl_ScopeSubgroup, 16, 16, gl_MatrixUseA>
 #define NR_FRAG_B   coopmat<NR_OPERAND, gl_ScopeSubgroup, 16, 16, gl_MatrixUseB>
 

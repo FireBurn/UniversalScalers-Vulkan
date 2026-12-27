@@ -4,6 +4,7 @@
 // software MMA fallback (AMD RDNA2 RX 6800M, etc.), FP16 CoopMat, and FP8 CoopMat.
 
 #include "usvk_neural_render.h"
+#include "usvk_capabilities.h"
 #include "internal/usvk_backend_common.h"
 
 #include "dlssnr/nr_gpu_arch.hpp"
@@ -82,11 +83,11 @@ nr::arch::GpuArch tierToArch(UsVkNrTier tier) {
     }
 }
 
-const char *tierSubdir(UsVkNrTier tier) {
+const char *tierSubdir(UsVkNrTier tier, bool smallShaders) {
     switch (tier) {
     case USVK_NR_TIER_COOPMAT_FP8: return "rdna4_fp8";
     case USVK_NR_TIER_COOPMAT_FP16: return "rdna3_coopmat";
-    case USVK_NR_TIER_WAVE32_SW: return "generic_wave32";
+    case USVK_NR_TIER_WAVE32_SW: return smallShaders ? "generic_lowreg" : "generic_wave32";
     default: return "";
     }
 }
@@ -327,8 +328,8 @@ const char *usvkNrGetTierName(UsVkNrTier tier) {
     switch (tier) {
     case USVK_NR_TIER_AUTO: return "Auto";
     case USVK_NR_TIER_WAVE32_SW: return "Wave32 FP16 Software MMA";
-    case USVK_NR_TIER_COOPMAT_FP16: return "CoopMat FP16 (RDNA3 / RTX / Arc)";
-    case USVK_NR_TIER_COOPMAT_FP8: return "CoopMat FP8 (RDNA4 / RTX 50)";
+    case USVK_NR_TIER_COOPMAT_FP16: return "CoopMat FP16 (RDNA3)";
+    case USVK_NR_TIER_COOPMAT_FP8: return "CoopMat FP8 (RDNA4)";
     default: break;
     }
     return "Unknown";
@@ -408,8 +409,11 @@ UsVkResult usvkNrCreate(
         return USVK_ERROR_MISSING_ASSETS;
     }
 
+    UsVkGpuCapabilities hardware;
+    const bool smallShaders = usvkQueryDeviceCapabilities(createInfo->physicalDevice, &hardware) &&
+        hardware.needsSmallShaders;
     std::error_code ec;
-    const std::filesystem::path tierDir = std::filesystem::path(baseShaderDir) / tierSubdir(chosenTier);
+    const std::filesystem::path tierDir = std::filesystem::path(baseShaderDir) / tierSubdir(chosenTier, smallShaders);
     const std::filesystem::path passesDir = std::filesystem::path(baseShaderDir) / "passes";
     if (!std::filesystem::is_directory(tierDir, ec) || !std::filesystem::is_directory(passesDir, ec)) {
         copyError(outError, outErrorSize, "DLSS NR SPIR-V directory missing: " + tierDir.string());

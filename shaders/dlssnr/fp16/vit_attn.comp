@@ -409,7 +409,7 @@ void main() {
         bool nr_ok;
         do {
             nr_ok = true;
-            for (uint nr_t = gl_LocalInvocationID.x; nr_t < nr_nt; nr_t += gl_SubgroupSize) {
+            for (uint nr_t = gl_LocalInvocationID.x; nr_t < nr_nt; nr_t += 32u) {
                 const uint nr_tx = nr_tc_w[nr_ttb + nr_t];
                 if (nr_tx != 0xFFFFFFFFu &&
                     atomicAdd(nr_tc_u[nr_twt + (nr_tx & 0xFFFFFu)], 0u) < (nr_tx >> 20u) * nr_te) nr_ok = false;
@@ -458,7 +458,7 @@ void main() {
 #if NR_VTRANS
     // ---- S^T = K.Q^T, then ctx^T = V^T.P^T, with no shared memory ----------
     const uint wave = lane / 32u, qb0 = wave * 16u * uint(NR_QB);
-    const uint sl = gl_SubgroupInvocationID;
+    const uint sl = NR_LANE;
     // Component `c` of lane `l` is element `(2*c + l/16, l%16)` (NR_ACC_ROW), and
     // the axes under it have swapped. `NR_ACC_ROW(sl, c)` is a **key** on the logit
     // fragment and an output **dim** on the context fragment, and `col` is the
@@ -665,7 +665,7 @@ void main() {
     // This wave's query blocks, and its two halves of the output dims. Above 32
     // queries each wave takes NR_QB of them, at `qb0 + 16*b`.
     const uint wave = lane / 32u, qb0 = wave * 16u * uint(NR_QB);
-    const uint sl = gl_SubgroupInvocationID;
+    const uint sl = NR_LANE;
     // Component `c` is element `(2*c + sl/16, sl%16)` of a 16x16 fragment, so
     // `NR_ACC_ROW(sl, c)` is this component's query and `col` its key or its output dim.
     const uint col = NR_ACC_COL(sl);
@@ -812,9 +812,9 @@ void main() {
                 part[b][c] = kb == 0u ? pair : float(NR_F16(NR_F16(part[b][c]) + NR_F16(pair)));
                 if (kb + 16u == uint(NR_KC)) {
                     uint base = (sl & ~15u) + (col & 1u);
-                    NR_F16 sum = NR_F16(subgroupShuffle(part[b][c], base));
+                    NR_F16 sum = NR_F16(NR_WAVE_SHUFFLE(part[b][c], base));
                     for (uint k = 1u; k < 4u; ++k)
-                        sum = NR_F16(sum + NR_F16(subgroupShuffle(part[b][c], base + k*2u)));
+                        sum = NR_F16(sum + NR_F16(NR_WAVE_SHUFFLE(part[b][c], base + k*2u)));
                     sum = NR_F16(sum + NR_F16(subgroupShuffleXor(float(sum), 1u)));
                     den[b][c] = float(NR_F16(NR_F16(den[b][c]) + sum));
                 }
@@ -834,9 +834,9 @@ void main() {
                     // is an f16->f32->f16 round trip: exact, and two `v_cvt`
                     // each way that the bitcast does not pay.
                     uint packed=packFloat2x16(v);
-                    f16vec2 sum=unpackFloat2x16(subgroupShuffle(packed,base));
+                    f16vec2 sum=unpackFloat2x16(NR_WAVE_SHUFFLE(packed,base));
                     for(uint k=1u;k<4u;++k)
-                        sum=sum+unpackFloat2x16(subgroupShuffle(packed,base+k*2u));
+                        sum=sum+unpackFloat2x16(NR_WAVE_SHUFFLE(packed,base+k*2u));
                     sum=sum+unpackFloat2x16(subgroupShuffleXor(packFloat2x16(sum),1u));
                     f16vec2 total=f16vec2(den[b][c],den[b][c+1])+sum;
                     den[b][c]=float(total.x);den[b][c+1]=float(total.y);

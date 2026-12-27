@@ -772,7 +772,7 @@ float nr_fast_exp(float x) {
 // and the chunk base are added once; each k step is a literal, which goes
 // into the load's immediate offset instead of two VALU adds per fragment.
 #define NR_FILL16(dst, a, b, c, d) \
-    for (int v = 0; v < 4; ++v) { dst[v] = a[v]; dst[v + 4] = b[v]; dst[v + 8] = c[v]; dst[v + 12] = d[v]; }
+    for (int v = 0; v < 4; ++v) { NR_OPC(dst, v) = a[v]; NR_OPC(dst, v + 4) = b[v]; NR_OPC(dst, v + 8) = c[v]; NR_OPC(dst, v + 12) = d[v]; }
 #define NR_QLA_I(i) NR_QG(i) { const uint nrq = (qal4[i] + k04) + kkl * 4u; \
     const fe4m3vec4 r0 = act_e4m3x4[nrq], r1 = act_e4m3x4[nrq + 1u], \
                     r2 = act_e4m3x4[nrq + 2u], r3 = act_e4m3x4[nrq + 3u]; \
@@ -975,7 +975,7 @@ void main() {
     // Each wave is 32 consecutive invocations, so tid/32 is one value per
     // wave; readfirstlane makes the compiler see that (the tile tests and
     // token bases below become scalar).
-    const uint wave = subgroupBroadcastFirst(tid / 32u);
+    const uint wave = NR_WAVE_CONST(tid / 32u);
 #else
     const uint wave = tid / 32u;
 #endif
@@ -1460,7 +1460,7 @@ void main() {
                 // denominator below produce for these bias-only columns, so the PV product and its epilogue are unchanged.
                 // Every component of the fragment: a gfx11 B fragment holds all sixteen keys in each lane (the loop
                 // below fills pf[n][0..15]), not RDNA4's eight - with eight, keys 8..15 multiplied undefined values.
-                for (int n = 0; n < 4; ++n) for (int c = 0; c < pf[n].length(); ++c) pf[n][c] = NR_E4M3(NR_F16(0.015625));
+                for (int n = 0; n < 4; ++n) for (int c = 0; c < 16; ++c) NR_OPC(pf[n], c) = NR_E4M3(NR_F16(0.015625));
             } else {
 #endif
             NR_FRAG_ACC lg[4];
@@ -1538,8 +1538,8 @@ void main() {
                     const f16vec2 other = unpackFloat2x16(subgroupShuffleXor(packFloat2x16(mine), 16u));
                     const f16vec2 even = upper ? other : mine;   // rows 2c, 2c+2
                     const f16vec2 odd  = upper ? mine : other;   // rows 2c+1, 2c+3
-                    pf[n][2 * c]     = even.x; pf[n][2 * c + 1] = odd.x;
-                    pf[n][2 * c + 2] = even.y; pf[n][2 * c + 3] = odd.y;
+                    NR_OPC(pf[n], 2 * c) = even.x; NR_OPC(pf[n], 2 * c + 1) = odd.x;
+                    NR_OPC(pf[n], 2 * c + 2) = even.y; NR_OPC(pf[n], 2 * c + 3) = odd.y;
                 }
 #if NR_CONSTH
             }

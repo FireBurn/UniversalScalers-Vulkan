@@ -9,7 +9,7 @@
 #endif
 #if NR_WAVE_UNIFORM
 #extension GL_KHR_shader_subgroup_ballot : require
-#define NR_WAVE_OF(t) subgroupBroadcastFirst((t) / 32u)
+#define NR_WAVE_OF(t) NR_WAVE_CONST((t) / 32u)
 #else
 #define NR_WAVE_OF(t) ((t) / 32u)
 #endif
@@ -1233,7 +1233,7 @@ void nr_finish_qkv_pair(NR_FRAG_ACC a, NR_FRAG_ACC b, uint tok0, uint ch0, uint 
             NR_QKV_FOLD_PAIR(2u)
             NR_QKV_FOLD_PAIR(1u)
 #if !NR_QKV_NO_BCAST
-            sum=unpackFloat2x16(subgroupShuffle(packFloat2x16(sum),lane & 16u));
+            sum=unpackFloat2x16(NR_WAVE_SHUFFLE(packFloat2x16(sum),lane & 16u));
 #endif
             f16vec2 inv=f16vec2(inversesqrt(vec2(max(sum,f16vec2(NR_F16(0.000062))))));
 #if NR_QKV_SOURCE_ORDER
@@ -1358,8 +1358,8 @@ void nr_finish_qkv_pair(NR_FRAG_ACC a, NR_FRAG_ACC b, uint tok0, uint ch0, uint 
     const uint nrq = (alane4[i] + akc4) + NR_AKOFF(kknext) / 4u; \
     const fe4m3vec4 r0 = act_e4m3x4[nrq], r1 = act_e4m3x4[nrq + 1u]; \
     const fe4m3vec4 r2 = act_e4m3x4[nrq + 2u], r3 = act_e4m3x4[nrq + 3u]; \
-    for (int v = 0; v < 4; ++v) { fa[cur][i][v] = r0[v]; fa[cur][i][v + 4] = r1[v]; \
-                                  fa[cur][i][v + 8] = r2[v]; fa[cur][i][v + 12] = r3[v]; } }
+    for (int v = 0; v < 4; ++v) { NR_OPC(fa[cur][i], v) = r0[v]; NR_OPC(fa[cur][i], v + 4) = r1[v]; \
+                                  NR_OPC(fa[cur][i], v + 8) = r2[v]; NR_OPC(fa[cur][i], v + 12) = r3[v]; } }
 #elif NR_KOFF_SPLIT
 // k0 is a multiple of NR_KCHUNK, so (k0 + kk)/16 == k0/16 + kk/16. Adding
 // the per-chunk part once (akc/bkc) and the per-step part as a literal lets
@@ -1385,9 +1385,9 @@ void nr_finish_qkv_pair(NR_FRAG_ACC a, NR_FRAG_ACC b, uint tok0, uint ch0, uint 
     const fe4m3vec4 w4=wgt_pair4[nrq+64u],w5=wgt_pair4[nrq+65u]; \
     const fe4m3vec4 w6=wgt_pair4[nrq+66u],w7=wgt_pair4[nrq+67u]; \
     for(int v=0;v<4;++v) { \
-        fb[cur][j][v]=w0[v]; fb[cur][j][v+4]=w1[v]; fb[cur][j][v+8]=w4[v]; fb[cur][j][v+12]=w5[v]; \
-        fb[cur][((j)+1)%NR_NFRAG][v]=w2[v]; fb[cur][((j)+1)%NR_NFRAG][v+4]=w3[v]; \
-        fb[cur][((j)+1)%NR_NFRAG][v+8]=w6[v]; fb[cur][((j)+1)%NR_NFRAG][v+12]=w7[v]; \
+        NR_OPC(fb[cur][j], v) =w0[v]; NR_OPC(fb[cur][j], v+4) =w1[v]; NR_OPC(fb[cur][j], v+8) =w4[v]; NR_OPC(fb[cur][j], v+12) =w5[v]; \
+        NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v) =w2[v]; NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v+4) =w3[v]; \
+        NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v+8) =w6[v]; NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v+12) =w7[v]; \
     } }
 #elif defined(NR_B_DIRECT)
 #define NR_LDB_J(j)  NR_LOAD_B(fb[cur][j], NR_B_GLOBAL, NR_BADDR(j), NR_BSTRIDE);
@@ -1421,8 +1421,8 @@ shared fe4m3vec4 lds_av[2 * NR_LDSV_V4];
 #define NR_LDA_I(i) { \
     const uint nrq = lbuf + (uint(i) * uint(NR_KFRAG) + kknext / 16u) * 64u + ldsv_lane4; \
     const fe4m3vec4 r0 = lds_av[nrq], r1 = lds_av[nrq + 1u], r2 = lds_av[nrq + 2u], r3 = lds_av[nrq + 3u]; \
-    for (int v = 0; v < 4; ++v) { fa[cur][i][v] = r0[v]; fa[cur][i][v + 4] = r1[v]; \
-                                  fa[cur][i][v + 8] = r2[v]; fa[cur][i][v + 12] = r3[v]; } }
+    for (int v = 0; v < 4; ++v) { NR_OPC(fa[cur][i], v) = r0[v]; NR_OPC(fa[cur][i], v + 4) = r1[v]; \
+                                  NR_OPC(fa[cur][i], v + 8) = r2[v]; NR_OPC(fa[cur][i], v + 12) = r3[v]; } }
 // unit u = tile t (= i * NR_KFRAG + kt) * 16 + e; tile (i, kt) is 256 contiguous
 // bytes at token tile mg0/16 + i, k tile k0/16 + kt of the tile-blocked arena.
 #define NR_LDSV_FETCH(kc0) \
@@ -1462,9 +1462,9 @@ shared fe4m3vec4 lds_bv[2 * NR_BLDSV_V4];
     const fe4m3vec4 w0=lds_bv[nrq],w1=lds_bv[nrq+1u],w2=lds_bv[nrq+2u],w3=lds_bv[nrq+3u]; \
     const fe4m3vec4 w4=lds_bv[nrq+64u],w5=lds_bv[nrq+65u],w6=lds_bv[nrq+66u],w7=lds_bv[nrq+67u]; \
     for(int v=0;v<4;++v) { \
-        fb[cur][j][v]=w0[v]; fb[cur][j][v+4]=w1[v]; fb[cur][j][v+8]=w4[v]; fb[cur][j][v+12]=w5[v]; \
-        fb[cur][((j)+1)%NR_NFRAG][v]=w2[v]; fb[cur][((j)+1)%NR_NFRAG][v+4]=w3[v]; \
-        fb[cur][((j)+1)%NR_NFRAG][v+8]=w6[v]; fb[cur][((j)+1)%NR_NFRAG][v+12]=w7[v]; \
+        NR_OPC(fb[cur][j], v) =w0[v]; NR_OPC(fb[cur][j], v+4) =w1[v]; NR_OPC(fb[cur][j], v+8) =w4[v]; NR_OPC(fb[cur][j], v+12) =w5[v]; \
+        NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v) =w2[v]; NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v+4) =w3[v]; \
+        NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v+8) =w6[v]; NR_OPC(fb[cur][((j)+1)%NR_NFRAG], v+12) =w7[v]; \
     } }
 // unit u = record r (= pl * NR_KFRAG + kt) * 32 + e: record (pair ng0/32 + pl, k tile k0/16 + kt)
 #define NR_BLDSV_FETCH(kc0) \
@@ -1544,10 +1544,10 @@ shared fe4m3vec4 lds_bv[2 * NR_BLDSV_V4];
     const uint nrq = (alane4[i] + akc4) + NR_AKOFF(kknext) / 4u; \
     const fe4m3vec4 r0 = act_e4m3x4[nrq], r1 = act_e4m3x4[nrq + 1u], r2 = act_e4m3x4[nrq + 2u], r3 = act_e4m3x4[nrq + 3u]; \
     const int cur2 = (cur + 1) % NR_PIPE; \
-    for (int v = 0; v < 4; ++v) { fa[cur][i][v] = r0[v]; fa[cur][i][v + 4] = r1[v]; \
-                                  fa[cur][i][v + 8] = r0[v]; fa[cur][i][v + 12] = r1[v]; \
-                                  fa[cur2][i][v] = r2[v]; fa[cur2][i][v + 4] = r3[v]; \
-                                  fa[cur2][i][v + 8] = r2[v]; fa[cur2][i][v + 12] = r3[v]; } }
+    for (int v = 0; v < 4; ++v) { NR_OPC(fa[cur][i], v) = r0[v]; NR_OPC(fa[cur][i], v + 4) = r1[v]; \
+                                  NR_OPC(fa[cur][i], v + 8) = r0[v]; NR_OPC(fa[cur][i], v + 12) = r1[v]; \
+                                  NR_OPC(fa[cur2][i], v) = r2[v]; NR_OPC(fa[cur2][i], v + 4) = r3[v]; \
+                                  NR_OPC(fa[cur2][i], v + 8) = r2[v]; NR_OPC(fa[cur2][i], v + 12) = r3[v]; } }
 #endif
 // NR_A_KPAIR: A (tokens) stored K-pair interleaved by its producer
 // (NR_OUT_KPAIR): 512-element records of two 16-channel tiles, lane l's 16 elements
@@ -1569,10 +1569,10 @@ shared fe4m3vec4 lds_bv[2 * NR_BLDSV_V4];
     const uint nrq = (alane4[i] + akc4) + NR_AKOFF(kknext) / 4u; \
     const fe4m3vec4 r0 = act_e4m3x4[nrq], r1 = act_e4m3x4[nrq + 1u], r2 = act_e4m3x4[nrq + 2u], r3 = act_e4m3x4[nrq + 3u]; \
     const fe4m3vec4 r4 = act_e4m3x4[nrq + 64u], r5 = act_e4m3x4[nrq + 65u], r6 = act_e4m3x4[nrq + 66u], r7 = act_e4m3x4[nrq + 67u]; \
-    for (int v = 0; v < 4; ++v) { fa[cur][i][v] = r0[v]; fa[cur][i][v + 4] = r1[v]; \
-                                  fa[cur][i][v + 8] = r4[v]; fa[cur][i][v + 12] = r5[v]; \
-                                  kpa_hi[i][v] = r2[v]; kpa_hi[i][v + 4] = r3[v]; \
-                                  kpa_hi[i][v + 8] = r6[v]; kpa_hi[i][v + 12] = r7[v]; } }
+    for (int v = 0; v < 4; ++v) { NR_OPC(fa[cur][i], v) = r0[v]; NR_OPC(fa[cur][i], v + 4) = r1[v]; \
+                                  NR_OPC(fa[cur][i], v + 8) = r4[v]; NR_OPC(fa[cur][i], v + 12) = r5[v]; \
+                                  NR_OPC(kpa_hi[i], v) = r2[v]; NR_OPC(kpa_hi[i], v + 4) = r3[v]; \
+                                  NR_OPC(kpa_hi[i], v + 8) = r6[v]; NR_OPC(kpa_hi[i], v + 12) = r7[v]; } }
 #define NR_KPA_DECL NR_FRAG_A kpa_hi[NR_MFRAG];
 #define NR_KPA_PUT(bank) for (int i = 0; i < NR_MFRAG; ++i) fa[bank][i] = kpa_hi[i];
 #else
@@ -1624,8 +1624,8 @@ shared fe4m3vec4 lds_bv[2 * NR_BLDSV_V4];
 #define NR_KPA_I(i) { \
     const uint nrq = (alane4[i] + akc4); \
     const fe4m3vec4 r0 = act_e4m3x4[nrq], r1 = act_e4m3x4[nrq + 1u], r2 = act_e4m3x4[nrq + 2u], r3 = act_e4m3x4[nrq + 3u]; \
-    for (int v = 0; v < 4; ++v) { fa[0][i][v] = r0[v]; fa[0][i][v + 4] = r1[v]; fa[0][i][v + 8] = r0[v]; fa[0][i][v + 12] = r1[v]; \
-                                  fa[1][i][v] = r2[v]; fa[1][i][v + 4] = r3[v]; fa[1][i][v + 8] = r2[v]; fa[1][i][v + 12] = r3[v]; } }
+    for (int v = 0; v < 4; ++v) { NR_OPC(fa[0][i], v) = r0[v]; NR_OPC(fa[0][i], v + 4) = r1[v]; NR_OPC(fa[0][i], v + 8) = r0[v]; NR_OPC(fa[0][i], v + 12) = r1[v]; \
+                                  NR_OPC(fa[1][i], v) = r2[v]; NR_OPC(fa[1][i], v + 4) = r3[v]; NR_OPC(fa[1][i], v + 8) = r2[v]; NR_OPC(fa[1][i], v + 12) = r3[v]; } }
 #define NR_PRIME(kf) if ((kf) < NR_PRIME_N) { \
         const int cur = (kf) % NR_PIPE; \
         const uint kknext = uint((kf) * 16); \

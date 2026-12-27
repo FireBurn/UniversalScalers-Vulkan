@@ -453,8 +453,14 @@ int main() {
     VkQueue queue = VK_NULL_HANDLE;
     vkGetDeviceQueue(device, chosenQ, 0, &queue);
 
-    constexpr uint32_t W = 256u;
-    constexpr uint32_t H = 144u;
+    // Optional: WIDTHxHEIGHT, frames per case, model scale, shader directory and a file for the raw result.
+    uint32_t W = 256u, H = 144u;
+    if (const char *size = std::getenv("USVK_DLSS_NR_TEST_SIZE"))
+        std::sscanf(size, "%ux%u", &W, &H);
+    const char *framesText = std::getenv("USVK_DLSS_NR_TEST_FRAMES");
+    const int frames = std::max(framesText ? std::atoi(framesText) : 2, 2);
+    const char *scaleText = std::getenv("USVK_DLSS_NR_TEST_SCALE");
+    const char *dumpPath = std::getenv("USVK_DLSS_NR_TEST_DUMP");
 
     UsVkNrCreateInfo nrCi{};
     nrCi.instance = instance;
@@ -464,9 +470,9 @@ int main() {
     nrCi.queueFamilyIndex = chosenQ;
     nrCi.displayWidth = W;
     nrCi.displayHeight = H;
-    nrCi.modelScale = 0.5f;
+    nrCi.modelScale = scaleText ? float(std::atof(scaleText)) : 0.5f;
     nrCi.modelDir = modelDir.c_str();
-    nrCi.shaderDir = nullptr; // use FFX_VK_DLSS_NR_DEFAULT_SHADER_DIR
+    nrCi.shaderDir = std::getenv("USVK_DLSS_NR_TEST_SHADER_DIR"); // null: the build's own
     nrCi.model = USVK_NR_AUTO;
     nrCi.preferredTier = wantTier
         ? static_cast<UsVkNrTier>(usvkNrOptionKeyToValue(USVK_NR_OPTION_TIER, wantTier))
@@ -590,7 +596,7 @@ int main() {
         vkUnmapMemory(device, stageMem);
 
         // Run 2 frames (frame 0 reset=true, frame 1 reset=false)
-        for (int frameIdx = 0; frameIdx < 2; ++frameIdx) {
+        for (int frameIdx = 0; frameIdx < frames; ++frameIdx) {
             vkResetCommandBuffer(cmd, 0);
             VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             vkBeginCommandBuffer(cmd, &bi);
@@ -657,7 +663,7 @@ int main() {
                 return 1;
             }
 
-            if (frameIdx == 1) {
+            if (frameIdx == frames - 1) {
                 VkImageMemoryBarrier toSrc{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
                 toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
                 toSrc.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
@@ -706,7 +712,11 @@ int main() {
         for (uint32_t i = 0; i < W * H * 4u; ++i)
             if (i % 4u != 3u) outLinear[i] /= tc.white;
         if (reference.empty()) {
-            writePpm("/tmp/dlss_nr_test_out.ppm", W, H, outLinear);
+            if (dumpPath) {
+                writePpm((std::string(dumpPath) + ".ppm").c_str(), W, H, outLinear);
+                std::ofstream(dumpPath, std::ios::binary).write(
+                    reinterpret_cast<const char *>(outLinear.data()), std::streamsize(outLinear.size() * sizeof(float)));
+            }
             reference = outLinear;
         }
 

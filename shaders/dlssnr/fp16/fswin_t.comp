@@ -94,7 +94,7 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
 #endif
 #if NR_WAVE_UNIFORM
 #extension GL_KHR_shader_subgroup_ballot : require
-#define NR_WAVE_OF(t) subgroupBroadcastFirst((t) / 32u)
+#define NR_WAVE_OF(t) NR_WAVE_CONST((t) / 32u)
 #else
 #define NR_WAVE_OF(t) ((t) / 32u)
 #endif
@@ -186,7 +186,20 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
 #ifndef NR_OP_DWSEL
 #define NR_OP_DWSEL 0
 #endif
-#if NR_OP_DWSEL
+#if NR_SOFT_MMA
+// The software product keeps two k elements in one register (coopmm.glsl), so a pair of
+// accumulator components becomes two operand pairs.
+#define NR_OPPUT_X(dst, c, qp) { \
+    const f16vec2 nr_pv = (qp); \
+    const f16vec2 nr_po = unpackFloat2x16(subgroupShuffleXor(packFloat2x16(nr_pv), 16u)); \
+    (dst)[(c)]     = nr_hi ? f16vec2(nr_po.x, nr_pv.x) : f16vec2(nr_pv.x, nr_po.x); \
+    (dst)[(c) + 1] = nr_hi ? f16vec2(nr_po.y, nr_pv.y) : f16vec2(nr_pv.y, nr_po.y); }
+#define NR_OPLIN(dst, j, qp) { \
+    const f16vec2 nr_pv = (qp); \
+    const f16vec2 nr_po = unpackFloat2x16(subgroupShuffleXor(packFloat2x16(nr_pv), 16u)); \
+    (dst)[(j) / 2]     = nr_hi ? nr_po : nr_pv; \
+    (dst)[(j) / 2 + 4] = nr_hi ? nr_pv : nr_po; }
+#elif NR_OP_DWSEL
 // The same exchange, selected a dword at a time: the lane's own pair and its
 // partner's swap places in the upper half, so one v_cndmask_b32 each picks the
 // dword whose halves then go to the operand unchanged (OPLIN) or one half each
@@ -249,6 +262,14 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
 #define NR_OP_KSWAP 1
 #endif
 #if NR_OP_KSWAP
+#if NR_SOFT_MMA
+#define NR_OPPUT(dst, c, qp) { \
+    const f16vec2 nr_fa = (qp); \
+    const f16vec2 nr_fb = unpackFloat2x16(subgroupShuffleXor(packFloat2x16(nr_fa), 16u)); \
+    (dst)[(c)]     = f16vec2(nr_fa.x, nr_fb.x); \
+    (dst)[(c) + 1] = f16vec2(nr_fa.y, nr_fb.y); }
+#define NR_OPK_R(f, c) ((f)[(c)].x)
+#else
 #define NR_OPPUT(dst, c, qp) { \
     const uint nr_pv = packFloat2x16(qp); \
     const uint nr_po = subgroupShuffleXor(nr_pv, 16u); \
@@ -260,6 +281,7 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
     (dst)[2 * (c) + 3] = nr_fb.y; }
 // The component of a register-built operand that is accumulator component c of this lane.
 #define NR_OPK_R(f, c) ((f)[2 * (c)])
+#endif
 #else
 #define NR_OPPUT(dst, c, qp) NR_OPPUT_X(dst, c, qp)
 #define NR_OPK_R(f, c) NR_OPK(f, c)
@@ -272,7 +294,11 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
 #if NR_KV_LDS_SWAP != NR_OP_KSWAP && !defined(NR_KV_LDS_SWAP_DIAG)
 #error "NR_KV_LDS_SWAP must follow NR_OP_KSWAP (wrong picture otherwise)"
 #endif
+#if NR_SOFT_MMA
+#define NR_OPK(f, c)  (nr_hi ? (f)[(c)].y : (f)[(c)].x)
+#else
 #define NR_OPK(f, c)  (nr_hi ? (f)[2 * (c) + 1] : (f)[2 * (c)])
+#endif
 #define NR_ROW(c)     NR_ACC_ROW(lane, c)
 // NR_XH_ACC: the fused image lift's f16 result is only ever read back at this
 // lane's own accumulator components (the residual and the quantiser input),
@@ -285,10 +311,12 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
 #error NR_XH_ACC: the fused image input, default lift only
 #endif
 #define NR_XH_N 8
+#define NR_XHC(f, k) (f)[k]
 #define NR_XHK(f, c) ((f)[c])
 #define NR_XHPUT(dst, c, qp) { const f16vec2 nr_xq = (qp); (dst)[(c)] = nr_xq.x; (dst)[(c) + 1] = nr_xq.y; }
 #else
 #define NR_XH_N 16
+#define NR_XHC(f, k) NR_OPC(f, k)
 #ifdef NR_FUSED_IMAGE_INPUT
 #define NR_XHK(f, c) NR_OPK_R(f, c)     // xh is NR_OPPUT built (the lift)
 #else
@@ -2169,6 +2197,11 @@ bool nr_mlive[NR_WIN / 16];
 // attention/projection sites, active only under the diagnostic NR_OOB_SKIP=1.
 // NR_MGK marks the K/V epilogues, which that diagnostic also skipped (stale
 // LDS K/V, a wrong output); they always run otherwise.
+#if NR_SOFT_MMA
+// The specialised copies are cheap in matrix instructions; in software they are four times the
+// code and compile time, and slower.
+#undef NR_EDGE_BODIES
+#endif
 #ifndef NR_EDGE_BODIES
 #define NR_EDGE_BODIES 0
 #endif
@@ -2279,23 +2312,23 @@ shared NR_F16 ups_projected[NR_C*16];
 // LDS, two workgroups a CU instead of one (4 -> 8 waves a SIMD: the 135
 // windows fit one pass instead of 2.1). Shared blocks alias at offset 0.
 #extension GL_EXT_shared_memory_block : require
-shared NrLdsYX { NR_E4M3 lds_y[NR_WIN * NR_C]; NR_E4M3 lds_x[NR_WIN * NR_C]; };
+shared NrLdsYX { NR_LDS_T lds_y[NR_WIN * NR_C]; NR_LDS_T lds_x[NR_WIN * NR_C]; };
 shared NrUpsProj { NR_F16 ups_projected[NR_C * 16]; };
 #if NR_SWI4
 shared NrLdsY4 { uint lds_y4[NR_WIN * NR_C / 2]; };   // as large as lds_y itself (FP16 here)
 #endif
 #else
 #if NR_PBATCH > 1
-shared NR_E4M3 lds_x[NR_PBATCH * NR_WIN * NR_C];
-shared NR_E4M3 lds_y[NR_PBATCH * NR_WIN * NR_C];
+shared NR_LDS_T lds_x[NR_PBATCH * NR_WIN * NR_C];
+shared NR_LDS_T lds_y[NR_PBATCH * NR_WIN * NR_C];
 #elif NR_SWI4
 // NR_SWI4: lds_y also read and written as u32 (the int4 MLP operands), through aliasing blocks.
 #extension GL_EXT_shared_memory_block : require
-shared NrLdsYX { NR_E4M3 lds_y[NR_WIN * NR_C]; NR_E4M3 lds_x[NR_WIN * NR_C]; };
+shared NrLdsYX { NR_LDS_T lds_y[NR_WIN * NR_C]; NR_LDS_T lds_x[NR_WIN * NR_C]; };
 shared NrLdsY4 { uint lds_y4[NR_WIN * NR_C / 2]; };   // as large as lds_y itself (FP16 here)
 #else
-shared NR_E4M3 lds_x[NR_WIN * NR_C];
-shared NR_E4M3 lds_y[NR_WIN * NR_C];
+shared NR_LDS_T lds_x[NR_WIN * NR_C];
+shared NR_LDS_T lds_y[NR_WIN * NR_C];
 #endif
 #endif
 #if NR_ACTIVATION_LUT
@@ -2923,11 +2956,11 @@ void main() {
     nr_prepare_features();
 #endif
 #if NR_PBATCH > 1
-    const uint nr_lslot = subgroupBroadcastFirst(gl_LocalInvocationID.x / uint(NR_THREADS));
+    const uint nr_lslot = NR_WAVE_CONST(gl_LocalInvocationID.x / uint(NR_THREADS));
     const uint nr_lxb = nr_lslot * uint(NR_WIN * NR_C);
     const uint tid = gl_LocalInvocationID.x % uint(NR_THREADS), wave = NR_WAVE_OF(tid), lane = tid % 32u;
 #elif NR_WSHARE > 1
-    const uint nr_wslot = subgroupBroadcastFirst(gl_LocalInvocationID.x / 32u);
+    const uint nr_wslot = NR_WAVE_CONST(gl_LocalInvocationID.x / 32u);
     const uint tid = gl_LocalInvocationID.x % 32u, wave = 0u, lane = tid;
     // Weights: record dword d = 4*lane + 2*parity + w goes to 64*parity + 2*lane + w.
 #if NR_WSHARE_PARTS & 1
@@ -3251,8 +3284,12 @@ void main() {
 #if NR_CLAIM_LDS
             // the claim reaches the other waves through LDS (every array is
             // free between items), not an L2 slot written and read back.
+#if NR_LDS_BYTES
+            for (int nr_i = 0; nr_i < 4; ++nr_i) lds_x[nr_i] = uint8_t(it >> (8 * nr_i));
+#else
             { const f16vec2 nr_cb = unpackFloat2x16(it);
               lds_x[0] = nr_cb.x; lds_x[1] = nr_cb.y; }
+#endif
 #else
             atomicExchange(nr_sync[nr_slot], it);
 #endif
@@ -3268,7 +3305,11 @@ void main() {
         // across two items.
 #if NR_CLAIM_LDS
         barrier();
+#if NR_LDS_BYTES
+        const uint nr_claim = uint(lds_x[0]) | uint(lds_x[1]) << 8 | uint(lds_x[2]) << 16 | uint(lds_x[3]) << 24;
+#else
         const uint nr_claim = packFloat2x16(f16vec2(lds_x[0], lds_x[1]));
+#endif
 #else
         memoryBarrierBuffer();
         barrier();

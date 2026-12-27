@@ -25,8 +25,8 @@
                     const fe4m3vec4 r0 = act_x4[nrk], r1 = act_x4[nrk + 1u],
                                     r2 = act_x4[nrk + 2u], r3 = act_x4[nrk + 3u];
                     for (int v = 0; v < 4; ++v) {
-                        kfr[d][v] = r0[v]; kfr[d][v + 4] = r1[v];
-                        kfr[d][v + 8] = r2[v]; kfr[d][v + 12] = r3[v];
+                        NR_OPC(kfr[d], v) = r0[v]; NR_OPC(kfr[d], v + 4) = r1[v];
+                        NR_OPC(kfr[d], v + 8) = r2[v]; NR_OPC(kfr[d], v + 12) = r3[v];
                     }
                 }
 #elif NR_VADDR && NR_VT_GUARD == 0
@@ -139,10 +139,10 @@
                         const f16vec2 mine = f16vec2(ph[c], ph[c + 1]);
                         const f16vec2 theirs = unpackFloat2x16(
                             subgroupShuffleXor(packFloat2x16(mine), 16u));
-                        pf[2 * c]     = lo ? mine.x : theirs.x;
-                        pf[2 * c + 1] = lo ? theirs.x : mine.x;
-                        pf[2 * c + 2] = lo ? mine.y : theirs.y;
-                        pf[2 * c + 3] = lo ? theirs.y : mine.y;
+                        NR_OPC(pf, 2 * c) = lo ? mine.x : theirs.x;
+                        NR_OPC(pf, 2 * c + 1) = lo ? theirs.x : mine.x;
+                        NR_OPC(pf, 2 * c + 2) = lo ? mine.y : theirs.y;
+                        NR_OPC(pf, 2 * c + 3) = lo ? theirs.y : mine.y;
                     }
                 }
                 for (uint n = 0u; n < 2u; ++n) {

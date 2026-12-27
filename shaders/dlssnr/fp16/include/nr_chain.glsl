@@ -165,8 +165,8 @@ layout(set = 0, binding = NR_RAW_ALIAS + NR_TC_WBIND, std430) readonly buffer Nr
     if (nr_tc_sig != 0xFFFFFFFFu) { \
         memoryBarrier(gl_ScopeDevice, gl_StorageSemanticsBuffer, gl_SemanticsRelease); \
         subgroupBarrier(); \
-        if (gl_SubgroupInvocationID < uint(nr_nt)) \
-            atomicAdd(nr_tc_u[nr_tc_sig + uint(nr_t0) + gl_SubgroupInvocationID], 1u, gl_ScopeDevice, \
+        if (NR_LANE < uint(nr_nt)) \
+            atomicAdd(nr_tc_u[nr_tc_sig + uint(nr_t0) + NR_LANE], 1u, gl_ScopeDevice, \
                       gl_StorageSemanticsBuffer, gl_SemanticsRelease); \
     } }
 #else

@@ -32,6 +32,20 @@
 
 namespace nr::arch {
 
+// The subgroup size NR's kernels run at: 32 lanes wherever a pipeline can have them, 64 on a GPU with nothing
+// narrower (AMD before RDNA1; the software matrix products only, coopmm.glsl), 0 where neither can be relied on.
+inline uint32_t compute_wave_lanes(const VkPhysicalDeviceSubgroupSizeControlProperties& sg) {
+    const bool selectable = (sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+    if (sg.minSubgroupSize <= 32 && sg.maxSubgroupSize >= 32 &&
+        (selectable || sg.minSubgroupSize == sg.maxSubgroupSize))
+        return 32;
+    return sg.minSubgroupSize == 64 && sg.maxSubgroupSize == 64 ? 64 : 0;
+}
+// The size to require of a pipeline; 0: the GPU has only the one, and may not accept a request for it.
+inline uint32_t required_wave_lanes(const VkPhysicalDeviceSubgroupSizeControlProperties& sg) {
+    return sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT ? compute_wave_lanes(sg) : 0;
+}
+
 // dlssnr-amd.ini [GPU] Architecture as the program reads it (nr_pe_config.cpp registers its reader when it loads; a
 // program without it - the installer's int4 weight tool - is always auto): unknown = auto; `said` its value as read.
 using ManualReader = GpuArch (*)(std::string* said);
@@ -557,8 +571,8 @@ inline GpuArch of(VkPhysicalDevice physical, std::string* how = nullptr, bool ma
     return id.arch;
 }
 
-// Card-agnostic capability probe: selects FP8 CoopMat (RDNA4 / Blackwell),
-// FP16 CoopMat (RDNA3 / RTX / Arc), or Generic Wave32 software MMA (RDNA2, etc.).
+// Card-agnostic capability probe: selects FP8 CoopMat (RDNA4), FP16 CoopMat (RDNA3), or
+// Generic Wave32 software MMA (every other card).
 inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
                                     bool allow_fp8, bool allow_coopmat, bool allow_generic,
                                     std::string* why = nullptr) {
@@ -592,8 +606,8 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
         return GpuArch::unknown;
     };
 
-    if (props.properties.limits.maxComputeSharedMemorySize < 65536u)
-        return fail("maxComputeSharedMemorySize < 65536");
+    if (props.properties.limits.maxComputeSharedMemorySize < 32768u)
+        return fail("maxComputeSharedMemorySize < 32768");
     if (!f2.features.shaderInt16)
         return fail("shaderInt16 unavailable");
     if (!f11.storageBuffer16BitAccess)
@@ -608,9 +622,13 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
         return fail("vulkanMemoryModel unavailable");
     if (!f13.subgroupSizeControl)
         return fail("subgroupSizeControl unavailable");
-    if (sg.minSubgroupSize > 32 || sg.maxSubgroupSize < 32 ||
-        !(sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT))
-        return fail("Wave32 compute subgroupSizeControl unavailable");
+    const uint32_t lanes = compute_wave_lanes(sg);
+    if (!lanes)
+        return fail("neither 32-lane nor 64-lane compute subgroups available");
+    // Both matrix tiers index elements by lane, in the order AMD's hardware keeps them.
+    const bool amd = props.properties.vendorID == 0x1002u && lanes == 32;
+    allow_coopmat = allow_coopmat && amd && props.properties.limits.maxComputeSharedMemorySize >= 65536u;
+    allow_fp8 = allow_fp8 && amd;
     if (!wml.workgroupMemoryExplicitLayout || !wml.workgroupMemoryExplicitLayout8BitAccess ||
         !wml.workgroupMemoryExplicitLayout16BitAccess)
         return fail("VK_KHR_workgroup_memory_explicit_layout (8/16-bit) unavailable");

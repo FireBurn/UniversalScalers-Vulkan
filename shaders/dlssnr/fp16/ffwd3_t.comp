@@ -9,7 +9,7 @@
 #endif
 #if NR_WAVE_UNIFORM
 #extension GL_KHR_shader_subgroup_ballot : require
-#define NR_WAVE_OF(t) subgroupBroadcastFirst((t) / 32u)
+#define NR_WAVE_OF(t) NR_WAVE_CONST((t) / 32u)
 #else
 #define NR_WAVE_OF(t) ((t) / 32u)
 #endif

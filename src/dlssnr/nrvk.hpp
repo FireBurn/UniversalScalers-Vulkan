@@ -107,6 +107,7 @@ struct Context {
     nr::arch::GpuArch arch = nr::arch::GpuArch::unknown;
     bool rdna3 = false;
     bool software_mma = false;
+    uint32_t required_lanes = 32;   // nr::arch::required_wave_lanes, set by create and adopt
     bool set_arch(nr::arch::GpuArch a, std::string* why = nullptr) {
         switch (a) {
         case nr::arch::GpuArch::rdna4: arch = a; rdna3 = false; software_mma = false; return true;
@@ -291,8 +292,8 @@ struct Context {
         // Decision 8: coopmat properties are reported per subgroup size and
         // RADV's default compute wave is a heuristic, so 32 is required, not
         // requested. wave64 has different fragment sizes and LDS traffic.
-        if (sg.minSubgroupSize > 32 || sg.maxSubgroupSize < 32 ||
-            !(sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT))
+        required_lanes = nr::arch::required_wave_lanes(sg);
+        if (const uint32_t lanes = nr::arch::compute_wave_lanes(sg); !lanes || (lanes != 32 && !software_mma))
             throw std::runtime_error("32-lane compute subgroups unavailable");
 
         uint32_t qcount = 0;
@@ -464,8 +465,8 @@ struct Context {
         // The same requirement `create` makes, and for the same reason: the
         // coopmat properties are reported per subgroup size and every fragment
         // size in this port is a wave32 one.
-        if (sg.minSubgroupSize > 32 || sg.maxSubgroupSize < 32 ||
-            !(sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT))
+        required_lanes = nr::arch::required_wave_lanes(sg);
+        if (const uint32_t lanes = nr::arch::compute_wave_lanes(sg); !lanes || (lanes != 32 && !software_mma))
             return no("32-lane compute subgroups");
         vkGetPhysicalDeviceMemoryProperties(physical, &mem);
         adopted = true;
@@ -1244,10 +1245,10 @@ struct Kernel {
         NRVK_CHECK(vkCreateShaderModule(device, &smi, nullptr, &out.module));
         VkPipelineShaderStageRequiredSubgroupSizeCreateInfo req{
             VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
-        req.requiredSubgroupSize = 32;
+        req.requiredSubgroupSize = ctx.required_lanes;
         VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
-        cpi.stage.pNext = &req;
+        if (ctx.required_lanes) cpi.stage.pNext = &req;
         cpi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         cpi.stage.module = out.module; cpi.stage.pName = "main";
         cpi.layout = out.layout;

@@ -3,8 +3,12 @@
 #
 # Compiles the DLSS 5 shaders, which shaders/dlssnr/*/pipelines.json lists, once for each kind of card:
 #   generic_wave32   any card
+#   generic_lowreg   the same with everything that trades registers for speed turned down
 #   rdna3_coopmat    matrices of 16-bit floats
 #   rdna4_fp8        matrices of 8-bit floats
+
+set(USVK_DLSSNR_LOW_REGISTERS NR_LOW_REGISTERS=1 NR_AKF=1 NR_APIPE=1 NR_UPS_KOUTER=1 NR_EXPAND_GROUP=2
+    "NR_EXPAND_KLOOP=[[dont_unroll]]")
 
 # Whether the compiler knows 8-bit floats. One that is itself being built is recent enough.
 function(usvk_dlssnr_has_float8 glslang result)
@@ -80,7 +84,7 @@ function(usvk_add_dlssnr_shaders target glslang out)
         usvk_dlssnr_shader("${out}/passes/${name}.spv" "${pass}" "")
     endforeach()
 
-    set(tiers generic_wave32 rdna3_coopmat)
+    set(tiers generic_wave32 generic_lowreg rdna3_coopmat)
     usvk_dlssnr_has_float8("${glslang}" float8)
     if(float8)
         list(APPEND tiers rdna4_fp8)
@@ -92,7 +96,9 @@ function(usvk_add_dlssnr_shaders target glslang out)
         set(tier_defines NR_SOFT_MMA=1)
         set(tier_overrides "")
         set(target_env vulkan1.2)
-        if(tier STREQUAL rdna3_coopmat)
+        if(tier STREQUAL generic_lowreg)
+            set(tier_overrides ${USVK_DLSSNR_LOW_REGISTERS})
+        elseif(tier STREQUAL rdna3_coopmat)
             set(tier_defines NR_SOFT_MMA=0)
             set(target_env vulkan1.3)
         elseif(tier STREQUAL rdna4_fp8)
