@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SHADER_DIR = ROOT / "shaders" / "nis"
-INC_DIR = ROOT / "include"
+INC_DIR = ROOT / "src" / "shaders"
 
 
 def main() -> int:

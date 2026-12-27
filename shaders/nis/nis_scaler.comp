@@ -585,7 +585,8 @@ void main()
     for (uint i = threadIdx * 2u; i < (uint(numTilePixels) >> 1u); i += NIS_THREAD_GROUP_SIZE * 2u) {
         uint py = (i / uint(numTilePixelsX)) * 2u;
         uint px = i % uint(numTilePixelsX);
-        float kShift = 0.5 - float(kSupportSize - 1) * 0.5;
+        // Integer division, as in NVIDIA's shader: 2 texels, so that every tap is on a texel centre.
+        float kShift = 0.5 - float((kSupportSize - 1) / 2);
         float tx = (float(srcBlockStartX) + float(px) + float(ubo.kInputViewportOriginX) + kShift) * ubo.kSrcNormX;
         float ty = (float(srcBlockStartY) + float(py) + float(ubo.kInputViewportOriginY) + kShift) * ubo.kSrcNormY;
 
