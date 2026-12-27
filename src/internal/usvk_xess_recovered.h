@@ -31,6 +31,7 @@ typedef struct FfxVkXeSSRecoveredModel {
     FfxVkXeSSRecoveredConvolution convolutions[12];
     /* Resolve CBVs include padding: 512, 256 and 256 bytes. */
     FfxVkXeSSRecoveredBlob resolveWeights, resolveScales, resolveBiases;
+    uint32_t plainBindings; /* Shaders use one binding per resource, not arrays. */
 } FfxVkXeSSRecoveredModel;
 
 typedef struct FfxVkXeSSRecoveredCreateInfo {

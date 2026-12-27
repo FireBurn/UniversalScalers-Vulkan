@@ -17,7 +17,13 @@ struct XeSSFixedModel {
     std::vector<uint32_t> prepareShader, resolveShader;
     std::array<XeSSConvolutionModel,12> convolutions;
     std::array<std::vector<uint8_t>,3> resolveBuffers;
+    // Shaders have one binding per resource, numbered by register: textures and read-only buffers from 0,
+    // outputs from 16, constant buffers from 32 and samplers from 48.
+    bool plainBindings=false;
 };
+// Where a plain shader has the resource that captured shaders find in an array.
+struct XeSSRoute {uint32_t binding,slot,plain;};
+using XeSSRoutes=std::vector<XeSSRoute>;
 struct XeSSExternalImage {
     VkImage image{};
     VkImageView view{};
@@ -83,6 +89,10 @@ class XeSSFixedContext final {
     XeSSImage history_,mask_,prepared_;
     std::array<XeSSImage,13> tensors_{};
     XeSSStage prepare_{},resolve_;
+    bool plain_=false;
+    const XeSSRoutes prepareRoutes_={{0,0,0},{0,1,1},{0,3,2},{0,8,5},{1,11,17},{2,12,18},{3,0,48}};
+    const XeSSRoutes convolutionRoutes_={{0,0,0},{0,1,4},{1,3,1},{1,4,2},{1,5,3},{2,2,16}};
+    const XeSSRoutes resolveRoutes_={{0,0,0},{1,4,5},{0,5,6},{2,2,16},{2,7,17},{3,9,32},{3,10,33},{3,11,34}};
     std::vector<XeSSStage> prepareBindings_,resolveBindings_;
     std::array<XeSSStage,12> convolutions_{};
     std::array<FfxVkXeSSConvolutionPass,12> graph_{};
@@ -101,22 +111,35 @@ class XeSSFixedContext final {
         internal_.push_back({result,layers});return result;
     }
     XeSSStage stage(const std::vector<uint32_t>& code,
-        const std::vector<VkDescriptorType>& types,const std::vector<uint32_t>& counts,uint32_t bytes) {
+        const std::vector<VkDescriptorType>& types,const std::vector<uint32_t>& counts,uint32_t bytes,
+        const XeSSRoutes& routes) {
         std::vector<VkDescriptorSetLayoutBinding> bindings;
-        for(uint32_t i=0;i<types.size();++i)
+        if(plain_) for(const auto& route:routes)
+            bindings.push_back({route.plain,types[route.binding],1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr});
+        else for(uint32_t i=0;i<types.size();++i)
             bindings.push_back({i,types[i],counts[i],VK_SHADER_STAGE_COMPUTE_BIT,nullptr});
         return resources_.createStage(code,bindings,bytes);
     }
-    void bindImage(const XeSSStage& stage,uint32_t binding,uint32_t slot,
+    // False if a plain shader has no use for this slot.
+    bool place(const XeSSRoutes& routes,uint32_t& binding,uint32_t& slot) const {
+        if(!plain_) return true;
+        for(const auto& route:routes) if(route.binding==binding && route.slot==slot) {
+            binding=route.plain;slot=0;return true;
+        }
+        return false;
+    }
+    void bindImage(const XeSSStage& stage,const XeSSRoutes& routes,uint32_t binding,uint32_t slot,
         VkDescriptorType type,VkImageView view) {
+        if(!place(routes,binding,slot)) return;
         VkDescriptorImageInfo info{sampler_,view,VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet write{};write.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet=stage.set;write.dstBinding=binding;write.dstArrayElement=slot;
         write.descriptorCount=1;write.descriptorType=type;write.pImageInfo=&info;
         vkUpdateDescriptorSets(device_,1,&write,0,nullptr);
     }
-    void bindBuffer(const XeSSStage& stage,uint32_t binding,uint32_t slot,
+    void bindBuffer(const XeSSStage& stage,const XeSSRoutes& routes,uint32_t binding,uint32_t slot,
         VkDescriptorType type,XeSSBuffer buffer,size_t bytes) {
+        if(!place(routes,binding,slot)) return;
         VkDescriptorBufferInfo info{buffer.handle,0,bytes};
         VkWriteDescriptorSet write{};write.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         write.dstSet=stage.set;write.dstBinding=binding;write.dstArrayElement=slot;
@@ -149,7 +172,7 @@ public:
 
     XeSSFixedContext(VkPhysicalDevice physical,VkDevice device,const XeSSFixedModel& model,
         FfxVkXeSSReplayExtent extent={753,424,1280,720},uint32_t frameSlots=1)
-        :device_(device),extent_(extent),geometry_(extent),resources_(physical,device) {
+        :device_(device),extent_(extent),geometry_(extent),resources_(physical,device),plain_(model.plainBindings) {
         // Validate the entire profile before creating Vulkan objects.
         require(frameSlots>=1 && frameSlots<=8,"XeSS frame slots must be in [1,8]");
         bound_.resize(frameSlots,0);
@@ -172,8 +195,8 @@ public:
         }
         const auto sampled=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,storage=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         const auto ssbo=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,ubo=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        prepare_=stage(model.prepareShader,{sampled,storage,storage,VK_DESCRIPTOR_TYPE_SAMPLER},{16,16,16,1},120);
-        resolve_=stage(model.resolveShader,{sampled,sampled,storage,ubo,ubo},{12,12,12,12,12},92);
+        prepare_=stage(model.prepareShader,{sampled,storage,storage,VK_DESCRIPTOR_TYPE_SAMPLER},{16,16,16,1},120,prepareRoutes_);
+        resolve_=stage(model.resolveShader,{sampled,sampled,storage,ubo,ubo},{12,12,12,12,12},92,resolveRoutes_);
         prepareBindings_.push_back(prepare_);resolveBindings_.push_back(resolve_);
         for(uint32_t i=1;i<frameSlots;++i) {
             prepareBindings_.push_back(resources_.createBindings(prepare_));
@@ -185,7 +208,7 @@ public:
         si.addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT;si.maxLod=VK_LOD_CLAMP_NONE;
         sampler_=resources_.createSampler(si);
         for(unsigned i=0;i<12;++i) {
-            const auto& spec=model.convolutions[i];auto s=stage(spec.shader,{sampled,ssbo,storage},{6,6,6},24);
+            const auto& spec=model.convolutions[i];auto s=stage(spec.shader,{sampled,ssbo,storage},{6,6,6},24,convolutionRoutes_);
             convolutions_[i]=s;graph_[i].pipeline=s.pipeline;graph_[i].descriptors=s.set;
             const auto shape=geometry_.tensors[i<5?i:i+1];
             graph_[i].constants[0]=shape[0];graph_[i].constants[1]=shape[1];
@@ -199,10 +222,10 @@ public:
                 std::memcpy(buffers[j].mapped,spec.buffers[j].data(),spec.buffers[j].size());
             }
             for(unsigned slot=0;slot<6;++slot) {
-                bindImage(s,0,slot,sampled,tensors_[slot==1?skipInputs[i]:i].view);
-                bindImage(s,2,slot,storage,tensors_[i+1].view);
+                bindImage(s,convolutionRoutes_,0,slot,sampled,tensors_[slot==1?skipInputs[i]:i].view);
+                bindImage(s,convolutionRoutes_,2,slot,storage,tensors_[i+1].view);
                 unsigned index=slot>=3?slot-3:0;
-                bindBuffer(s,1,slot,ssbo,buffers[index],spec.buffers[index].size());
+                bindBuffer(s,convolutionRoutes_,1,slot,ssbo,buffers[index],spec.buffers[index].size());
             }
         }
         for(unsigned j=0;j<3;++j) {
@@ -212,7 +235,7 @@ public:
             for(const auto& resolve:resolveBindings_)
                 for(unsigned binding=3;binding<5;++binding)
                     for(unsigned slot=0;slot<12;++slot)
-                        if((slot>=9?slot-9:0)==j) bindBuffer(resolve,binding,slot,ubo,buffer,model.resolveBuffers[j].size());
+                        if((slot>=9?slot-9:0)==j) bindBuffer(resolve,resolveRoutes_,binding,slot,ubo,buffer,model.resolveBuffers[j].size());
         }
     }
     XeSSFixedContext(const XeSSFixedContext&)=delete;
@@ -242,14 +265,14 @@ public:
                 if(slot==9) view=mask_.view;
             } else if(binding==1) view=slot==2?images.output.view:prepared_.view;
             else if(binding==2) view=tensors_[0].view;
-            bindImage(prepare,binding,slot,binding==0?sampled:binding==3?VK_DESCRIPTOR_TYPE_SAMPLER:storage,view);
+            bindImage(prepare,prepareRoutes_,binding,slot,binding==0?sampled:binding==3?VK_DESCRIPTOR_TYPE_SAMPLER:storage,view);
         }
         for(unsigned binding=0;binding<3;++binding) for(unsigned slot=0;slot<12;++slot) {
             VkImageView view=images.color.view;
             if(binding==0) {if(slot==1)view=images.motion.view;if(slot==3)view=images.depth.view;if(slot==5)view=prepared_.view;}
             else if(binding==1) view=tensors_[12].view;
             else view=slot==7?history_.view:slot==8?mask_.view:images.output.view;
-            bindImage(resolve,binding,slot,binding==2?storage:sampled,view);
+            bindImage(resolve,resolveRoutes_,binding,slot,binding==2?storage:sampled,view);
         }
         bound_[frameSlot]=1;
     }

@@ -85,7 +85,7 @@ extern "C" VkResult ffxVkXeSSRecoveredCreate(const FfxVkXeSSRecoveredCreateInfo*
         }
         bufferValid(source.resolveWeights,512);bufferValid(source.resolveScales,256);bufferValid(source.resolveBiases,256);
         // Validate every span before allocating/copying payloads or GPU objects.
-        ffxvk::XeSSFixedModel model;
+        ffxvk::XeSSFixedModel model;model.plainBindings=source.plainBindings!=0;
         model.prepareShader=shader(source.prepareShader);model.resolveShader=shader(source.resolveShader);
         for(unsigned i=0;i<12;++i) {
             const auto& conv=source.convolutions[i];auto& target=model.convolutions[i];
@@ -108,7 +108,7 @@ extern "C" VkResult ffxVkXeSSRecoveredModelFromBlob(const void* blob,size_t size
         constexpr size_t count=53,headerBytes=16+count*24;
         require(blob && outModel && sizeBytes>=headerBytes && sizeBytes<=64*1024*1024,"Invalid XeSS container size");
         const auto* data=static_cast<const uint8_t*>(blob);
-        require(std::memcmp(data,"XESSVK1\0",8)==0 && little32(data+8)==1 && little32(data+12)==count,
+        require(std::memcmp(data,"XESSVK1\0",8)==0 && (little32(data+8)==1 || little32(data+8)==2) && little32(data+12)==count,
             "Unsupported XeSS container header");
         std::array<FfxVkXeSSRecoveredBlob,count> spans{};
         size_t end=headerBytes;
@@ -124,6 +124,7 @@ extern "C" VkResult ffxVkXeSSRecoveredModelFromBlob(const void* blob,size_t size
         }
         require(end==sizeBytes,"Unexpected trailing XeSS container data");
         FfxVkXeSSRecoveredModel model{};model.structSize=sizeof(model);
+        model.plainBindings=little32(data+8)==2;
         model.prepareShader=spans[0];model.resolveShader=spans[1];
         for(unsigned i=0;i<12;++i) {
             auto& target=model.convolutions[i];const size_t index=2+i*4;
