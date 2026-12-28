@@ -101,7 +101,7 @@ Each set has a version, so games with different versions of this library can sha
 
 ## Which cards run what
 
-Tested on RDNA 4, RDNA 3 and Vega (Renoir). NVIDIA, Intel, RDNA 1 and RDNA 2 are untested on real cards. When a card cannot run something, its availability check says why in `reason`.
+Tested on RDNA 4, RDNA 3, Vega (Renoir) and, by a user, on an RTX 5090 with Windows 11. Intel, RDNA 1 and RDNA 2 are untested on real cards. Known problems on the RTX 5090: DLSS 4.5 (models L and M) gives a damaged picture, so use DLSS 4 (model K) there, and FSR 4's `412_lite_i8` and `412_i8_2` look worse than they do on AMD cards. When a card cannot run something, its availability check says why in `reason`.
 
 - **Built in:** any Vulkan 1.2 card.
 - **DLSS 4, 4.5 and DLSS frame generation:** any Vulkan 1.2 card with FP16 and 16-bit storage. They use NVIDIA's networks but none of its hardware features.
