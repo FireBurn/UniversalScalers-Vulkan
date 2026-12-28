@@ -1,107 +1,183 @@
-# UniversalScalers-Vulkan v2.0.0
+# UniversalScalers-Vulkan
 
-Card-agnostic Vulkan library providing unified super resolution, frame generation, and neural rendering behind a clean C11 public API.
+Upscaling, frame generation and DLSS 5 for Vulkan games, on any vendor's graphics card, behind one C interface.
 
-## Architecture & Targets
+1. [What is in it](#what-is-in-it)
+2. [Quick start](#quick-start)
+3. [Getting the vendors' files](#getting-the-vendors-files)
+4. [Which cards run what](#which-cards-run-what)
+5. [Replacing the library inside a game](#replacing-the-library-inside-a-game)
+6. [Reference](#reference)
 
-The repository exports **two public CMake targets**:
+More: [integration guide](INTEGRATION_GUIDE.md) for adding it to a game, [Rust crates](rust/README.md), [where each part comes from](UPSTREAM.md), [licences](NOTICE.md).
 
-| Target | Vulkan Required | Purpose |
+## What is in it
+
+"Built in" works straight away. "Fetched" needs the vendor's own files, which we may not ship: [`usvk-setup`](#getting-the-vendors-files) downloads and converts them.
+
+### Upscalers
+
+| Key | Upscaler | Files | Notes |
+| --- | --- | --- | --- |
+| `auto` | Automatic | | The best one for the card and the files present |
+| `fsr4` | AMD FSR 4.1.2 | Fetched | Temporal, neural. One model each for RDNA 2, RDNA 3 and RDNA 4, and a light one |
+| `fsr3` | AMD FSR 3.1.6 | Built in | Temporal |
+| `xess` | Intel XeSS 2.0.2 | Fetched | Temporal, neural. The newest there is: SDK 3.0.2 still has 2.0.2. Without its files, a simple spatial scaler stands in |
+| `dlss` | NVIDIA DLSS 4 (model K) and 4.5 (models L and M) | Fetched | Temporal, neural. M looks best for its cost and L is the slowest. Without its files, FSR 4, XeSS or FSR 3 stands in |
+| `asr` | Arm ASR 25.06 | Built in | Temporal, based on FSR 2 |
+| `sgsr2` | Qualcomm SGSR 2 | Built in | Temporal, light |
+| `fsr1` | AMD FSR 1 | Built in | Spatial |
+| `sgsr1` | Qualcomm SGSR 1 | Built in | Spatial, one pass |
+| `nis` | NVIDIA Image Scaling 1.0.3 | Built in | Spatial, one pass |
+
+Temporal scalers need depth, motion vectors and camera jitter. Spatial ones need only the picture.
+
+### Frame generation
+
+Each makes 1 to 5 frames per rendered one, and works with every upscaler.
+
+| Backend | Files | Needs |
 | --- | --- | --- |
-| `UniversalScalers::Catalog` | No | Pure C11 scaler catalog, UI options, quality ratios, config key mapping (`include/usvk_catalog.h`). |
-| `UniversalScalers::Vulkan` | Yes | Unified upscaler context, GPU capability probing, FSR 3.1.6, FSR 4.1.2, XeSS 2.0.2, DLSS 4 and 4.5, Arm ASR, SGSR 1 and 2, FSR 1, NIS, four kinds of frame generation, and DLSS 5 Neural Rendering (`include/usvk.h`). |
+| FSR 3.1.6 | Built in | Any card |
+| FSR 4 ML | Fetched | Matrices of 8-bit floats (RDNA 4) |
+| DLSS | Fetched | Any card with FP16 and 16-bit storage |
+| XeSS 1.3 | Fetched | Any card with INT8 dot products |
 
-## Public Headers
+### DLSS 5
 
-- [usvk.h](include/usvk.h) — umbrella header
-- [usvk_catalog.h](include/usvk_catalog.h) — zero-Vulkan metadata catalog (`UsVkScalerId`, quality presets, option descriptors, keys/aliases)
-- [usvk_types.h](include/usvk_types.h) — `UsVkResult`, `UsVkImage`, `UsVkBuffer`, `UsVkAssetLoader`, memory selection, depth math, temporal camera-cut helpers
-- [usvk_capabilities.h](include/usvk_capabilities.h) — `usvkQueryDeviceCapabilities`, `usvkQueryRequiredDeviceFeatures`, `usvkIntersectEnabledCapabilities`, `usvkProbeInstalledAssets`, variant availability & auto-selection
-- [usvk_fsr4.h](include/usvk_fsr4.h) — FSR 4.1.2 schedule, shader loader, and Vulkan backend (`412_i8_2` Navi2, `412_lite_i8` Lite, `412_i8` RDNA3, `412_fp8` RDNA4)
-- [usvk_upscaler.h](include/usvk_upscaler.h) — `UsVkUpscalerContext` owning all 6 scalers + `AUTO`
-- [usvk_framegen.h](include/usvk_framegen.h) — frame generation (FSR 3.1.6, FSR 4 ML, DLSS, XeSS) + swapchain pacing policy
-- [usvk_neural_render.h](include/usvk_neural_render.h) — Card-agnostic DLSS 5 Neural Rendering (`Wave32 Software MMA`, `CoopMat FP16`, `CoopMat FP8`)
+DLSS 5 neural rendering redraws the finished picture with NVIDIA's network. Its files are fetched like the others.
 
-## Rust
+## Quick start
 
-The [`rust`](rust/README.md) directory has a `usvk` crate built on [`ash`](https://crates.io/crates/ash).
+You need CMake, a C11 and C++20 compiler, the Vulkan headers and loader, and `glslang`.
 
-## Supported Scalers
+```bash
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+build/usvk_capability_probe        # what your card can run
+build/usvk-setup fetch             # the vendors' files, about 410 MB
+```
 
-| Scaler Key | Technology | Execution Notes |
-| --- | --- | --- |
-| `auto` | Automatic | Selects best verified scaler/variant for the active Vulkan device and installed assets. |
-| `fsr4` | AMD FSR 4.1.2 | External runtime SPIR-V models (`412_i8_2`, `412_lite_i8`, `412_i8`, `412_fp8`) from AMD's public SDK 2.4.0. `usvk-setup` downloads and converts them. |
-| `fsr3` | AMD FSR 3.1.6 | Self-contained embedded SPIR-V from FidelityFX SDK (`upstream/ffx-2.3.0`), the same version SDK 2.4.0 ships. |
-| `xess` | Intel XeSS 2.0.2 | Recovered DP4a U-Net (`xess/xess-quality-1.xessvk`) at every preset and resolution, including one that changes every frame. `usvk-setup` downloads and converts it. Without the file, an embedded spatial fallback. XeSS SDK 3.0.2 still ships upscaler 2.0.2. |
-| `dlss` | NVIDIA DLSS 4 (model K) and 4.5 (models L and M) | The real networks, on any Vulkan 1.2 GPU with FP16 and 16-bit storage. Need `dlss4_models/k`, `l` or `m`, which `usvk-setup` downloads and converts. M looks best for its cost and L is the slowest. Without them FSR 4, XeSS or FSR 3 stands in; `swin_dfn` is a spatial approximation, not DLSS. |
-| `asr` | Arm ASR 25.06 | Embedded temporal scaler, based on FSR 2. |
-| `sgsr2` | Qualcomm SGSR 2 | Embedded 2-pass temporal compute pipeline. |
-| `fsr1` | AMD FSR 1 | Embedded spatial scaler (EASU and RCAS). |
-| `sgsr1` | Qualcomm SGSR 1 | Embedded single-pass spatial scaler with edge direction. |
-| `nis` | NVIDIA Image Scaling v1.0.3 | Embedded single-pass spatial directional scaler/sharpener. |
+In your own CMake project:
 
-## Frame Generation
+```cmake
+add_subdirectory(extern/UniversalScalers-Vulkan EXCLUDE_FROM_ALL)
+target_link_libraries(my_game PRIVATE UniversalScalers::Vulkan)
+```
 
-`UsVkFrameGenCreateInfo::backend` picks the method. It does not have to match the scaler.
+Then follow the [integration guide](INTEGRATION_GUIDE.md). [`examples/minimal_upscaler`](examples/minimal_upscaler) is the smallest program that uses it.
 
-| Backend | Generated frames per real one | Needs |
-| --- | --- | --- |
-| FSR 3.1.6 | 1 to 5 | Nothing extra |
-| FSR 4 ML | 1 to 5 | FP8 cooperative matrices, and `fsr4_mlfg_shaders/`, which `usvk-setup` downloads and converts |
-| DLSS (Lite) | 1 to 5 | `dlssg_models/lite`, which `usvk-setup` downloads and converts |
-| XeSS 1.3 | 1 to 5 | `xefg_models/`, which `usvk-setup` downloads and converts. Any card with INT8 dot products |
+## Getting the vendors' files
 
-## DLSS on Any Card
+FSR 4, XeSS, DLSS, DLSS 5 and the frame generators run the vendors' own networks. `usvk-setup` downloads the DLLs, checks them and converts the parts this library needs. That takes about 30 seconds on a fast connection.
 
-DLSS 4 and 4.5, DLSS frame generation and DLSS 5 use NVIDIA's networks but none of its hardware features. Tested on RDNA4, RDNA3 and Vega (Renoir). The reason a card cannot run one is in the `reason` text of its availability check.
-
-| DLSS 5 tier | Cards |
-| --- | --- |
-| `coopmat_fp8` | RDNA4 |
-| `coopmat_fp16` | RDNA3 |
-| `wave32_sw` | Any card with FP16, 32- or 64-lane subgroups and 32 KB of compute shared memory. NVIDIA and Intel cards use this one, as the other two rely on AMD's matrix layout. Older Intel GPUs and drivers get the same shaders with fewer registers (`generic_lowreg`), chosen by `needsSmallShaders` |
-
-DLSS 5 is fetched too. NVIDIA does not offer `nvngx_dlssnr.dll` for download, so it comes from a copy that players keep, and is only used if its checksum is that of the file NVIDIA signed.
-
-## Files the Vendors Do Not Let Us Ship
-
-`usvk-setup` downloads the vendors' own DLLs from their GitHub repositories, checks them, and converts the parts this library needs. It is a native program with no dependencies except [glslang](https://github.com/KhronosGroup/glslang) for DLSS 4 and its frame generation, looked for beside it and in `PATH`. Everything takes about 15 seconds on a fast connection. The results hold the vendors' code and data: do not redistribute them.
-
-A game does the same in the background with [`usvk_setup.h`](include/usvk_setup.h).
+A game can do it for the player in the background: see [the guide](INTEGRATION_GUIDE.md#3-the-vendors-files).
 
 ```text
 usvk-setup                        show what is there and which games use it
-usvk-setup fetch [SET...]         download and convert: fsr4 fsr4_mlfg xess xefg dlss dlssg
+usvk-setup fetch [SET...]         download and convert: fsr4 fsr4_mlfg xess xefg dlss dlssg dlss5
 usvk-setup import FILE...         convert a DLL that you already have
+usvk-setup clean                  remove what no game needs
 usvk-setup install-library FILE   use this build of the library in every game that has an older one
 usvk-setup remove-library         let games use their own again
-usvk-setup clean                  remove what no game needs
 ```
 
-Games share one folder, `~/.local/share/universal-scalers` or `%LOCALAPPDATA%\UniversalScalers`, or the one in `USVK_DATA_DIR`. Each set has a version, so two games with different versions of this library can use it side by side. Fetching also removes versions that a newer one replaces and nothing has open, those no game has used for 90 days, and what interrupted runs left.
+- **Where they come from:** the vendors' own GitHub repositories, except for DLSS 5. NVIDIA does not offer `nvngx_dlssnr.dll` for download, so it comes from a [copy that players keep](https://github.com/RankFTW/rhi-repo/releases/tag/dlssnr-310.9.16-nvidia). It is only used if its checksum is that of the file NVIDIA signed.
+- **DLSS 4 and its frame generation** also need [glslang](https://github.com/KhronosGroup/glslang), looked for beside `usvk-setup` and in `PATH`.
+- **Do not pass the results on.** They hold the vendors' code and data.
 
-## Replacing the Library Inside a Game
+### One folder for every game
 
-A game contains this library, but its functions go through a table, as in SDL, so that a newer build can take over without touching the game:
+The files are in `~/.local/share/universal-scalers`, or `%LOCALAPPDATA%\UniversalScalers` on Windows, or the folder in `USVK_DATA_DIR`. Every game uses the same copy.
+
+Each set has a version, so games with different versions of this library can share the folder. A fetch also removes:
+
+- versions that a newer one replaces and nothing has open
+- versions no game has used for 90 days
+- what interrupted downloads left
+
+## Which cards run what
+
+Tested on RDNA 4, RDNA 3 and Vega (Renoir). NVIDIA, Intel, RDNA 1 and RDNA 2 are untested on real cards. When a card cannot run something, its availability check says why in `reason`.
+
+- **Built in:** any Vulkan 1.2 card.
+- **DLSS 4, 4.5 and DLSS frame generation:** any Vulkan 1.2 card with FP16 and 16-bit storage. They use NVIDIA's networks but none of its hardware features.
+- **DLSS 5** has three versions of its shaders:
+
+| Tier | Cards |
+| --- | --- |
+| `coopmat_fp8` | RDNA 4 |
+| `coopmat_fp16` | RDNA 3 |
+| `wave32_sw` | Any other card with FP16, 32- or 64-lane subgroups and 32 KB of compute shared memory. NVIDIA and Intel cards use this one, as the other two rely on AMD's matrix layout |
+
+## Replacing the library inside a game
+
+A game contains this library, but a newer build can take over without touching the game, as SDL allows:
 
 ```bash
-cmake --build build
 build/usvk-setup install-library build/libuniversal_scalers.so
 ```
 
-From its next start, every game with an older version uses that one. `USVK_LIBRARY=/path/to/libuniversal_scalers.so` picks one for a single run and `USVK_LIBRARY=builtin` the game's own. `usvkGetLibraryDescription()` says which it is.
+From its next start, every game with an older version uses that one.
 
-This needs the same `USVK_ABI_VERSION`. See its comment in [`usvk_catalog.h`](include/usvk_catalog.h) before changing a public structure or function: `usvk_setup_test` and `usvk_public_functions_listed` fail if a change would break older games.
+- `USVK_LIBRARY=/path/to/libuniversal_scalers.so` picks one for a single run, and `USVK_LIBRARY=builtin` the game's own.
+- `usvkGetLibraryDescription()` says which one is in use.
+- It works for games built with version 2.1 or later, as long as `USVK_ABI_VERSION` is the same.
 
-## Build & Verify
+If you work on the library, read the comment on `USVK_ABI_VERSION` in [`usvk_catalog.h`](include/usvk_catalog.h) before changing a public structure or function. Two tests, `usvk_setup_test` and `usvk_public_functions_listed`, fail if a change would break older games.
+
+## Reference
+
+### CMake targets
+
+| Target | Contents |
+| --- | --- |
+| `UniversalScalers::Vulkan` | Everything |
+| `UniversalScalers::Catalog` | Names, options and presets for a menu. Does not need Vulkan |
+
+### Headers
+
+| Header | Contents |
+| --- | --- |
+| [`usvk.h`](include/usvk.h) | Includes all the others |
+| [`usvk_catalog.h`](include/usvk_catalog.h) | Upscalers, quality presets, options and their configuration keys |
+| [`usvk_types.h`](include/usvk_types.h) | Results, images, buffers, asset loaders, depth and camera-cut helpers |
+| [`usvk_capabilities.h`](include/usvk_capabilities.h) | What the card and the files allow, and the Vulkan features to enable |
+| [`usvk_setup.h`](include/usvk_setup.h) | The shared folder and background downloads |
+| [`usvk_upscaler.h`](include/usvk_upscaler.h) | Upscaling |
+| [`usvk_framegen.h`](include/usvk_framegen.h) | Frame generation, and helpers to present the frames |
+| [`usvk_neural_render.h`](include/usvk_neural_render.h) | DLSS 5 |
+| [`usvk_fsr4.h`](include/usvk_fsr4.h) | FSR 4 internals. `usvk_upscaler.h` is easier |
+
+### CMake options
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `USVK_BUILD_SETUP` | On | Builds `usvk-setup` |
+| `USVK_BUILD_DLSS_NR` | On | Builds DLSS 5. Its shaders take a few minutes |
+| `USVK_BUILD_SHARED` | On when built by itself | Builds the library that can replace a game's own |
+| `USVK_BUILD_TESTS`, `USVK_BUILD_PROBE` | On | Tests and `usvk_capability_probe` |
+| `USVK_BUILD_EXAMPLES`, `USVK_INSTALL` | Off | Examples and install rules |
+| `USVK_GLSLANG` | `glslangValidator` | The compiler for the DLSS 5 shaders |
+
+### Measuring picture quality
+
+These run on a real card. `ASSETS` is a folder with the converted files, and `USVK_VALIDATE=1` turns Vulkan validation on.
 
 ```bash
-cmake -S . -B build -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF
-cmake --build build -j2
-ctest --test-dir build --output-on-failure
-./build/usvk_capability_probe
-# Picture quality on a real GPU, with validation. ASSETS holds the optional files.
-./build/usvk_upscale_quality xess ASSETS --device NAME --render 640x360 --output 1280x720
-./build/usvk_framegen_quality dlss ASSETS --device NAME --generated 3
+build/usvk_upscale_quality xess ASSETS --device NAME --render 640x360 --output 1280x720
+build/usvk_framegen_quality dlss ASSETS --device NAME --generated 3
 ```
+
+### Folders
+
+| Folder | Contents |
+| --- | --- |
+| `include` | Public headers |
+| `src` | The library. `src/shaders` holds its compiled shaders, so building needs no shader compiler apart from DLSS 5's |
+| `shaders` | The shaders' sources |
+| `upstream` | Other projects' code |
+| `tools/setup` | `usvk-setup` |
+| `tools` | Scripts that recompile `src/shaders`, for maintainers only |
+| `rust`, `examples`, `tests` | |

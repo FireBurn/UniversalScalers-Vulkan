@@ -1,22 +1,15 @@
-# Third-party notices and distribution boundary
+# Licences and notices
 
-`LICENSE.txt` applies to the original portability layer, public headers,
-examples, tests, and documentation in this project.
+`LICENSE.txt` covers this project's own code, headers, examples, tests and documentation. Code from other projects is
+listed below. `UPSTREAM.md` says which version each part is and what was changed.
 
-The `upstream/ffx-1.1.4/` and `upstream/ffx-2.3.0/` trees contain the pinned
-FidelityFX SDK source subsets used to build FSR3 upscaling, Optical Flow, and
-Frame Interpolation. Retain the copyright and MIT notices embedded in those
-files. The complete SDK 1.1.4 MIT license is preserved at
-`upstream/ffx-1.1.4/sdk/LICENSE.txt`; `UPSTREAM.md` records the exact SDK
-revisions, source hashes, and the per-file license rule used for the SDK 2.3
-subset.
+The source tree holds no vendor's DLLs, weights or converted models. `usvk-setup` (`tools/setup/`) downloads those to
+the user's computer and converts them there, and the results must not be redistributed.
 
-This project does not vendor proprietary model binary weights, signed AMD DLLs,
-or NVIDIA/Intel runtime libraries into the redistributable source tree.
-The setup program (`tools/setup/`) downloads the vendors' own files to the user's computer
-and converts them there. The results must not be redistributed. All compute shaders (`shaders/dlss/`, `shaders/xess/`,
-`shaders/fsr3/`, `shaders/sgsr2/`, `shaders/nis/`) and contracts provided in this
-repository are clean-room or permissively licensed open-source implementations.
+## AMD FidelityFX SDK 2.3.0 — MIT
+
+`upstream/ffx-2.3.0/` is used for FSR 3 upscaling, optical flow and frame generation. The copyright and MIT notices are
+in each file: keep them.
 
 ## Qualcomm Snapdragon Game Super Resolution 1 and 2 (SGSR) — BSD-3-Clause
 
