@@ -24,3 +24,25 @@ jobs:
           cmake -S examples/minimal_upscaler -B build-consumer -DCMAKE_PREFIX_PATH=/tmp/universal-scalers-install
           cmake --build build-consumer
           ./build-consumer/usvk_minimal_upscaler
+
+  windows-mingw:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          install: >-
+            mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-python mingw-w64-clang-x86_64-vulkan-headers mingw-w64-clang-x86_64-vulkan-loader
+            mingw-w64-clang-x86_64-glslang mingw-w64-clang-x86_64-spirv-tools
+      # Git for Windows turns line endings into CRLF unless .gitattributes says otherwise.
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
