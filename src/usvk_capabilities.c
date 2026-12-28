@@ -62,7 +62,9 @@ static void recompute_derived_flags(UsVkGpuCapabilities *caps)
     caps->supportsFsr4Lite = fsrCommon && caps->supportsDot4 && caps->supportsComputeDerivatives;
     caps->supportsFsr4Rdna3 = fsrCommon && caps->supportsInt8 && caps->supportsDot4 &&
         caps->supportsComputeDerivatives;
+    /* The shaders multiply 16x16x16 FP8 matrices. NVIDIA only has 16x16x32, and its driver crashes on these. */
     caps->supportsFsr4Fp8 = fsrCommon && caps->supportsInt8 &&
+        caps->vendorId == USVK_VENDOR_AMD &&
         caps->supports16BitStorageBuffer &&
         caps->supportsVariablePointers &&
         caps->supportsVariablePointersStorageBuffer &&
@@ -634,6 +636,8 @@ bool usvkCheckFsr4VariantSupport(
     } else if (variant == USVK_FSR4_VARIANT_412_FP8) {
         if (!caps->supportsFloat8 || !caps->supportsFloat8CooperativeMatrix)
             reason = "Needs VK_EXT_shader_float8 + FP8 CoopMat";
+        else if (caps->vendorId != USVK_VENDOR_AMD)
+            reason = "Uses AMD's matrix layout";
         else if (!caps->supportsCooperativeMatrixConversions)
             reason = "Needs VK_NV_cooperative_matrix2 conversions";
         else if (!caps->supportsVariablePointers || !caps->supports16BitStorageBuffer ||
@@ -1017,7 +1021,9 @@ bool usvkCheckFrameGenBackendSupport(
         else if (assets && !assets->hasXessFrameGenAssets)
             reason = "Missing xefg_models/ assets";
     } else if (backend == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
-        if (!caps->supportsFsr4Fp8)
+        if (caps->supportsFloat8CooperativeMatrix && caps->vendorId != USVK_VENDOR_AMD)
+            reason = "Uses AMD's matrix layout";
+        else if (!caps->supportsFsr4Fp8)
             reason = "Needs RDNA4 FP8 CoopMat + CoopMat2 + VariablePointers";
         else if (!caps->supportsInt64 || !caps->supportsShaderImageInt64Atomics)
             reason = "Needs shaderInt64 + VK_EXT_shader_image_atomic_int64";

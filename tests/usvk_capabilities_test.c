@@ -119,6 +119,9 @@ int main(void)
     usvkIntersectEnabledCapabilities(&rtx, NULL, &derived);
     CHECK(derived.supportsDlssNrWave32 && !derived.supportsDlssNrCoopMatFp16 && !derived.supportsDlssNrCoopMatFp8);
     CHECK(usvkSelectBestNrTier(&derived, NULL) == USVK_NR_TIER_WAVE32_SW);
+    /* FSR 4's FP8 shaders need AMD's matrix sizes too, whatever features the card has. */
+    CHECK(!derived.supportsFsr4Fp8 && !derived.supportsFsr4Mlfg);
+    CHECK(usvkSelectBestFsr4Variant(&derived, NULL, &found) == USVK_FSR4_VARIANT_412_RDNA3 && found);
     /* The same card from AMD: FP16 matrices, unless it has FP8 ones, which means RDNA4's layout. */
     rtx.vendorId = USVK_VENDOR_AMD;
     rtx.maxComputeSharedMemorySize = 65536u;
