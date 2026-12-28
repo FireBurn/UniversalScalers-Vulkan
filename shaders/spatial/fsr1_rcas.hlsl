@@ -23,8 +23,8 @@ void main(uint2 position : SV_DispatchThreadID)
     if (any(position >= constants.outputSize))
         return;
     // AMD counts sharpness downwards, in stops: 0 is the most.
-    FfxUInt32x4 con;
-    FsrRcasCon(con, 2.0 * (1.0 - constants.sharpness));
+    // FsrRcasCon() in this SDK takes its result by value and so never sets it.
+    const FfxUInt32x4 con = FfxUInt32x4(asuint(exp2(-2.0 * (1.0 - constants.sharpness))), 0, 0, 0);
     float3 colour;
     FsrRcasF(colour.r, colour.g, colour.b, position, con);
     outputTexture[position] = float4(fromPerceptual(colour), 1.0);
