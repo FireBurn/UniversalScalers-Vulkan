@@ -620,6 +620,22 @@ int main(void)
                                 256u, 144u, 384u, 216u, &mp);
             }
         }
+        /* Asking for a version the card cannot run must be refused, as its shaders can crash the driver. */
+        UsVkGpuCapabilities noFp8 = effCaps;
+        noFp8.vendorId = USVK_VENDOR_NVIDIA;
+        noFp8.supportsFsr4Fp8 = false;
+        char why[128] = "";
+        UsVkUpscalerCreateInfo refused = {
+            .instance = instance, .physicalDevice = phys, .device = dev, .graphicsQueue = queue,
+            .queueFamilyIndex = family, .getDeviceProcAddr = vkGetDeviceProcAddr, .scaler = USVK_SCALER_FSR4,
+            .maxRenderExtent = { 256u, 144u }, .maxOutputExtent = { 384u, 216u },
+            .colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT, .fsr4Variant = USVK_FSR4_VARIANT_412_FP8,
+            .frameSlots = 3u, .assetLoader = loaderPtr, .capabilities = &noFp8,
+            .errorText = why, .errorTextSize = sizeof(why)
+        };
+        UsVkUpscalerContext *none = NULL;
+        CHECK(usvkUpscalerCreate(&refused, &none) == USVK_ERROR_INCOMPATIBLE_DEVICE && !none && why[0]);
+
         if (usvkCheckXessVariantSupport(&effCaps, &assets, USVK_XESS_VARIANT_DP4A_UNET, NULL)) {
             test_scaler_gpu("XeSS DP4a 720p", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
                             USVK_SCALER_XESS, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_DP4A_UNET, USVK_DLSS_BACKEND_AUTO,

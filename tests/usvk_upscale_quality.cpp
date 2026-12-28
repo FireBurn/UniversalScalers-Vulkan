@@ -86,10 +86,13 @@ int main(int argc, char **argv)
     if (small >= 0)
         capabilities.needsSmallShaders = small != 0;
     create.capabilities = &capabilities;
+    char why[256] = "";
+    create.errorText = why;
+    create.errorTextSize = sizeof(why);
     UsVkUpscalerContext *context = nullptr;
     const UsVkResult created = usvkUpscalerCreate(&create, &context);
     if (created != USVK_OK) {
-        std::printf("%s on %s: create failed (%s)\n", argv[1], props.deviceName, usvkResultToString(created));
+        std::printf("%s on %s: create failed: %s\n", argv[1], props.deviceName, why[0] ? why : usvkResultToString(created));
         return created == USVK_ERROR_MISSING_ASSETS || created == USVK_ERROR_INCOMPATIBLE_DEVICE ? 77 : 1;
     }
     UsVkUpscalerStatus status;

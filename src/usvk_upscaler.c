@@ -665,6 +665,14 @@ static UsVkResult init_fsr4_backend(UsVkUpscalerContext *ctx, const UsVkUpscaler
         !usvkCheckFsr4VariantSupport(&ctx->caps, info->assetLoader ? &ctx->assets : NULL, fci.variant, NULL)) {
         fci.variant = USVK_FSR4_VARIANT_AUTO;
     }
+    /* A driver may crash on shaders its card cannot run. */
+    if (fci.variant != USVK_FSR4_VARIANT_AUTO) {
+        const char *why = NULL;
+        if (!usvkCheckFsr4VariantSupport(&ctx->caps, NULL, fci.variant, &why)) {
+            snprintf(ctx->reason, sizeof(ctx->reason), "%s", why ? why : "This card cannot run that FSR 4 version");
+            return USVK_ERROR_INCOMPATIBLE_DEVICE;
+        }
+    }
 
     if (fci.variant == USVK_FSR4_VARIANT_AUTO) {
         bool found = false;
