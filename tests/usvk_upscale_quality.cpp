@@ -8,10 +8,13 @@
  * usvk_upscale_quality SCALER ASSET_DIR [--device NAME] [--backend KEY] [--fsr4 KEY]
  *     [--render WxH] [--output WxH] [--frames N] [--dump PREFIX] [--min-gain DB] [--matrix 0|1] [--small 0|1]
  *     [--pad PIXELS]    make the inputs larger than the area rendered, as games do
+ *     [--stages FILE]   save what each stage of DLSS 4.5 or FSR 4 wrote; use few frames and a small size
+ * usvk_upscale_quality compare FILE FILE    show how far two such files, of two cards, are apart
  */
 
 #include "usvk_upscaler.h"
 #include "usvk_quality_common.h"
+#include "usvk_stage_dump.h"
 
 int main(int argc, char **argv)
 {
@@ -19,7 +22,9 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "usage: %s SCALER ASSET_DIR [options]\n", argv[0]);
         return 2;
     }
-    std::string deviceName, backend = "auto", fsr4 = "auto", dump;
+    if (argc == 4 && !std::strcmp(argv[1], "compare"))
+        return stages::compare(argv[2], argv[3]);
+    std::string deviceName, backend = "auto", fsr4 = "auto", dump, stageFile;
     uint32_t rw = 640, rh = 360, ow = 1280, oh = 720;
     int frames = 24;
     uint32_t pad = 0;
@@ -35,6 +40,7 @@ int main(int argc, char **argv)
         else if (option == "--output") std::sscanf(argv[i + 1], "%ux%u", &ow, &oh);
         else if (option == "--frames") frames = std::atoi(argv[i + 1]);
         else if (option == "--dump") dump = value;
+        else if (option == "--stages") stageFile = value;
         else if (option == "--min-gain") minGain = std::atof(argv[i + 1]);
         else if (option == "--pad") pad = uint32_t(std::atoi(argv[i + 1]));
         else if (option == "--small") small = std::atoi(argv[i + 1]);
@@ -44,6 +50,15 @@ int main(int argc, char **argv)
 
     if (!openDevice(deviceName))
         return 77;
+
+    if (!stageFile.empty()) {
+        stages::file = std::fopen(stageFile.c_str(), "wb");
+        if (!stages::file) {
+            std::fprintf(stderr, "could not open %s\n", stageFile.c_str());
+            return 2;
+        }
+        usvkStageHook = stages::hook;
+    }
 
     UsVkAssetLoader loader;
     usvkAssetLoaderInitDirectory(&loader, argv[2]);
@@ -205,11 +220,23 @@ int main(int argc, char **argv)
         desc.frameSlot = uint32_t(frame) % 2u;
         vkCmdResetQueryPool(cmd, queries, 0, 2);
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, queries, 0);
+        if (usvkStageHook) {
+            const UsVkStageData inputs[3] = {
+                {"colour", 100, hdr, VK_NULL_HANDLE, 0, colour.image, rw, rh},
+                {"depth", 100, VK_FORMAT_R32_SFLOAT, VK_NULL_HANDLE, 0, depth.image, rw, rh},
+                {"motion in", 100, hdr, VK_NULL_HANDLE, 0, motion.image, rw, rh}};
+            for (const UsVkStageData &input : inputs)
+                usvkStageHook(cmd, &input);
+        }
         const UsVkResult dispatched = usvkUpscalerDispatch(context, &desc);
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, queries, 1);
         if (dispatched != USVK_OK) {
             std::fprintf(stderr, "dispatch failed: %s\n", usvkResultToString(dispatched));
             return 1;
+        }
+        if (usvkStageHook) {
+            const UsVkStageData result{"output", 101, hdr, VK_NULL_HANDLE, 0, output.image, ow, oh};
+            usvkStageHook(cmd, &result);
         }
         if (frame + 1 == frames) {
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -227,6 +254,8 @@ int main(int argc, char **argv)
         stopAfterSetup(argv[1], status.reason);
         check(vkQueueWaitIdle(queue), "wait");
         usvkUpscalerRetireFrame(context, desc.frameIndex);
+        if (usvkStageHook)
+            stages::finishFrame();
         uint64_t ticks[2];
         check(vkGetQueryPoolResults(device, queries, 0, 2, sizeof(ticks), ticks, 8,
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "queries");
@@ -280,6 +309,10 @@ int main(int argc, char **argv)
         argv[1], props.deviceName, score, base, times[times.size() / 2], broken, validationResult().c_str(),
         status.usedFallback ? "FALLBACK: " : "", status.reason);
 
+    if (stages::file && std::fclose(stages::file)) {
+        std::fprintf(stderr, "could not write the stages\n");
+        return 1;
+    }
     usvkUpscalerDestroy(context);
     vkDestroyQueryPool(device, queries, nullptr);
     vkDestroyCommandPool(device, pool, nullptr);

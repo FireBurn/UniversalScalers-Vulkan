@@ -173,6 +173,13 @@ build/usvk_upscale_quality xess ASSETS --device NAME --render 640x360 --output 1
 build/usvk_framegen_quality dlss ASSETS --device NAME --generated 3
 ```
 
+If DLSS 4.5 or FSR 4 looks wrong on one card, save what each stage wrote on that card and on a good one, and compare. The first stage with a large error is where it goes wrong:
+
+```bash
+build/usvk_upscale_quality dlss ASSETS --backend dlss45_m --device NAME --render 160x90 --output 320x180 --frames 3 --stages one.bin
+build/usvk_upscale_quality compare one.bin other.bin
+```
+
 ### Folders
 
 | Folder | Contents |

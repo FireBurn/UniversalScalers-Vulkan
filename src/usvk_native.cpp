@@ -4,9 +4,12 @@
  */
 
 #include "internal/usvk_native.h"
+#include "internal/usvk_stages.h"
 #include "internal/usvk_backend_common.h"
 
 #include <chrono>
+
+UsVkStageHook usvkStageHook = nullptr;
 
 namespace usvk {
 
@@ -58,7 +61,7 @@ bool createImage(Device *d, uint32_t width, uint32_t height, VkFormat format, Im
     info.flags = layers ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0u;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-        (storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u);
+        (storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u) | (usvkStageHook ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
     if (vkCreateImage(d->device, &info, nullptr, &out->image) != VK_SUCCESS)
         return false;
     VkMemoryRequirements req;

@@ -505,6 +505,7 @@ if(USVK_BUILD_TESTS)
         set_target_properties(${quality_test} PROPERTIES
             CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
         target_link_libraries(${quality_test} PRIVATE UniversalScalers::Vulkan)
+        target_include_directories(${quality_test} PRIVATE src)
     endforeach()
 
     if(USVK_BUILD_EXAMPLES)

@@ -23,6 +23,7 @@
 //     bind 43      UNIFORM_BUFFER          b0 (MLSR_Optimized_Constants / cbRCAS / etc.)
 
 #include "internal/usvk_fsr4_internal.h"
+#include "internal/usvk_stages.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1486,6 +1487,23 @@ static FfxErrorCode restoreExternalImages(FfxFsr4VkContext* c,
 
 // ── descriptor writing helpers ────────────────────────────────────────────────
 
+static void saveStage(const FfxFsr4VkContext *c, VkCommandBuffer cmd, const FfxComputeJobDescription *cj, uint32_t pass)
+{
+    for (uint32_t i = 0; i < cj->pipeline.uavTextureCount + cj->pipeline.uavBufferCount; i++) {
+        const uint32_t textures = cj->pipeline.uavTextureCount;
+        const uint32_t idx = i < textures ? cj->uavTextures[i].resource.internalIndex
+            : cj->uavBuffers[i - textures].resource.internalIndex;
+        if (idx >= c->resCount || c->res[idx].kind == RES_NONE)
+            continue;
+        const VkRes *r = &c->res[idx];
+        char name[24];
+        snprintf(name, sizeof(name), "%s %u", r->kind == RES_IMAGE ? "image" : "buffer", idx);
+        const UsVkStageData data = {name, pass, r->kind == RES_IMAGE ? r->fmt : VK_FORMAT_R8_SINT,
+            r->buf, r->size, r->img, r->w, r->h};
+        usvkStageHook(cmd, &data);
+    }
+}
+
 static FfxErrorCode writeModelDs(FfxFsr4VkContext* c, const VkPipe* pipe,
     VkDescriptorSet ds, const FfxComputeJobDescription* cj)
 {
@@ -1834,6 +1852,8 @@ static FfxErrorCode cbExecuteJobs(FfxInterface* I, FfxCommandList cl, FfxUInt32 
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 0,1,&mb,0,NULL,0,NULL);
+            if (usvkStageHook)
+                saveStage(c, cmd, cj, passIdx);
         } else EXECUTE_FAIL(FFX_ERROR_INVALID_ENUM);
     }
 

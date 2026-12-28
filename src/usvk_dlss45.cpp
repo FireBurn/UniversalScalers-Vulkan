@@ -8,6 +8,7 @@
 
 #include "internal/usvk_dlss45.h"
 #include "internal/usvk_backend_common.h"
+#include "internal/usvk_stages.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlss4_exposure_mean_spv.h"
 #include "shaders/dlss4_input45_spv.h"
@@ -458,6 +459,38 @@ void recordExposure(UsVkDlss45Context *c, const UsVkUpscalerDispatchDesc *d, VkD
     memoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
 }
 
+void saveStage(const UsVkDlss45Context *c, VkCommandBuffer cmd, uint32_t stage, uint32_t current)
+{
+    const RenderSet &set = *c->set;
+    const auto image = [&](const char *name, const Image &from, VkFormat format, UsVkExtent2D size) {
+        const UsVkStageData data{name, stage, format, VK_NULL_HANDLE, 0, from.image, size.width, size.height};
+        usvkStageHook(cmd, &data);
+    };
+    const auto buffer = [&](const char *name, const Buffer &from, VkFormat format, uint64_t size) {
+        const UsVkStageData data{name, stage, format, from.buffer, size, VK_NULL_HANDLE, 0, 0};
+        usvkStageHook(cmd, &data);
+    };
+    if (stage == kInput) {
+        image("exposure", c->exposure[current], VK_FORMAT_R32_SFLOAT, {1, 1});
+        image("motion", set.motion[current], VK_FORMAT_R16G16_SFLOAT, set.render);
+        image("motion far", set.motionFar, VK_FORMAT_R16G16_SFLOAT, set.render);
+        image("motion centre", set.motionCentre, VK_FORMAT_R16G16_SFLOAT, set.render);
+    }
+    if (stage <= kLastLayer)
+        buffer("work", set.work, VK_FORMAT_R16_SFLOAT, uint64_t(set.grid.width) * set.grid.height * kWorkBytesPerPixel);
+    if (stage == kOutput) {
+        image("feature", set.feature[current], VK_FORMAT_R8G8B8A8_SNORM, set.render);
+        image("gates", set.gates, VK_FORMAT_R8G8B8A8_UNORM, set.render);
+        image("mix", set.mix, VK_FORMAT_R8G8B8A8_UNORM, set.render);
+        image("covariance", set.covariance, VK_FORMAT_R16G16B16A16_SFLOAT, set.render);
+    }
+    if (stage == kReconstruct) {
+        image("history", c->history[current], VK_FORMAT_R16G16B16A16_SFLOAT, c->reconstruction);
+        buffer("reconstructed", c->reconstructed, VK_FORMAT_R8_UNORM,
+            uint64_t(c->reconstruction.width) * roundUp(c->reconstruction.height, 2) * 4u);
+    }
+}
+
 } // namespace
 
 void usvkDlss45GetLayers(UsVkExtent2D render, uint32_t frame, UsVkDlss45Layer outLayers[USVK_DLSS45_LAYERS])
@@ -635,6 +668,8 @@ UsVkResult usvkDlss45Dispatch(UsVkDlss45Context *c, const UsVkUpscalerDispatchDe
         else
             vkCmdDispatch(cmd, (c->output.width + 15u) / 16u, (c->output.height + 15u) / 16u, 1);
         memoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+        if (usvkStageHook)
+            saveStage(c, cmd, i, current);
     }
     c->previousJitter = d->jitterOffset;
     ++c->evaluation;
