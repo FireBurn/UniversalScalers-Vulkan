@@ -256,7 +256,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "usvk"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ash",
  "usvk-sys",
@@ -264,14 +264,14 @@ dependencies = [
 
 [[package]]
 name = "usvk-bindgen"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "bindgen",
 ]
 
 [[package]]
 name = "usvk-sys"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ash",
  "cc",

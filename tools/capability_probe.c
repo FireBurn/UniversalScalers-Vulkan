@@ -116,10 +116,10 @@ int main(int argc, char **argv)
         UsVkChoiceAvailability nrModeAvail[USVK_NR_MODE_COUNT];
         UsVkChoiceAvailability nrTierAvail[USVK_NR_TIER_COUNT];
 
-        usvkEvaluateFsr4Variants(&caps, hasAssets ? &assets : NULL, fsr4Avail);
-        usvkEvaluateXessVariants(&caps, hasAssets ? &assets : NULL, xessAvail);
-        usvkEvaluateDlssBackends(&caps, hasAssets ? &assets : NULL, dlssAvail);
-        usvkEvaluateDlssNrOptions(&caps, hasAssets ? &assets : NULL, nrModeAvail, nrTierAvail);
+        usvkEvaluateFsr4Variants(&caps, hasAssets ? &assets : NULL, fsr4Avail, USVK_FSR4_VARIANT_COUNT);
+        usvkEvaluateXessVariants(&caps, hasAssets ? &assets : NULL, xessAvail, USVK_XESS_VARIANT_COUNT);
+        usvkEvaluateDlssBackends(&caps, hasAssets ? &assets : NULL, dlssAvail, USVK_DLSS_BACKEND_COUNT);
+        usvkEvaluateDlssNrOptions(&caps, hasAssets ? &assets : NULL, nrModeAvail, USVK_NR_MODE_COUNT, nrTierAvail, USVK_NR_TIER_COUNT);
 
         print_choices("FSR 4.1.2 Variants", USVK_FSR4_VARIANT_COUNT,
                       usvkScalerOptionGetDescriptor(USVK_OPTION_FSR4_VARIANT), fsr4Avail, false);

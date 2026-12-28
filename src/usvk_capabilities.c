@@ -711,13 +711,14 @@ UsVkFsr4Variant usvkSelectBestFsr4Variant(
 void usvkEvaluateFsr4Variants(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_FSR4_VARIANT_COUNT])
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count)
 {
     if (!outAvail)
         return;
     bool bestFound = false;
     const UsVkFsr4Variant best = usvkSelectBestFsr4Variant(caps, assets, &bestFound);
-    for (int i = 0; i < USVK_FSR4_VARIANT_COUNT; ++i) {
+    for (int i = 0; i < USVK_FSR4_VARIANT_COUNT && (uint32_t)i < count; ++i) {
         const char *reason = "";
         bool ok = usvkCheckFsr4VariantSupport(caps, assets, (UsVkFsr4Variant)i, &reason);
         bool rec = bestFound && ((UsVkFsr4Variant)i == best || i == USVK_FSR4_VARIANT_AUTO);
@@ -764,12 +765,13 @@ UsVkXessVariant usvkSelectBestXessVariant(
 void usvkEvaluateXessVariants(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_XESS_VARIANT_COUNT])
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count)
 {
     if (!outAvail)
         return;
     const UsVkXessVariant best = usvkSelectBestXessVariant(caps, assets);
-    for (int i = 0; i < USVK_XESS_VARIANT_COUNT; ++i) {
+    for (int i = 0; i < USVK_XESS_VARIANT_COUNT && (uint32_t)i < count; ++i) {
         const char *reason = "";
         bool ok = usvkCheckXessVariantSupport(caps, assets, (UsVkXessVariant)i, &reason);
         set_choice(&outAvail[i], ok, ((UsVkXessVariant)i == best || i == USVK_XESS_VARIANT_AUTO), reason);
@@ -849,12 +851,13 @@ UsVkDlssBackend usvkSelectBestDlssBackend(
 void usvkEvaluateDlssBackends(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_DLSS_BACKEND_COUNT])
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count)
 {
     if (!outAvail)
         return;
     const UsVkDlssBackend best = usvkSelectBestDlssBackend(caps, assets);
-    for (int i = 0; i < USVK_DLSS_BACKEND_COUNT; ++i) {
+    for (int i = 0; i < USVK_DLSS_BACKEND_COUNT && (uint32_t)i < count; ++i) {
         const char *reason = "";
         bool ok = usvkCheckDlssBackendSupport(caps, assets, (UsVkDlssBackend)i, &reason);
         set_choice(&outAvail[i], ok, ((UsVkDlssBackend)i == best || i == USVK_DLSS_BACKEND_AUTO), reason);
@@ -876,40 +879,47 @@ UsVkNrTier usvkSelectBestNrTier(
 void usvkEvaluateDlssNrOptions(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outModeAvail[USVK_NR_MODE_COUNT],
-    UsVkChoiceAvailability outTierAvail[USVK_NR_TIER_COUNT])
+    UsVkChoiceAvailability *outModeAvail,
+    uint32_t modeCount,
+    UsVkChoiceAvailability *outTierAvail,
+    uint32_t tierCount)
 {
     const UsVkNrTier bestTier = usvkSelectBestNrTier(caps, assets);
+    UsVkChoiceAvailability modes[USVK_NR_MODE_COUNT], tiers[USVK_NR_TIER_COUNT];
     if (outModeAvail) {
-        set_choice(&outModeAvail[USVK_NR_OFF], true, false, "");
+        set_choice(&modes[USVK_NR_OFF], true, false, "");
         bool hasFull = !assets || assets->hasNrFullModel;
         bool hasCompact = !assets || assets->hasNrCompactFp8Model;
-        set_choice(&outModeAvail[USVK_NR_AUTO],
+        set_choice(&modes[USVK_NR_AUTO],
             caps && caps->supportsDlssNrWave32 && hasFull,
             caps && caps->supportsDlssNrWave32 && hasFull,
             !caps || !caps->supportsDlssNrWave32 ? dlss_nr_missing(caps) :
             (!hasFull ? "Missing dlss_models/CC_SILVER_AARDWOLD.bin" : ""));
-        set_choice(&outModeAvail[USVK_NR_SMALL_FP8],
+        set_choice(&modes[USVK_NR_SMALL_FP8],
             caps && caps->supportsDlssNrCoopMatFp8 && hasCompact,
             false,
             !caps || !caps->supportsDlssNrCoopMatFp8 ? "Needs FP8 Cooperative Matrix (RDNA4)" :
             (!hasCompact ? "Missing dlss_models/CC_SMALL_FP8.bin" : ""));
+        for (uint32_t i = 0; i < USVK_NR_MODE_COUNT && i < modeCount; ++i)
+            outModeAvail[i] = modes[i];
     }
     if (outTierAvail) {
-        set_choice(&outTierAvail[USVK_NR_TIER_AUTO], true, true, "");
-        set_choice(&outTierAvail[USVK_NR_TIER_WAVE32_SW],
+        set_choice(&tiers[USVK_NR_TIER_AUTO], true, true, "");
+        set_choice(&tiers[USVK_NR_TIER_WAVE32_SW],
             caps && caps->supportsDlssNrWave32, bestTier == USVK_NR_TIER_WAVE32_SW,
             caps && caps->supportsDlssNrWave32 ? "" : dlss_nr_missing(caps));
-        set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP16],
+        set_choice(&tiers[USVK_NR_TIER_COOPMAT_FP16],
             caps && caps->supportsDlssNrCoopMatFp16, bestTier == USVK_NR_TIER_COOPMAT_FP16,
             caps && caps->supportsDlssNrCoopMatFp16 ? "" :
             caps && caps->vendorId == USVK_VENDOR_AMD && caps->supportsDlssNrCoopMatFp8 ?
             "RDNA3 matrix layout; use FP8 on RDNA4" :
             caps && caps->vendorId != USVK_VENDOR_AMD ? "Uses AMD's matrix layout" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
-        set_choice(&outTierAvail[USVK_NR_TIER_COOPMAT_FP8],
+        set_choice(&tiers[USVK_NR_TIER_COOPMAT_FP8],
             caps && caps->supportsDlssNrCoopMatFp8, bestTier == USVK_NR_TIER_COOPMAT_FP8,
             caps && caps->supportsDlssNrCoopMatFp8 ? "" :
             caps && caps->vendorId != USVK_VENDOR_AMD ? "Uses AMD's matrix layout" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");
+        for (uint32_t i = 0; i < USVK_NR_TIER_COUNT && i < tierCount; ++i)
+            outTierAvail[i] = tiers[i];
     }
 }
 
@@ -1017,7 +1027,7 @@ bool usvkCheckFrameGenBackendSupport(
         else if (!caps->supportsFsr4Mlfg)
             reason = "GPU does not support FSR 4.0.2 ML Frame Generation";
         else if (assets && !assets->hasFsr4MlfgAssets)
-            reason = "Missing fsr4_mlfg_shaders/ assets";
+            reason = "Missing fsr4_mlfg_shaders/ assets (run usvk-setup fetch)";
     } else {
         reason = "Unknown frame generation backend";
     }
@@ -1073,12 +1083,13 @@ bool usvkSelectFrameGenBackend(
 void usvkEvaluateScalers(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_SCALER_COUNT])
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count)
 {
     if (!outAvail)
         return;
     const UsVkScalerId autoBest = usvkResolveAutoScaler(caps, assets);
-    for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
+    for (int i = 0; i < USVK_SCALER_COUNT && (uint32_t)i < count; ++i) {
         const char *reason = "";
         bool ok = usvkCheckScalerSupport(caps, assets, (UsVkScalerId)i, &reason);
         set_choice(&outAvail[i], ok, ((UsVkScalerId)i == autoBest || i == USVK_SCALER_AUTO), reason);

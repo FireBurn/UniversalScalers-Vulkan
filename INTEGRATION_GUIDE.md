@@ -1,4 +1,4 @@
-# UniversalScalers-Vulkan v2.0.0 Integration Guide
+# UniversalScalers-Vulkan v2.1.0 Integration Guide
 
 ## 1. CMake Submodule Integration
 
@@ -8,6 +8,8 @@ target_link_libraries(my_renderer PRIVATE UniversalScalers::Vulkan)
 # Or in a UI/config target without Vulkan:
 target_link_libraries(my_ui PRIVATE UniversalScalers::Catalog)
 ```
+
+Set every structure to zero before filling it in: `= {0}`, `memset` or designated initialisers. Members added later use the `reserved` space, and zero means the old behaviour. This lets a [newer library](README.md#replacing-the-library-inside-a-game) run your game.
 
 ## 2. Device Feature Setup (`VkDevice` Creation)
 
@@ -30,7 +32,26 @@ usvkIntersectEnabledCapabilities(&hwCaps, &deviceCreateInfo, &caps);
 
 Optional extracted assets (`fsr4_shaders/*`, `xess/xess-quality-1.xessvk`, `dlss4_models/{k,l,m}/*`, `dlssg_models/lite/*`, `xefg_models/*`, `dlss_models/CC_SILVER_AARDWOLD.bin`) are supplied via `UsVkAssetLoader` (either custom VFS callbacks or `usvkAssetLoaderInitDirectory(&loader, "/path/to/assets")`).
 
-- Convert XeSS frame generation: see `tools/xefg/README.md`
+To get them for the player and share them with other games, ship `usvk-setup` and `glslang` (CMake targets `usvk_setup` and your own glslang) in a folder of the game, with their licences, and use `usvk_setup.h`:
+
+```c
+UsVkAssetsInfo info = { .application = "my-game", .setupDir = "/path/to/that/folder", .ownFiles = &loader };
+UsVkAssets *assets;
+usvkAssetsOpen(&info, &assets);
+usvkProbeInstalledAssets(usvkAssetsGetLoader(assets), &installed);
+if (usvkAssetsNeedFetch(assets, &caps))
+    usvkAssetsFetch(assets, &caps);   /* up to 230 MB: ask the player or tell them */
+
+/* Each frame. It never waits. */
+char line[256];
+UsVkFetchState state;
+while ((state = usvkAssetsPoll(assets, line, sizeof(line))) == USVK_FETCH_RUNNING && line[0])
+    show(line);
+if (state == USVK_FETCH_DONE || state == USVK_FETCH_FAILED)
+    usvkProbeInstalledAssets(usvkAssetsGetLoader(assets), &installed);   /* some of it may be new */
+```
+
+`usvkAssetsGetLoader` is the loader for every `assetLoader`, and `usvkAssetsGetFolder(assets, "dlss_models")` is `UsVkNrCreateInfo::modelDir`. Destroy the contexts before `usvkAssetsClose`.
 
 ## 4. Unified Upscaler Lifecycle
 

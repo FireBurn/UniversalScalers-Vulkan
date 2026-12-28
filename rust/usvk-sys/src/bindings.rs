@@ -30,8 +30,9 @@ pub type VkPhysicalDeviceVulkan12Features = vk::PhysicalDeviceVulkan12Features<'
 pub type VkPhysicalDeviceVulkan13Features = vk::PhysicalDeviceVulkan13Features<'static>;
 
 pub const USVK_API_VERSION_MAJOR: u32 = 2;
-pub const USVK_API_VERSION_MINOR: u32 = 0;
+pub const USVK_API_VERSION_MINOR: u32 = 1;
 pub const USVK_API_VERSION_PATCH: u32 = 0;
+pub const USVK_ABI_VERSION: u32 = 1;
 pub const USVK_TEMPORAL_CAMERA_CUT_DISTANCE_UNITS: f64 = 192.0;
 pub const USVK_TEMPORAL_CAMERA_CUT_FORWARD_DOT_MIN: f64 = 0.45;
 pub const USVK_TEMPORAL_CAMERA_CUT_FOV_DELTA_RADIANS: f64 = 0.35;
@@ -384,6 +385,9 @@ impl Default for UsVkNrDescriptor {
             s.assume_init()
         }
     }
+}
+extern "C" {
+    pub fn usvkGetLibraryDescription() -> *const ::std::os::raw::c_char;
 }
 extern "C" {
     pub fn usvkScalerGetDescriptor(id: UsVkScalerId) -> *const UsVkScalerDescriptor;
@@ -984,10 +988,11 @@ pub struct UsVkFrameGenCreateInfo {
     pub flags: u32,
     pub backend: UsVkFrameGenBackend,
     pub assetLoader: *const UsVkAssetLoader,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkFrameGenCreateInfo"][::std::mem::size_of::<UsVkFrameGenCreateInfo>() - 56usize];
+    ["Size of UsVkFrameGenCreateInfo"][::std::mem::size_of::<UsVkFrameGenCreateInfo>() - 120usize];
     ["Alignment of UsVkFrameGenCreateInfo"]
         [::std::mem::align_of::<UsVkFrameGenCreateInfo>() - 8usize];
     ["Offset of field: UsVkFrameGenCreateInfo::physicalDevice"]
@@ -1010,6 +1015,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFrameGenCreateInfo, backend) - 40usize];
     ["Offset of field: UsVkFrameGenCreateInfo::assetLoader"]
         [::std::mem::offset_of!(UsVkFrameGenCreateInfo, assetLoader) - 48usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::reserved"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, reserved) - 56usize];
 };
 impl Default for UsVkFrameGenCreateInfo {
     fn default() -> Self {
@@ -1047,11 +1054,12 @@ pub struct UsVkFrameGenPrepareDesc {
     pub color: UsVkFrameGenImage,
     pub depth: UsVkFrameGenImage,
     pub motionVectors: UsVkFrameGenImage,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of UsVkFrameGenPrepareDesc"]
-        [::std::mem::size_of::<UsVkFrameGenPrepareDesc>() - 224usize];
+        [::std::mem::size_of::<UsVkFrameGenPrepareDesc>() - 288usize];
     ["Alignment of UsVkFrameGenPrepareDesc"]
         [::std::mem::align_of::<UsVkFrameGenPrepareDesc>() - 8usize];
     ["Offset of field: UsVkFrameGenPrepareDesc::commandBuffer"]
@@ -1102,6 +1110,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, depth) - 160usize];
     ["Offset of field: UsVkFrameGenPrepareDesc::motionVectors"]
         [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, motionVectors) - 192usize];
+    ["Offset of field: UsVkFrameGenPrepareDesc::reserved"]
+        [::std::mem::offset_of!(UsVkFrameGenPrepareDesc, reserved) - 224usize];
 };
 impl Default for UsVkFrameGenPrepareDesc {
     fn default() -> Self {
@@ -1136,11 +1146,12 @@ pub struct UsVkFrameGenDispatchDesc {
     pub output: UsVkFrameGenImage,
     pub distortionField: UsVkFrameGenImage,
     pub interpolationPhase: f32,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of UsVkFrameGenDispatchDesc"]
-        [::std::mem::size_of::<UsVkFrameGenDispatchDesc>() - 184usize];
+        [::std::mem::size_of::<UsVkFrameGenDispatchDesc>() - 248usize];
     ["Alignment of UsVkFrameGenDispatchDesc"]
         [::std::mem::align_of::<UsVkFrameGenDispatchDesc>() - 8usize];
     ["Offset of field: UsVkFrameGenDispatchDesc::commandBuffer"]
@@ -1185,6 +1196,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, distortionField) - 144usize];
     ["Offset of field: UsVkFrameGenDispatchDesc::interpolationPhase"]
         [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, interpolationPhase) - 176usize];
+    ["Offset of field: UsVkFrameGenDispatchDesc::reserved"]
+        [::std::mem::offset_of!(UsVkFrameGenDispatchDesc, reserved) - 180usize];
 };
 impl Default for UsVkFrameGenDispatchDesc {
     fn default() -> Self {
@@ -1501,10 +1514,11 @@ pub struct UsVkGpuCapabilities {
     pub supportsBufferInt64Atomics: bool,
     pub supportsDlssFrameGen: bool,
     pub supportsXessFrameGen: bool,
+    pub reserved: [u32; 32usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkGpuCapabilities"][::std::mem::size_of::<UsVkGpuCapabilities>() - 364usize];
+    ["Size of UsVkGpuCapabilities"][::std::mem::size_of::<UsVkGpuCapabilities>() - 492usize];
     ["Alignment of UsVkGpuCapabilities"][::std::mem::align_of::<UsVkGpuCapabilities>() - 4usize];
     ["Offset of field: UsVkGpuCapabilities::vendorId"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, vendorId) - 0usize];
@@ -1628,6 +1642,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssFrameGen) - 359usize];
     ["Offset of field: UsVkGpuCapabilities::supportsXessFrameGen"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, supportsXessFrameGen) - 360usize];
+    ["Offset of field: UsVkGpuCapabilities::reserved"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, reserved) - 364usize];
 };
 impl Default for UsVkGpuCapabilities {
     fn default() -> Self {
@@ -1655,10 +1671,11 @@ pub struct UsVkInstalledAssets {
     pub hasFsr4MlfgAssets: bool,
     pub hasDlssFrameGenAssets: bool,
     pub hasXessFrameGenAssets: bool,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkInstalledAssets"][::std::mem::size_of::<UsVkInstalledAssets>() - 20usize];
+    ["Size of UsVkInstalledAssets"][::std::mem::size_of::<UsVkInstalledAssets>() - 84usize];
     ["Alignment of UsVkInstalledAssets"][::std::mem::align_of::<UsVkInstalledAssets>() - 4usize];
     ["Offset of field: UsVkInstalledAssets::hasFsr4Navi2"]
         [::std::mem::offset_of!(UsVkInstalledAssets, hasFsr4Navi2) - 0usize];
@@ -1688,6 +1705,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkInstalledAssets, hasDlssFrameGenAssets) - 15usize];
     ["Offset of field: UsVkInstalledAssets::hasXessFrameGenAssets"]
         [::std::mem::offset_of!(UsVkInstalledAssets, hasXessFrameGenAssets) - 16usize];
+    ["Offset of field: UsVkInstalledAssets::reserved"]
+        [::std::mem::offset_of!(UsVkInstalledAssets, reserved) - 20usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1739,11 +1758,12 @@ pub struct UsVkRequiredDeviceFeatures {
     pub cooperativeMatrix2: VkPhysicalDeviceCooperativeMatrix2FeaturesNV,
     pub hasShaderImageAtomicInt64: bool,
     pub shaderImageAtomicInt64: VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT,
+    pub reserved: [u32; 64usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of UsVkRequiredDeviceFeatures"]
-        [::std::mem::size_of::<UsVkRequiredDeviceFeatures>() - 832usize];
+        [::std::mem::size_of::<UsVkRequiredDeviceFeatures>() - 1088usize];
     ["Alignment of UsVkRequiredDeviceFeatures"]
         [::std::mem::align_of::<UsVkRequiredDeviceFeatures>() - 8usize];
     ["Offset of field: UsVkRequiredDeviceFeatures::extensionCount"]
@@ -1778,6 +1798,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkRequiredDeviceFeatures, hasShaderImageAtomicInt64) - 800usize];
     ["Offset of field: UsVkRequiredDeviceFeatures::shaderImageAtomicInt64"]
         [::std::mem::offset_of!(UsVkRequiredDeviceFeatures, shaderImageAtomicInt64) - 808usize];
+    ["Offset of field: UsVkRequiredDeviceFeatures::reserved"]
+        [::std::mem::offset_of!(UsVkRequiredDeviceFeatures, reserved) - 832usize];
 };
 impl Default for UsVkRequiredDeviceFeatures {
     fn default() -> Self {
@@ -1858,6 +1880,7 @@ extern "C" {
         caps: *const UsVkGpuCapabilities,
         assets: *const UsVkInstalledAssets,
         outAvail: *mut UsVkChoiceAvailability,
+        count: u32,
     );
 }
 extern "C" {
@@ -1880,6 +1903,7 @@ extern "C" {
         caps: *const UsVkGpuCapabilities,
         assets: *const UsVkInstalledAssets,
         outAvail: *mut UsVkChoiceAvailability,
+        count: u32,
     );
 }
 extern "C" {
@@ -1901,6 +1925,7 @@ extern "C" {
         caps: *const UsVkGpuCapabilities,
         assets: *const UsVkInstalledAssets,
         outAvail: *mut UsVkChoiceAvailability,
+        count: u32,
     );
 }
 extern "C" {
@@ -1922,6 +1947,7 @@ extern "C" {
         caps: *const UsVkGpuCapabilities,
         assets: *const UsVkInstalledAssets,
         outAvail: *mut UsVkChoiceAvailability,
+        count: u32,
     );
 }
 extern "C" {
@@ -1929,7 +1955,9 @@ extern "C" {
         caps: *const UsVkGpuCapabilities,
         assets: *const UsVkInstalledAssets,
         outModeAvail: *mut UsVkChoiceAvailability,
+        modeCount: u32,
         outTierAvail: *mut UsVkChoiceAvailability,
+        tierCount: u32,
     );
 }
 extern "C" {
@@ -2156,10 +2184,11 @@ pub struct UsVkFsr4CreateInfo {
     pub enableSharpening: bool,
     pub shaders: *const UsVkFsr4ShaderSet,
     pub assetLoader: *const UsVkAssetLoader,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkFsr4CreateInfo"][::std::mem::size_of::<UsVkFsr4CreateInfo>() - 80usize];
+    ["Size of UsVkFsr4CreateInfo"][::std::mem::size_of::<UsVkFsr4CreateInfo>() - 144usize];
     ["Alignment of UsVkFsr4CreateInfo"][::std::mem::align_of::<UsVkFsr4CreateInfo>() - 8usize];
     ["Offset of field: UsVkFsr4CreateInfo::instance"]
         [::std::mem::offset_of!(UsVkFsr4CreateInfo, instance) - 0usize];
@@ -2191,6 +2220,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFsr4CreateInfo, shaders) - 64usize];
     ["Offset of field: UsVkFsr4CreateInfo::assetLoader"]
         [::std::mem::offset_of!(UsVkFsr4CreateInfo, assetLoader) - 72usize];
+    ["Offset of field: UsVkFsr4CreateInfo::reserved"]
+        [::std::mem::offset_of!(UsVkFsr4CreateInfo, reserved) - 80usize];
 };
 impl Default for UsVkFsr4CreateInfo {
     fn default() -> Self {
@@ -2225,10 +2256,11 @@ pub struct UsVkFsr4DispatchDesc {
     pub sharpness: f32,
     pub reset: bool,
     pub frameIndex: u64,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkFsr4DispatchDesc"][::std::mem::size_of::<UsVkFsr4DispatchDesc>() - 360usize];
+    ["Size of UsVkFsr4DispatchDesc"][::std::mem::size_of::<UsVkFsr4DispatchDesc>() - 424usize];
     ["Alignment of UsVkFsr4DispatchDesc"][::std::mem::align_of::<UsVkFsr4DispatchDesc>() - 8usize];
     ["Offset of field: UsVkFsr4DispatchDesc::commandBuffer"]
         [::std::mem::offset_of!(UsVkFsr4DispatchDesc, commandBuffer) - 0usize];
@@ -2272,6 +2304,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFsr4DispatchDesc, reset) - 348usize];
     ["Offset of field: UsVkFsr4DispatchDesc::frameIndex"]
         [::std::mem::offset_of!(UsVkFsr4DispatchDesc, frameIndex) - 352usize];
+    ["Offset of field: UsVkFsr4DispatchDesc::reserved"]
+        [::std::mem::offset_of!(UsVkFsr4DispatchDesc, reserved) - 360usize];
 };
 impl Default for UsVkFsr4DispatchDesc {
     fn default() -> Self {
@@ -2429,10 +2463,11 @@ pub struct UsVkUpscalerCreateInfo {
     pub frameSlots: u32,
     pub assetLoader: *const UsVkAssetLoader,
     pub capabilities: *const UsVkGpuCapabilities,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkUpscalerCreateInfo"][::std::mem::size_of::<UsVkUpscalerCreateInfo>() - 120usize];
+    ["Size of UsVkUpscalerCreateInfo"][::std::mem::size_of::<UsVkUpscalerCreateInfo>() - 184usize];
     ["Alignment of UsVkUpscalerCreateInfo"]
         [::std::mem::align_of::<UsVkUpscalerCreateInfo>() - 8usize];
     ["Offset of field: UsVkUpscalerCreateInfo::instance"]
@@ -2475,6 +2510,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkUpscalerCreateInfo, assetLoader) - 104usize];
     ["Offset of field: UsVkUpscalerCreateInfo::capabilities"]
         [::std::mem::offset_of!(UsVkUpscalerCreateInfo, capabilities) - 112usize];
+    ["Offset of field: UsVkUpscalerCreateInfo::reserved"]
+        [::std::mem::offset_of!(UsVkUpscalerCreateInfo, reserved) - 120usize];
 };
 impl Default for UsVkUpscalerCreateInfo {
     fn default() -> Self {
@@ -2510,11 +2547,12 @@ pub struct UsVkUpscalerDispatchDesc {
     pub reset: bool,
     pub frameIndex: u64,
     pub frameSlot: u32,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of UsVkUpscalerDispatchDesc"]
-        [::std::mem::size_of::<UsVkUpscalerDispatchDesc>() - 368usize];
+        [::std::mem::size_of::<UsVkUpscalerDispatchDesc>() - 432usize];
     ["Alignment of UsVkUpscalerDispatchDesc"]
         [::std::mem::align_of::<UsVkUpscalerDispatchDesc>() - 8usize];
     ["Offset of field: UsVkUpscalerDispatchDesc::commandBuffer"]
@@ -2561,6 +2599,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, frameIndex) - 352usize];
     ["Offset of field: UsVkUpscalerDispatchDesc::frameSlot"]
         [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, frameSlot) - 360usize];
+    ["Offset of field: UsVkUpscalerDispatchDesc::reserved"]
+        [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, reserved) - 364usize];
 };
 impl Default for UsVkUpscalerDispatchDesc {
     fn default() -> Self {
@@ -2582,10 +2622,11 @@ pub struct UsVkUpscalerStatus {
     pub ready: bool,
     pub usedFallback: bool,
     pub reason: [::std::os::raw::c_char; 160usize],
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkUpscalerStatus"][::std::mem::size_of::<UsVkUpscalerStatus>() - 184usize];
+    ["Size of UsVkUpscalerStatus"][::std::mem::size_of::<UsVkUpscalerStatus>() - 248usize];
     ["Alignment of UsVkUpscalerStatus"][::std::mem::align_of::<UsVkUpscalerStatus>() - 4usize];
     ["Offset of field: UsVkUpscalerStatus::requestedScaler"]
         [::std::mem::offset_of!(UsVkUpscalerStatus, requestedScaler) - 0usize];
@@ -2603,6 +2644,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkUpscalerStatus, usedFallback) - 21usize];
     ["Offset of field: UsVkUpscalerStatus::reason"]
         [::std::mem::offset_of!(UsVkUpscalerStatus, reason) - 22usize];
+    ["Offset of field: UsVkUpscalerStatus::reserved"]
+        [::std::mem::offset_of!(UsVkUpscalerStatus, reserved) - 184usize];
 };
 impl Default for UsVkUpscalerStatus {
     fn default() -> Self {
@@ -2693,10 +2736,11 @@ pub struct UsVkNrCapabilities {
     pub supportsCoopMatFp16: bool,
     pub supportsWave32SwMma: bool,
     pub reason: [::std::os::raw::c_char; 256usize],
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkNrCapabilities"][::std::mem::size_of::<UsVkNrCapabilities>() - 264usize];
+    ["Size of UsVkNrCapabilities"][::std::mem::size_of::<UsVkNrCapabilities>() - 328usize];
     ["Alignment of UsVkNrCapabilities"][::std::mem::align_of::<UsVkNrCapabilities>() - 4usize];
     ["Offset of field: UsVkNrCapabilities::recommendedTier"]
         [::std::mem::offset_of!(UsVkNrCapabilities, recommendedTier) - 0usize];
@@ -2708,6 +2752,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkNrCapabilities, supportsWave32SwMma) - 6usize];
     ["Offset of field: UsVkNrCapabilities::reason"]
         [::std::mem::offset_of!(UsVkNrCapabilities, reason) - 7usize];
+    ["Offset of field: UsVkNrCapabilities::reserved"]
+        [::std::mem::offset_of!(UsVkNrCapabilities, reserved) - 264usize];
 };
 impl Default for UsVkNrCapabilities {
     fn default() -> Self {
@@ -2736,10 +2782,11 @@ pub struct UsVkNrCreateInfo {
     pub modelDir: *const ::std::os::raw::c_char,
     pub shaderDir: *const ::std::os::raw::c_char,
     pub assetLoader: *const UsVkAssetLoader,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkNrCreateInfo"][::std::mem::size_of::<UsVkNrCreateInfo>() - 88usize];
+    ["Size of UsVkNrCreateInfo"][::std::mem::size_of::<UsVkNrCreateInfo>() - 152usize];
     ["Alignment of UsVkNrCreateInfo"][::std::mem::align_of::<UsVkNrCreateInfo>() - 8usize];
     ["Offset of field: UsVkNrCreateInfo::instance"]
         [::std::mem::offset_of!(UsVkNrCreateInfo, instance) - 0usize];
@@ -2771,6 +2818,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkNrCreateInfo, shaderDir) - 72usize];
     ["Offset of field: UsVkNrCreateInfo::assetLoader"]
         [::std::mem::offset_of!(UsVkNrCreateInfo, assetLoader) - 80usize];
+    ["Offset of field: UsVkNrCreateInfo::reserved"]
+        [::std::mem::offset_of!(UsVkNrCreateInfo, reserved) - 88usize];
 };
 impl Default for UsVkNrCreateInfo {
     fn default() -> Self {
@@ -2810,10 +2859,11 @@ pub struct UsVkNrDispatchDesc {
     pub motionTextureWidth: u32,
     pub motionTextureHeight: u32,
     pub whiteLevel: f32,
+    pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of UsVkNrDispatchDesc"][::std::mem::size_of::<UsVkNrDispatchDesc>() - 136usize];
+    ["Size of UsVkNrDispatchDesc"][::std::mem::size_of::<UsVkNrDispatchDesc>() - 200usize];
     ["Alignment of UsVkNrDispatchDesc"][::std::mem::align_of::<UsVkNrDispatchDesc>() - 8usize];
     ["Offset of field: UsVkNrDispatchDesc::commandBuffer"]
         [::std::mem::offset_of!(UsVkNrDispatchDesc, commandBuffer) - 0usize];
@@ -2867,6 +2917,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkNrDispatchDesc, motionTextureHeight) - 124usize];
     ["Offset of field: UsVkNrDispatchDesc::whiteLevel"]
         [::std::mem::offset_of!(UsVkNrDispatchDesc, whiteLevel) - 128usize];
+    ["Offset of field: UsVkNrDispatchDesc::reserved"]
+        [::std::mem::offset_of!(UsVkNrDispatchDesc, reserved) - 132usize];
 };
 impl Default for UsVkNrDispatchDesc {
     fn default() -> Self {
@@ -2916,4 +2968,84 @@ extern "C" {
 }
 extern "C" {
     pub fn usvkNrDestroy(context: *mut UsVkNrContext);
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct UsVkAssets {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct UsVkAssetsInfo {
+    pub application: *const ::std::os::raw::c_char,
+    pub ownFiles: *const UsVkAssetLoader,
+    pub setupDir: *const ::std::os::raw::c_char,
+    pub adoptDir: *const ::std::os::raw::c_char,
+    pub reserved: [u32; 16usize],
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkAssetsInfo"][::std::mem::size_of::<UsVkAssetsInfo>() - 96usize];
+    ["Alignment of UsVkAssetsInfo"][::std::mem::align_of::<UsVkAssetsInfo>() - 8usize];
+    ["Offset of field: UsVkAssetsInfo::application"]
+        [::std::mem::offset_of!(UsVkAssetsInfo, application) - 0usize];
+    ["Offset of field: UsVkAssetsInfo::ownFiles"]
+        [::std::mem::offset_of!(UsVkAssetsInfo, ownFiles) - 8usize];
+    ["Offset of field: UsVkAssetsInfo::setupDir"]
+        [::std::mem::offset_of!(UsVkAssetsInfo, setupDir) - 16usize];
+    ["Offset of field: UsVkAssetsInfo::adoptDir"]
+        [::std::mem::offset_of!(UsVkAssetsInfo, adoptDir) - 24usize];
+    ["Offset of field: UsVkAssetsInfo::reserved"]
+        [::std::mem::offset_of!(UsVkAssetsInfo, reserved) - 32usize];
+};
+impl Default for UsVkAssetsInfo {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+impl UsVkFetchState {
+    pub const USVK_FETCH_IDLE: UsVkFetchState = UsVkFetchState(0);
+    pub const USVK_FETCH_RUNNING: UsVkFetchState = UsVkFetchState(1);
+    pub const USVK_FETCH_DONE: UsVkFetchState = UsVkFetchState(2);
+    pub const USVK_FETCH_FAILED: UsVkFetchState = UsVkFetchState(3);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct UsVkFetchState(pub ::std::os::raw::c_uint);
+extern "C" {
+    pub fn usvkAssetsOpen(
+        info: *const UsVkAssetsInfo,
+        outAssets: *mut *mut UsVkAssets,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkAssetsClose(assets: *mut UsVkAssets);
+}
+extern "C" {
+    pub fn usvkAssetsGetLoader(assets: *const UsVkAssets) -> *const UsVkAssetLoader;
+}
+extern "C" {
+    pub fn usvkAssetsGetFolder(
+        assets: *const UsVkAssets,
+        name: *const ::std::os::raw::c_char,
+    ) -> *const ::std::os::raw::c_char;
+}
+extern "C" {
+    pub fn usvkAssetsNeedFetch(assets: *const UsVkAssets, caps: *const UsVkGpuCapabilities)
+        -> bool;
+}
+extern "C" {
+    pub fn usvkAssetsFetch(assets: *mut UsVkAssets, caps: *const UsVkGpuCapabilities)
+        -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkAssetsPoll(
+        assets: *mut UsVkAssets,
+        outLine: *mut ::std::os::raw::c_char,
+        lineSize: u32,
+    ) -> UsVkFetchState;
 }

@@ -21,6 +21,7 @@ mod framegen;
 mod image;
 #[cfg(feature = "neural-render")]
 mod neural;
+mod setup;
 mod upscaler;
 
 pub use assets::{AssetLoader, InstalledAssets};
@@ -37,11 +38,19 @@ pub use framegen::{
 pub use image::Image;
 #[cfg(feature = "neural-render")]
 pub use neural::{Motion, NeuralConfig, NeuralFrame, NeuralRenderer};
+pub use setup::{FetchEvent, SharedAssets};
 pub use upscaler::{
     camera_cut, dynamic_resolution_scale, jitter_offset, jitter_phase_count, render_extent,
     CameraState, UpscaleFrame, Upscaler, UpscalerConfig, UpscalerStatus,
 };
 pub use usvk_sys as sys;
+
+/// The version of the library in use and where it is from. It may be newer than
+/// the one this crate was built with.
+pub fn library_description() -> &'static str {
+    // SAFETY: always callable.
+    static_text(unsafe { sys::usvkGetLibraryDescription() })
+}
 
 /// Text the library owns for the life of the program.
 fn static_text(text: *const std::ffi::c_char) -> &'static str {

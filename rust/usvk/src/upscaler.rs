@@ -265,6 +265,7 @@ impl Upscaler {
                 .capabilities
                 .as_ref()
                 .map_or(std::ptr::null(), |capabilities| &capabilities.raw),
+            reserved: Default::default(),
         };
         let mut context = std::ptr::null_mut();
         Error::check(sys::usvkUpscalerCreate(&info, &mut context))?;
@@ -312,6 +313,7 @@ impl Upscaler {
             reset: frame.reset,
             frameIndex: frame.index,
             frameSlot: frame.slot,
+            reserved: Default::default(),
         };
         Error::check(sys::usvkUpscalerDispatch(self.context, &desc))
     }

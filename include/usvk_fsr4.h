@@ -101,6 +101,7 @@ typedef struct UsVkFsr4CreateInfo {
     bool enableSharpening;
     const UsVkFsr4ShaderSet *shaders;
     const UsVkAssetLoader *assetLoader;
+    uint32_t reserved[16];
 } UsVkFsr4CreateInfo;
 
 typedef struct UsVkFsr4DispatchDesc {
@@ -125,6 +126,7 @@ typedef struct UsVkFsr4DispatchDesc {
     float sharpness;
     bool reset;
     uint64_t frameIndex;
+    uint32_t reserved[16];
 } UsVkFsr4DispatchDesc;
 
 const char *usvkFsr4GetVariantDirName(UsVkFsr4Variant variant);

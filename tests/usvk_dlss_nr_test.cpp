@@ -473,7 +473,8 @@ int main() {
     nrCi.modelScale = scaleText ? float(std::atof(scaleText)) : 0.5f;
     nrCi.modelDir = modelDir.c_str();
     nrCi.shaderDir = std::getenv("USVK_DLSS_NR_TEST_SHADER_DIR"); // null: the build's own
-    nrCi.model = USVK_NR_AUTO;
+    const char *wantModel = std::getenv("USVK_DLSS_NR_TEST_MODEL"); // auto or small_fp8
+    nrCi.model = usvkNrGetModeByKey(wantModel ? wantModel : "auto");
     nrCi.preferredTier = wantTier
         ? static_cast<UsVkNrTier>(usvkNrOptionKeyToValue(USVK_NR_OPTION_TIER, wantTier))
         : USVK_NR_TIER_AUTO;

@@ -17,8 +17,18 @@ extern "C" {
 #endif
 
 #define USVK_API_VERSION_MAJOR 2u
-#define USVK_API_VERSION_MINOR 0u
+#define USVK_API_VERSION_MINOR 1u
 #define USVK_API_VERSION_PATCH 0u
+
+/* A newer build of this library can stand in for the one a game came with (see README.md) if this number is
+ * the same. It changes when a structure changes size or a function its parameters, or either goes away. Structures
+ * grow into their `reserved` members, which callers must set to zero, and functions are added at the end of
+ * src/internal/usvk_functions.inc. */
+#define USVK_ABI_VERSION 1
+
+#ifdef USVK_BUILDING_LIBRARY
+#include "internal/usvk_real_names.h"
+#endif
 
 typedef enum UsVkScalerId {
     USVK_SCALER_OFF = 0,
@@ -214,6 +224,9 @@ typedef struct UsVkNrDescriptor {
     const char *description;
     unsigned optionMask;
 } UsVkNrDescriptor;
+
+/* The version of the library in use and where it is from, such as "2.1.0 (built in)". */
+const char *usvkGetLibraryDescription(void);
 
 /* Upscaler catalog functions */
 const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id);

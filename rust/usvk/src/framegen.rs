@@ -173,6 +173,7 @@ impl FrameGenerator {
             assetLoader: assets
                 .as_ref()
                 .map_or(std::ptr::null(), AssetLoader::as_ptr),
+            reserved: Default::default(),
         };
         let mut context = std::ptr::null_mut();
         Error::check(sys::usvkFrameGenCreate(&info, &mut context))?;
@@ -220,6 +221,7 @@ impl FrameGenerator {
             color: frame.color.map(FrameGenImage::to_raw).unwrap_or_default(),
             depth: frame.depth.to_raw(),
             motionVectors: frame.motion_vectors.to_raw(),
+            reserved: Default::default(),
         };
         Error::check(sys::usvkFrameGenPrepare(self.context, &desc))
     }
@@ -264,6 +266,7 @@ impl FrameGenerator {
                 .map(FrameGenImage::to_raw)
                 .unwrap_or_default(),
             interpolationPhase: frame.phase,
+            reserved: Default::default(),
         };
         Error::check(sys::usvkFrameGenDispatch(self.context, &desc))
     }

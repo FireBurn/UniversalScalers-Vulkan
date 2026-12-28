@@ -78,6 +78,7 @@ typedef struct UsVkGpuCapabilities {
     bool supportsBufferInt64Atomics;
     bool supportsDlssFrameGen;
     bool supportsXessFrameGen;
+    uint32_t reserved[32];
 } UsVkGpuCapabilities;
 
 typedef struct UsVkInstalledAssets {
@@ -95,6 +96,7 @@ typedef struct UsVkInstalledAssets {
     bool hasFsr4MlfgAssets;
     bool hasDlssFrameGenAssets;
     bool hasXessFrameGenAssets;
+    uint32_t reserved[16];
 } UsVkInstalledAssets;
 
 typedef struct UsVkChoiceAvailability {
@@ -125,6 +127,7 @@ typedef struct UsVkRequiredDeviceFeatures {
     VkPhysicalDeviceCooperativeMatrix2FeaturesNV cooperativeMatrix2;
     bool hasShaderImageAtomicInt64;
     VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT shaderImageAtomicInt64;
+    uint32_t reserved[64];
 } UsVkRequiredDeviceFeatures;
 
 bool usvkQueryDeviceCapabilities(
@@ -179,10 +182,12 @@ bool usvkSelectFrameGenBackend(
     UsVkFrameGenBackend *outBackend,
     const char **outMissingReason);
 
+/* These fill the first `count` entries: pass the USVK_..._COUNT that the array was made with. */
 void usvkEvaluateScalers(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_SCALER_COUNT]);
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count);
 
 bool usvkCheckFsr4VariantSupport(
     const UsVkGpuCapabilities *caps,
@@ -198,7 +203,8 @@ UsVkFsr4Variant usvkSelectBestFsr4Variant(
 void usvkEvaluateFsr4Variants(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_FSR4_VARIANT_COUNT]);
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count);
 
 bool usvkCheckXessVariantSupport(
     const UsVkGpuCapabilities *caps,
@@ -213,7 +219,8 @@ UsVkXessVariant usvkSelectBestXessVariant(
 void usvkEvaluateXessVariants(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_XESS_VARIANT_COUNT]);
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count);
 
 bool usvkCheckDlssBackendSupport(
     const UsVkGpuCapabilities *caps,
@@ -228,13 +235,16 @@ UsVkDlssBackend usvkSelectBestDlssBackend(
 void usvkEvaluateDlssBackends(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outAvail[USVK_DLSS_BACKEND_COUNT]);
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count);
 
 void usvkEvaluateDlssNrOptions(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
-    UsVkChoiceAvailability outModeAvail[USVK_NR_MODE_COUNT],
-    UsVkChoiceAvailability outTierAvail[USVK_NR_TIER_COUNT]);
+    UsVkChoiceAvailability *outModeAvail,
+    uint32_t modeCount,
+    UsVkChoiceAvailability *outTierAvail,
+    uint32_t tierCount);
 
 UsVkNrTier usvkSelectBestNrTier(
     const UsVkGpuCapabilities *caps,

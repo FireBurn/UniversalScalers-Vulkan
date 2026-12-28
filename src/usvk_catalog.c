@@ -7,6 +7,7 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -58,6 +59,15 @@ static int option_key_to_value(const UsVkOptionDescriptor *o, const char *str)
     }
     return (int)o->defaultValue;
 }
+
+#ifndef USVK_BUILDING_LIBRARY
+const char *usvkGetLibraryDescription(void)
+{
+    static char text[64];
+    snprintf(text, sizeof(text), "%u.%u.%u (built in)", USVK_API_VERSION_MAJOR, USVK_API_VERSION_MINOR, USVK_API_VERSION_PATCH);
+    return text;
+}
+#endif
 
 const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
 {
@@ -140,7 +150,7 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
         },
         {
             USVK_SCALER_DLSS, "dlss", "NVIDIA DLSS 4 / 4.5 (Any GPU)", "DLSS 4", "NVIDIA",
-            "Models K, L and M converted from your own nvngx_dlss.dll. Without them, another scaler stands in.",
+            "NVIDIA's models K, L and M. Until their files are here, another scaler stands in.",
             USVK_FAMILY_TEMPORAL_AI,
             USVK_SCALER_FLAG_TEMPORAL | USVK_SCALER_FLAG_JITTER |
                 USVK_SCALER_FLAG_MOTION_VECTORS | USVK_SCALER_FLAG_DEPTH |
@@ -370,7 +380,7 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         },
         {
             USVK_OPTION_FRAME_GEN_BACKEND, "frame_gen_backend", "frame gen method",
-            "Which frame generator to use. DLSS and XeSS need files converted from your own nvngx_dlssg.dll or libxess_fg.dll.",
+            "Which frame generator to use. All but FSR 3 need files that are downloaded at the first start.",
             USVK_OPTION_TYPE_ENUM, (float)USVK_FRAMEGEN_CHOICE_AUTO, 0.0f,
             (float)(USVK_FRAMEGEN_CHOICE_COUNT - 1), 1.0f, kFgBackends,
             sizeof(kFgBackends) / sizeof(kFgBackends[0])

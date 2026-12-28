@@ -54,6 +54,7 @@ typedef struct UsVkUpscalerCreateInfo {
     const UsVkAssetLoader *assetLoader;
     /* Optional pre-queried effective capabilities; NULL auto-probes physicalDevice. */
     const UsVkGpuCapabilities *capabilities;
+    uint32_t reserved[16];
 } UsVkUpscalerCreateInfo;
 
 typedef struct UsVkUpscalerDispatchDesc {
@@ -80,6 +81,7 @@ typedef struct UsVkUpscalerDispatchDesc {
     bool reset;
     uint64_t frameIndex;
     uint32_t frameSlot;
+    uint32_t reserved[16];
 } UsVkUpscalerDispatchDesc;
 
 typedef struct UsVkUpscalerStatus {
@@ -91,6 +93,7 @@ typedef struct UsVkUpscalerStatus {
     bool ready;
     bool usedFallback;
     char reason[160];
+    uint32_t reserved[16];
 } UsVkUpscalerStatus;
 
 bool usvkUpscalerGetExactRenderExtent(

@@ -22,6 +22,7 @@ typedef struct UsVkNrCapabilities {
     bool supportsCoopMatFp16;
     bool supportsWave32SwMma;
     char reason[256];
+    uint32_t reserved[16];
 } UsVkNrCapabilities;
 
 typedef struct UsVkNrCreateInfo {
@@ -40,6 +41,7 @@ typedef struct UsVkNrCreateInfo {
     const char *modelDir;
     const char *shaderDir;
     const UsVkAssetLoader *assetLoader;
+    uint32_t reserved[16];
 } UsVkNrCreateInfo;
 
 typedef struct UsVkNrDispatchDesc {
@@ -79,6 +81,7 @@ typedef struct UsVkNrDispatchDesc {
     /* Color value that corresponds to SDR white, e.g. peak nits / 80 for a
      * scRGB frame. Zero: 1.0. Brighter values are preserved in the output. */
     float whiteLevel;
+    uint32_t reserved[16];
 } UsVkNrDispatchDesc;
 
 const char *usvkNrGetTierName(UsVkNrTier tier);

@@ -70,7 +70,7 @@ int main(void)
     CHECK(usvkSelectBestFsr4Variant(&rdna4, NULL, &found) == USVK_FSR4_VARIANT_412_FP8 && found);
     CHECK(usvkSelectBestNrTier(&rdna4, NULL) == USVK_NR_TIER_COOPMAT_FP8);
     UsVkChoiceAvailability nrTiers[USVK_NR_TIER_COUNT];
-    usvkEvaluateDlssNrOptions(&rdna4, NULL, NULL, nrTiers);
+    usvkEvaluateDlssNrOptions(&rdna4, NULL, NULL, USVK_NR_MODE_COUNT, nrTiers, USVK_NR_TIER_COUNT);
     CHECK(!nrTiers[USVK_NR_TIER_COOPMAT_FP16].available);
     CHECK(strstr(nrTiers[USVK_NR_TIER_COOPMAT_FP16].reason, "RDNA3") != NULL);
 
@@ -97,7 +97,7 @@ int main(void)
     CHECK(!effective.supportsFsr4Navi2);
 
     UsVkChoiceAvailability fsr4Avail[USVK_FSR4_VARIANT_COUNT];
-    usvkEvaluateFsr4Variants(&rdna4, &assets, fsr4Avail);
+    usvkEvaluateFsr4Variants(&rdna4, &assets, fsr4Avail, USVK_FSR4_VARIANT_COUNT);
     CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_NAVI2].available);
     CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_FP8].disabled);
     CHECK(fsr4Avail[USVK_FSR4_VARIANT_412_FP8].reason[0] != '\0');

@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
-project(UniversalScalers_Vulkan VERSION 2.0.0 LANGUAGES C CXX)
+# The version is that of the header, which newer libraries that replace this one are compared with.
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/include/usvk_catalog.h" USVK_VERSION REGEX "#define USVK_API_VERSION_")
+string(REGEX REPLACE "[^0-9;]" "" USVK_VERSION "${USVK_VERSION}")
+string(REPLACE ";" "." USVK_VERSION "${USVK_VERSION}")
+project(UniversalScalers_Vulkan VERSION ${USVK_VERSION} LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -7,11 +11,12 @@ include(CMakePackageConfigHelpers)
 option(USVK_BUILD_TESTS "Build UniversalScalers-Vulkan unit and GPU verification tests" ON)
 option(USVK_BUILD_PROBE "Build usvk_capability_probe tool" ON)
 option(USVK_BUILD_EXAMPLES "Build minimal consumer examples" OFF)
+option(USVK_BUILD_SETUP "Build usvk-setup, which downloads and converts the files FSR 4, XeSS and DLSS need" ON)
+option(USVK_BUILD_SHARED "Build the shared library that can replace the one inside a game" ${PROJECT_IS_TOP_LEVEL})
 option(USVK_INSTALL "Install UniversalScalers::Catalog and UniversalScalers::Vulkan targets" OFF)
 option(USVK_BUILD_DLSS_NR "Compile card-agnostic DLSS 5 Neural Rendering shaders and runtime" ON)
 
 find_package(Vulkan REQUIRED)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 # ----------------------------------------------------------------------------
 # Target 1: UniversalScalers::Catalog (Pure C11, ZERO Vulkan dependency)
@@ -56,6 +61,11 @@ set(USVK_SDK2_SOURCES
 )
 
 set(USVK_CORE_SOURCES
+    src/usvk_catalog.c
+    src/usvk_dynapi.cpp
+    src/usvk_dynapi_catalog.cpp
+    src/usvk_setup.cpp
+    src/usvk_store.cpp
     src/usvk_types.c
     src/usvk_capabilities.c
     src/usvk_fsr4.c
@@ -98,25 +108,35 @@ if(USVK_BUILD_DLSS_NR)
         src/dlssnr/nr_runtime.cpp
         src/dlssnr/nr_native_plan.cpp
     )
+else()
+    list(APPEND USVK_CORE_SOURCES src/usvk_nr_absent.c)
 endif()
 
-add_library(usvk_vulkan STATIC ${USVK_CORE_SOURCES})
+# Compiled once for the static library that games include and the shared one that can replace it.
+add_library(usvk_objects OBJECT ${USVK_CORE_SOURCES})
+add_library(usvk_vulkan STATIC $<TARGET_OBJECTS:usvk_objects>)
 add_library(UniversalScalers::Vulkan ALIAS usvk_vulkan)
-set_target_properties(usvk_vulkan PROPERTIES
+set_target_properties(usvk_vulkan PROPERTIES EXPORT_NAME Vulkan LINKER_LANGUAGE CXX)
+set_target_properties(usvk_objects PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
     C_STANDARD 11
     C_STANDARD_REQUIRED YES
     C_EXTENSIONS OFF
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED YES
     CXX_EXTENSIONS OFF
-    EXPORT_NAME Vulkan
 )
+target_compile_definitions(usvk_objects PRIVATE USVK_BUILDING_LIBRARY)
 
-target_include_directories(usvk_vulkan
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    PRIVATE
+target_include_directories(usvk_vulkan PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_include_directories(usvk_objects PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/dlssnr"
         "${FFX_2_3_0_ROOT}/api/include"
@@ -129,14 +149,31 @@ target_include_directories(usvk_vulkan
         "${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
 )
 
+target_link_libraries(usvk_objects PRIVATE Vulkan::Vulkan)
 target_link_libraries(usvk_vulkan
     PUBLIC
-        UniversalScalers::Catalog
         Vulkan::Vulkan
     PRIVATE
+        ${CMAKE_DL_LIBS}
         $<$<PLATFORM_ID:Linux>:m>
         $<$<PLATFORM_ID:Linux>:pthread>
 )
+
+if(USVK_BUILD_SHARED)
+    add_library(usvk_shared SHARED $<TARGET_OBJECTS:usvk_objects>)
+    set_target_properties(usvk_shared PROPERTIES
+        OUTPUT_NAME universal_scalers
+        LINKER_LANGUAGE CXX)
+    if(MINGW)
+        set_target_properties(usvk_shared PROPERTIES PREFIX "")
+    endif()
+    target_link_libraries(usvk_shared PRIVATE
+        Vulkan::Vulkan ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:m> $<$<PLATFORM_ID:Linux>:pthread>)
+    if(NOT WIN32 AND NOT APPLE)
+        # Its functions must not be taken from the game that loads it.
+        target_link_options(usvk_shared PRIVATE -Wl,-Bsymbolic -Wl,-z,defs)
+    endif()
+endif()
 
 set(USVK_FFX_PRIVATE_DEFS
     FFX_VK_PORTABLE_NO_WATERMARK=1
@@ -197,7 +234,7 @@ if(NOT MSVC)
 endif()
 
 if(NOT MSVC)
-    target_compile_options(usvk_vulkan PRIVATE -Wall -Wextra)
+    target_compile_options(usvk_objects PRIVATE -Wall -Wextra)
     set_source_files_properties(
         "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
         "${FFX_2_3_0_ROOT}/api/internal/ffx_message.cpp"
@@ -211,7 +248,7 @@ if(NOT MSVC)
 endif()
 
 if(USVK_BUILD_DLSS_NR)
-    add_dependencies(usvk_vulkan usvk_dlssnr_shaders)
+    add_dependencies(usvk_objects usvk_dlssnr_shaders)
     set_source_files_properties(
         src/usvk_dlss_nr.cpp
         src/dlssnr/nr_runtime.cpp
@@ -267,6 +304,15 @@ if(USVK_INSTALL)
         NAMESPACE UniversalScalers::
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
     )
+    # What replaces the library inside a game: see README.md.
+    if(USVK_BUILD_SHARED)
+        install(TARGETS usvk_shared
+            LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/universal-scalers"
+            RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}/universal-scalers")
+        if(USVK_BUILD_DLSS_NR)
+            install(DIRECTORY "${USVK_DLSS_NR_SHADER_OUTPUT_DIR}" DESTINATION "${CMAKE_INSTALL_LIBDIR}/universal-scalers")
+        endif()
+    endif()
     configure_package_config_file(
         cmake/UniversalScalers_VulkanConfig.cmake.in
         "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfig.cmake"
@@ -282,6 +328,47 @@ if(USVK_INSTALL)
         "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfigVersion.cmake"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
     )
+endif()
+
+# ----------------------------------------------------------------------------
+# Setup program
+# ----------------------------------------------------------------------------
+if(USVK_BUILD_SETUP)
+    add_subdirectory(upstream/dxil-spirv)
+    file(GLOB USVK_ZSTD_SOURCES CONFIGURE_DEPENDS upstream/zstd-1.6.0/common/*.c upstream/zstd-1.6.0/decompress/*.c)
+    add_library(usvk_zstd OBJECT ${USVK_ZSTD_SOURCES})
+    target_compile_definitions(usvk_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0)
+    add_executable(usvk_setup
+        tools/setup/main.cpp
+        tools/setup/download.cpp
+        tools/setup/util.cpp
+        tools/setup/fsr4.cpp
+        tools/setup/xess.cpp
+        tools/setup/ptx.cpp
+        tools/setup/dlss.cpp
+        tools/setup/dlss5.cpp
+        tools/setup/dxil.cpp
+        src/usvk_store.cpp
+        $<TARGET_OBJECTS:usvk_zstd>)
+    target_include_directories(usvk_setup PRIVATE include src upstream/zstd-1.6.0)
+    target_link_libraries(usvk_setup PRIVATE usvk_dxil_spirv ${CMAKE_DL_LIBS}
+        $<$<PLATFORM_ID:Linux>:pthread> $<$<PLATFORM_ID:Windows>:winhttp>)
+    set_target_properties(usvk_setup PROPERTIES
+        OUTPUT_NAME usvk-setup CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
+    # The converted weights must be the same on every machine.
+    if(MSVC)
+        target_compile_options(usvk_setup PRIVATE /fp:precise /utf-8)
+    else()
+        target_compile_options(usvk_setup PRIVATE -Wall -Wextra -ffp-contract=off)
+        if(NOT APPLE)
+            target_link_options(usvk_setup PRIVATE -s)
+        endif()
+    endif()
+    if(USVK_INSTALL)
+        install(TARGETS usvk_setup RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        install(FILES upstream/zstd-1.6.0/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/usvk-setup" RENAME zstd.txt)
+        install(FILES upstream/dxil-spirv/LICENSES.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/usvk-setup" RENAME dxil-spirv.txt)
+    endif()
 endif()
 
 # ----------------------------------------------------------------------------
@@ -333,6 +420,15 @@ if(USVK_BUILD_TESTS)
 
     usvk_add_c_test(usvk_catalog_test tests/usvk_catalog_test.c LIBS UniversalScalers::Catalog)
     usvk_add_c_test(usvk_types_test tests/usvk_types_test.c)
+    usvk_add_cpp_test(usvk_setup_test tests/usvk_setup_test.cpp INTERNAL)
+    set_target_properties(usvk_setup_test PROPERTIES CXX_STANDARD 20)
+    if(USVK_BUILD_SHARED)
+        target_compile_definitions(usvk_setup_test PRIVATE USVK_TEST_SHARED_LIBRARY="$<TARGET_FILE:usvk_shared>")
+        add_dependencies(usvk_setup_test usvk_shared)
+    endif()
+    add_test(NAME usvk_public_functions_listed
+        COMMAND "${CMAKE_COMMAND}" "-DMODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_public_functions.cmake")
     usvk_add_c_test(usvk_capabilities_test tests/usvk_capabilities_test.c)
     usvk_add_c_test(usvk_fsr4_assets_test tests/usvk_fsr4_assets_test.c)
 
@@ -436,9 +532,13 @@ if(USVK_BUILD_TESTS)
             "-DFFX_VK_MODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/xess_conversion_source.cmake"
     )
-    add_test(NAME usvk_normalize_spirv_bindings
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_normalize_spirv_bindings.py"
-    )
+    # Only the scripts that regenerate committed shaders are in Python.
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME usvk_normalize_spirv_bindings
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_normalize_spirv_bindings.py"
+        )
+    endif()
 
     add_test(NAME usvk_vendored_ffx_2_3_0_hashes
         COMMAND "${CMAKE_COMMAND}"

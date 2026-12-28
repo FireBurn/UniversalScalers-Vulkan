@@ -61,6 +61,7 @@ typedef struct UsVkFrameGenCreateInfo {
     uint32_t flags;
     UsVkFrameGenBackend backend;
     const UsVkAssetLoader *assetLoader;
+    uint32_t reserved[16];
 } UsVkFrameGenCreateInfo;
 
 typedef struct UsVkFrameGenPrepareDesc {
@@ -88,6 +89,7 @@ typedef struct UsVkFrameGenPrepareDesc {
     UsVkFrameGenImage color;
     UsVkFrameGenImage depth;
     UsVkFrameGenImage motionVectors;
+    uint32_t reserved[16];
 } UsVkFrameGenPrepareDesc;
 
 typedef struct UsVkFrameGenDispatchDesc {
@@ -114,6 +116,7 @@ typedef struct UsVkFrameGenDispatchDesc {
     /* Where between the previous (0) and current (1) frame to generate; 0 means halfway.
      * A backend may be dispatched up to USVK_FRAMEGEN_MAX_SLOTS - 1 times per prepared frame. */
     float interpolationPhase;
+    uint32_t reserved[16];
 } UsVkFrameGenDispatchDesc;
 
 UsVkResult usvkFrameGenCreate(

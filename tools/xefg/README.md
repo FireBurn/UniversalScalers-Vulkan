@@ -1,5 +1,13 @@
 # Converting Intel's XeSS Frame Generation
 
+`usvk-setup fetch xefg` downloads the DLL from Intel's repository and converts it. `usvk-setup import libxess_fg.dll` does
+so with your own copy.
+
+It reads everything straight from the DLL of XeSS SDK 3.0.2 and gives the same files, byte for byte, as the capture
+described below. Use the capture for other versions, and to compare the port with Intel's own output.
+
+## Capturing
+
 Makes the `xefg_models` folder from your own copy of `libxess_fg.dll`. Intel's library runs once under Wine while
 `capture.exe` records its shaders and weights, so any GPU with Vulkan and vkd3d-proton will do. The results contain
 Intel's code and data: keep them to yourself.

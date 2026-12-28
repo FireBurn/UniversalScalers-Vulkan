@@ -2,10 +2,10 @@
 
 ## AMD FidelityFX SDK (`upstream/ffx-2.3.0`)
 - Used for native Vulkan FSR 3.1.6 Super Resolution and FSR 3.1.6 Optical Flow + Frame Generation.
-- Compared with SDK 2.4.0 on 2026-12-26: same upscaler; its frame generation change only separates two rectangles that are always equal here.
+- Compared with SDK 2.4.0 on 2026-12-26: same upscaler; its frame generation separates two rectangles that are always equal here, and shrinks the optical flow motion fields to the eighth-size grid they use and clears them with a separate command. Our setup pass already clears that grid at any render size above an eighth of the display.
 - Precompiled SPIR-V header bundles reside under `generated/ffx-2.3.0/` with SHA-256 verification manifests (`verify_sha256.cmake` and `validate_spirv_manifest.cmake`).
 
-## AMD FSR 4.1.2
+## AMD FSR 4.1.2 (`tools/setup/fsr4.cpp`)
 - Runtime SPIR-V models (`412_i8_2` Navi2 INT8, `412_lite_i8` 12-pass Lite INT8, `412_i8` RDNA3 INT8/WMMA, `412_fp8` RDNA4 FP8 WMMA) are extracted locally from user-supplied driver/SDK binaries and never committed to git.
 
 ## NVIDIA DLSS 5 Neural Rendering (`src/dlssnr/`, `shaders/dlssnr/`)
@@ -24,8 +24,15 @@
 - One change, in `ffxm_fsr2_callbacks_glsl.h`: Arm's GLSL reads each quad of texels upside down (its HLSL does not) and assumes every texture is exactly the render size. Fixing it gained 3 to 4 dB.
 
 ## Intel XeSS (`src/usvk_xess_recovered.cpp`)
-- DP4a U-Net from `libxess.dll` 2.0.2.68, the version in XeSS SDK 3.0.2.
-- Frame generation (`src/usvk_xefg.cpp`): host code is ours. Shaders and weights are converted locally from `libxess_fg.dll` in SDK 3.0.2 with `tools/xefg`, and never committed.
+- DP4a U-Net from `libxess.dll` 2.0.2.68, the version in XeSS SDK 3.0.2. Converted locally by `tools/setup/xess.cpp`, and never committed.
+- Frame generation (`src/usvk_xefg.cpp`): host code is ours. Shaders and weights are converted locally from `libxess_fg.dll` in SDK 3.0.2 by the same file or `tools/xefg`, and never committed.
+
+## Shader converter (`upstream/dxil-spirv`, `tools/setup/dxil.cpp`)
+- The library part of `HansKristian-Work/dxil-spirv` commit `7ce4a2d2aa`, with `doitsujin/dxbc-spirv` `ffb2ce3d07`, unmodified. MIT and BSD; see `LICENSES.txt` there, which has to go with the program.
+- `CMakeLists.txt` there is ours. Only `usvk-setup` uses it.
 
 ## NVIDIA DLSS 4 and Frame Generation (`src/usvk_dlss4.cpp`, `src/usvk_dlss45.cpp`, `src/usvk_dlssg.cpp`)
-- Host code and the network shaders in `shaders/dlss4/` and `shaders/dlssg/` are ours. Weights and the image shaders are converted locally from `nvngx_dlss.dll` 310.9.16 and `nvngx_dlssg.dll` (Streamline 2.14.16), and never committed.
+- Host code and the network shaders in `shaders/dlss4/` and `shaders/dlssg/` are ours. Weights and the image shaders are converted locally from `nvngx_dlss.dll` and `nvngx_dlssg.dll` of DLSS 310.9.16 by `tools/setup/dlss.cpp` and `tools/setup/ptx.cpp`, and never committed.
+
+## Zstandard (`upstream/zstd-1.6.0`)
+- `common/`, `decompress/` and the two headers of release 1.6.0, unmodified. BSD-3-Clause. XeSS keeps its shaders compressed with it.

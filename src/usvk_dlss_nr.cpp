@@ -6,6 +6,8 @@
 #include "usvk_neural_render.h"
 #include "usvk_capabilities.h"
 #include "internal/usvk_backend_common.h"
+#include "internal/usvk_replacement.hpp"
+#include "usvk_store.hpp"
 
 #include "dlssnr/nr_gpu_arch.hpp"
 #include "dlssnr/nr_runtime.hpp"
@@ -401,7 +403,10 @@ UsVkResult usvkNrCreate(
         return USVK_ERROR_INCOMPATIBLE_DEVICE;
     }
 
-    const std::string baseShaderDir = (createInfo->shaderDir && createInfo->shaderDir[0])
+    // A game's shaders are for the library it came with.
+    const std::string baseShaderDir = !usvk::replacementFolder().empty()
+        ? usvk::store::text(usvk::replacementFolder() / "dlssnr_shaders")
+        : (createInfo->shaderDir && createInfo->shaderDir[0])
         ? std::string(createInfo->shaderDir)
         : std::string(USVK_DLSS_NR_DEFAULT_SHADER_DIR);
     if (baseShaderDir.empty()) {
@@ -438,7 +443,7 @@ UsVkResult usvkNrCreate(
     if (!std::filesystem::is_regular_file(packPath, ec)) {
         copyError(outError, outErrorSize,
                   "missing DLSS 5 model weights (" + packPath.string() +
-                  "); it comes from nvngx_dlssnr.dll");
+                  "); usvkAssetsFetch or usvk-setup fetch dlss5 gets them");
         return USVK_ERROR_MISSING_ASSETS;
     }
 

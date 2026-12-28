@@ -13,9 +13,8 @@ subset.
 
 This project does not vendor proprietary model binary weights, signed AMD DLLs,
 or NVIDIA/Intel runtime libraries into the redistributable source tree.
-Extraction tools (`tools/ffx_dxil/pack_dlss_model.py`,
-`tools/ffx_dxil/pack_xess_model.py`) operate offline and produce local uncommitted
-model/shader packages. All compute shaders (`shaders/dlss/`, `shaders/xess/`,
+The setup program (`tools/setup/`) downloads the vendors' own files to the user's computer
+and converts them there. The results must not be redistributed. All compute shaders (`shaders/dlss/`, `shaders/xess/`,
 `shaders/fsr3/`, `shaders/sgsr2/`, `shaders/nis/`) and contracts provided in this
 repository are clean-room or permissively licensed open-source implementations.
 
@@ -65,7 +64,8 @@ SPDX-License-Identifier: MIT
 ## DLSS 5 Neural Rendering Compute Adaptation (`DLSSNR-AMD`) — MIT
 
 The card-agnostic DLSS 5 Neural Rendering compute shaders (`shaders/dlssnr/`),
-runtime/graph core (`src/dlssnr/`) adapt work from `mochizuki0323/DLSSNR-AMD`
+runtime/graph core (`src/dlssnr/`), and model converter
+(`tools/setup/dlss5.cpp`) adapt work from `mochizuki0323/DLSSNR-AMD`
 (`https://gitlab.com/mochizuki0323/DLSSNR-AMD`, commit
 `abefa733b86ade1a494f1a1d333a01c81adf4720`):
 
@@ -93,5 +93,9 @@ SOFTWARE.
 Note: All adapted DLSS 5 Neural Rendering code originates exclusively from the
 MIT-licensed `mochizuki0323/DLSSNR-AMD` repository and clean-room Wave32
 software-MMA / bridge additions. No proprietary NVIDIA DLLs or `.bin` weights
-are redistributed in this repository; users extract weights locally from their
-own `nvngx_dlssnr.dll`.
+are redistributed in this repository; `usvk-setup` extracts the weights on the
+user's machine from `nvngx_dlssnr.dll`, which it downloads from a third party.
+
+## Zstandard 1.6.0 (`upstream/zstd-1.6.0/`) — BSD-3-Clause
+
+Only the decompressor. Used by the setup program, with which `upstream/zstd-1.6.0/LICENSE` has to go.

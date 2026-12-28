@@ -24,6 +24,30 @@ fn the_crate_knows_every_scaler_and_option_in_the_library() {
 }
 
 #[test]
+fn asset_loaders_outlive_what_made_them() {
+    let folder = std::env::temp_dir().join(format!("usvk-rust-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("own")).unwrap();
+    std::fs::write(folder.join("own/file"), "x").unwrap();
+    let copy = AssetLoader::directory(folder.join("own")).unwrap().clone();
+    assert!(copy.contains("file") && !copy.contains("other"));
+
+    std::env::set_var("USVK_DATA_DIR", &folder);
+    let set = folder.join("models/xess/2.0.2-1");
+    std::fs::create_dir_all(&set).unwrap();
+    std::fs::write(set.join("xess-quality-1.xessvk"), "x").unwrap();
+    let mut shared = usvk::SharedAssets::open("test", None).unwrap();
+    assert_eq!(shared.poll(), None);
+    assert_eq!(shared.folder("xess"), Some(set));
+    let loader = shared.loader();
+    drop(shared);
+    assert!(loader.contains("xess/xess-quality-1.xessvk"));
+    assert!(loader.installed().raw.hasXessQuality1);
+    drop(loader);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(usvk::library_description().starts_with("2."));
+}
+
+#[test]
 fn keys_survive_a_round_trip() {
     for &scaler in Scaler::ALL {
         assert!(!scaler.label().is_empty(), "{scaler:?} has no label");

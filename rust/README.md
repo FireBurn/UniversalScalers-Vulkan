@@ -15,7 +15,7 @@ Vulkan types come from [`ash`](https://crates.io/crates/ash) 0.38. 64-bit target
 usvk = { path = "extern/UniversalScalers-Vulkan/rust/usvk" }
 ```
 
-Building needs CMake, a C and C++20 compiler, Python 3, and the Vulkan headers and loader. The
+Building needs CMake, a C and C++20 compiler, and the Vulkan headers and loader. The
 `neural-render` feature also compiles the DLSS 5 shaders, which takes a few minutes the first time.
 
 ```rust
@@ -47,8 +47,21 @@ upscaler.dispatch(command_buffer, &frame)?;
 ```
 
 The spatial scalers (NIS, FSR 1, SGSR 1) need only a color image. Every other scaler also needs depth and motion vectors.
-FSR 4, DLSS 4 and 4.5, DLSS and XeSS frame generation, and DLSS 5 need files you extract yourself: see the
-[integration guide](../INTEGRATION_GUIDE.md).
+FSR 4, XeSS, DLSS and frame generation other than FSR 3 need files that cannot be shipped. `SharedAssets` downloads and
+converts them, into a folder that every game shares:
+
+```rust
+let mut assets = usvk::SharedAssets::open("my-game", Some(&folder_with_usvk_setup))?;
+if assets.needs_fetch(&capabilities) {
+    assets.fetch(&capabilities)?;
+}
+config.assets = Some(assets.loader());
+// Each frame.
+while let Some(event) = assets.poll() { /* show it; look again at what is installed when it has finished */ }
+```
+
+`usvk-setup` is built by CMake, not by Cargo: `cmake --build build --target usvk_setup`. The
+[integration guide](../INTEGRATION_GUIDE.md) has the rest.
 
 ## Check
 
