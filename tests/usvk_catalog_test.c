@@ -81,6 +81,9 @@ int main(void)
     CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_STYLE));
     CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_TEMPORAL));
     CHECK(usvkScalerOptionVisible(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_TIER));
+    CHECK(usvkScalerOptionKeyToValue(USVK_OPTION_DLSS5_MODEL, "small_fp8") == USVK_NR_SMALL_FP8);
+    CHECK(usvkScalerOptionKeyToValue(USVK_OPTION_DLSS5_MODEL, "off") == USVK_NR_AUTO);
+    CHECK(!usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_MODEL, 0.0f));
     CHECK(usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE, 0.0f));
     CHECK(!usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE, 0.1f));
     CHECK(usvkScalerOptionValueValid(USVK_SCALER_DLSS5, USVK_OPTION_DLSS5_SCALE, 0.5f));

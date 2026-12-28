@@ -107,7 +107,8 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
         (1u << USVK_OPTION_DLSS5_INTENSITY) |
         (1u << USVK_OPTION_DLSS5_STYLE) |
         (1u << USVK_OPTION_DLSS5_TEMPORAL) |
-        (1u << USVK_OPTION_DLSS5_TIER) };
+        (1u << USVK_OPTION_DLSS5_TIER) |
+        (1u << USVK_OPTION_DLSS5_MODEL) };
     enum { kSgsr2Options =
         kAllTemporalOptions |
         kFrameGenOptions };
@@ -280,6 +281,10 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         { "Natural", USVK_NR_STYLE_NATURAL, "natural" },
         { "Cinematic", USVK_NR_STYLE_CINEMATIC, "cinematic" }
     };
+    static const UsVkChoiceItem kDlss5Models[] = {
+        { "Full", USVK_NR_AUTO, "auto" },
+        { "Small (RDNA4)", USVK_NR_SMALL_FP8, "small_fp8" }
+    };
     static const UsVkChoiceItem kDlss5Tiers[] = {
         { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
         { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
@@ -384,6 +389,13 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
             USVK_OPTION_TYPE_ENUM, (float)USVK_FRAMEGEN_CHOICE_AUTO, 0.0f,
             (float)(USVK_FRAMEGEN_CHOICE_COUNT - 1), 1.0f, kFgBackends,
             sizeof(kFgBackends) / sizeof(kFgBackends[0])
+        },
+        {
+            USVK_OPTION_DLSS5_MODEL, "dlss5_model", "network",
+            "Full runs on every supported card. Small is lighter and needs matrices of 8-bit floats (RDNA 4).",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_NR_AUTO, (float)USVK_NR_AUTO,
+            (float)USVK_NR_SMALL_FP8, 1.0f, kDlss5Models,
+            sizeof(kDlss5Models) / sizeof(kDlss5Models[0])
         }
     };
 

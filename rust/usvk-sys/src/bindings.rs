@@ -160,7 +160,8 @@ impl UsVkScalerOptionId {
     pub const USVK_OPTION_DLSS5_TEMPORAL: UsVkScalerOptionId = UsVkScalerOptionId(13);
     pub const USVK_OPTION_DLSS5_TIER: UsVkScalerOptionId = UsVkScalerOptionId(14);
     pub const USVK_OPTION_FRAME_GEN_BACKEND: UsVkScalerOptionId = UsVkScalerOptionId(15);
-    pub const USVK_OPTION_COUNT: UsVkScalerOptionId = UsVkScalerOptionId(16);
+    pub const USVK_OPTION_DLSS5_MODEL: UsVkScalerOptionId = UsVkScalerOptionId(16);
+    pub const USVK_OPTION_COUNT: UsVkScalerOptionId = UsVkScalerOptionId(17);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]

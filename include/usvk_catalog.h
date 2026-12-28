@@ -124,7 +124,8 @@ typedef enum UsVkScalerOptionId {
     USVK_OPTION_DLSS5_TEMPORAL = 13,
     USVK_OPTION_DLSS5_TIER = 14,
     USVK_OPTION_FRAME_GEN_BACKEND = 15,
-    USVK_OPTION_COUNT = 16
+    USVK_OPTION_DLSS5_MODEL = 16, /* UsVkNrModeId, without Off */
+    USVK_OPTION_COUNT = 17
 } UsVkScalerOptionId;
 
 /* Values of USVK_OPTION_FRAME_GEN_BACKEND: Auto, then UsVkFrameGenBackend + 1. */

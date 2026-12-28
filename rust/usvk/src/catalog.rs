@@ -112,6 +112,7 @@ catalog_enum!(ScalerOption: UsVkScalerOptionId {
     Dlss5Temporal = USVK_OPTION_DLSS5_TEMPORAL,
     Dlss5Tier = USVK_OPTION_DLSS5_TIER,
     FrameGenBackend = USVK_OPTION_FRAME_GEN_BACKEND,
+    Dlss5Model = USVK_OPTION_DLSS5_MODEL,
 });
 
 /// One choice of an option, for a menu.
