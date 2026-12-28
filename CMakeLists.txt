@@ -96,7 +96,10 @@ set(USVK_CORE_SOURCES
 
 if(USVK_BUILD_DLSS_NR)
     set(USVK_GLSLANG "glslangValidator" CACHE STRING "GLSL compiler for the DLSS 5 shaders: a program or generator expression")
-    set(USVK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/dlssnr_shaders")
+    # A game can have them made where it ships them: beside usvk-setup, where the library looks.
+    if(NOT USVK_DLSS_NR_SHADER_OUTPUT_DIR)
+        set(USVK_DLSS_NR_SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/dlssnr_shaders")
+    endif()
     include(cmake/dlssnr_shaders.cmake)
     usvk_add_dlssnr_shaders(usvk_dlssnr_shaders "${USVK_GLSLANG}" "${USVK_DLSS_NR_SHADER_OUTPUT_DIR}")
     list(APPEND USVK_CORE_SOURCES

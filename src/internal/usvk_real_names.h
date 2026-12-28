@@ -127,3 +127,17 @@
 #define usvkAssetsNeedFetch usvkAssetsNeedFetch_REAL
 #define usvkAssetsFetch usvkAssetsFetch_REAL
 #define usvkAssetsPoll usvkAssetsPoll_REAL
+#define usvkScalerGetCount usvkScalerGetCount_REAL
+#define usvkScalerOptionGetCount usvkScalerOptionGetCount_REAL
+#define usvkScalerGetMenuOption usvkScalerGetMenuOption_REAL
+#define usvkScalerGetStage usvkScalerGetStage_REAL
+#define usvkSettingsInit usvkSettingsInit_REAL
+#define usvkSettingsSet usvkSettingsSet_REAL
+#define usvkSettingsGetText usvkSettingsGetText_REAL
+#define usvkSettingsShowOption usvkSettingsShowOption_REAL
+#define usvkSettingsNeedNewUpscaler usvkSettingsNeedNewUpscaler_REAL
+#define usvkEvaluateOption usvkEvaluateOption_REAL
+#define usvkDescribeScaler usvkDescribeScaler_REAL
+#define usvkDescribeUnavailable usvkDescribeUnavailable_REAL
+#define usvkSelectFrameGen usvkSelectFrameGen_REAL
+#define usvkFrameGenGetBackendName usvkFrameGenGetBackendName_REAL

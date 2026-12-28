@@ -119,6 +119,17 @@ VkResult usvkFrameGenAcquirePair(
         ? VK_SUBOPTIMAL_KHR : VK_SUCCESS;
 }
 
+const char *usvkFrameGenGetBackendName(UsVkFrameGenBackend backend)
+{
+    switch (backend) {
+    case USVK_FRAMEGEN_BACKEND_FSR3:    return "FSR 3.1.6";
+    case USVK_FRAMEGEN_BACKEND_FSR4_ML: return "FSR 4.0.2 ML";
+    case USVK_FRAMEGEN_BACKEND_DLSS:    return "DLSS";
+    case USVK_FRAMEGEN_BACKEND_XESS:    return "XeSS";
+    default:                            return "unknown";
+    }
+}
+
 uint32_t usvkFrameGenMaxMultiplier(UsVkFrameGenBackend backend)
 {
     (void)backend; /* every method we have can generate at any point between two frames */

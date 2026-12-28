@@ -241,6 +241,43 @@ bool usvkScalerOptionConfigurable(UsVkScalerId id, UsVkScalerOptionId option, un
 const char *usvkScalerOptionValueToKey(UsVkScalerOptionId option, int value);
 int usvkScalerOptionKeyToValue(UsVkScalerOptionId option, const char *str);
 
+/* ── Settings ──────────────────────────────────────────────────────────────
+ * With these a game offers every scaler and option of the library that is in use, a newer one included, without
+ * naming any. The numbers of the library in use may be higher than the _COUNT values above. */
+
+#define USVK_MAX_OPTIONS 32u
+
+typedef struct UsVkSettings {
+    UsVkScalerId scaler;
+    float values[USVK_MAX_OPTIONS]; /* by UsVkScalerOptionId */
+    uint32_t reserved[16];
+} UsVkSettings;
+
+/* When in the frame a scaler runs. */
+typedef enum UsVkScalerStage {
+    USVK_STAGE_NONE = 0,                /* Off */
+    USVK_STAGE_BEFORE_TONE_MAPPING = 1, /* takes the place of the game's own anti-aliasing */
+    USVK_STAGE_AFTER_TONE_MAPPING = 2   /* works on the finished picture, before the interface is drawn */
+} UsVkScalerStage;
+
+uint32_t usvkScalerGetCount(void);
+uint32_t usvkScalerOptionGetCount(void);
+/* The options of a scaler in the order for a menu: row 0, 1, … until it returns -1. */
+int usvkScalerGetMenuOption(UsVkScalerId id, uint32_t row);
+UsVkScalerStage usvkScalerGetStage(UsVkScalerId id);
+
+/* Chooses a scaler by its key, with every option at its default. */
+void usvkSettingsInit(UsVkSettings *settings, const char *scalerKey);
+/* Takes a choice's key, on or off, or a number. Anything that makes no sense becomes a value that does. */
+void usvkSettingsSet(UsVkSettings *settings, UsVkScalerOptionId option, const char *text);
+/* The value as text to save. Give usvkSettingsSet this to have the same again. */
+void usvkSettingsGetText(const UsVkSettings *settings, UsVkScalerOptionId option, char *outText, uint32_t textSize);
+/* Whether a menu should show the option now. */
+bool usvkSettingsShowOption(const UsVkSettings *settings, UsVkScalerOptionId option);
+/* Whether a running upscaler must be created again to go from one to the other. The rest takes effect through
+ * UsVkUpscalerDispatchDesc::settings. */
+bool usvkSettingsNeedNewUpscaler(const UsVkSettings *from, const UsVkSettings *to);
+
 /* Quality preset helpers */
 float usvkQualityPresetGetUpscaleFactor(UsVkQualityPreset quality);
 float usvkQualityPresetGetDefaultMipBias(UsVkQualityPreset quality);

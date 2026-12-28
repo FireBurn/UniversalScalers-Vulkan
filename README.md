@@ -66,6 +66,8 @@ add_subdirectory(extern/UniversalScalers-Vulkan EXCLUDE_FROM_ALL)
 target_link_libraries(my_game PRIVATE UniversalScalers::Vulkan)
 ```
 
+A game needs no code for any particular scaler: it asks the library for the list, passes the player's settings back, and a newer library brings new scalers to the same menu.
+
 Then follow the [integration guide](INTEGRATION_GUIDE.md). [`examples/minimal_upscaler`](examples/minimal_upscaler) is the smallest program that uses it.
 
 ## Getting the vendors' files
@@ -141,13 +143,13 @@ If you work on the library, read the comment on `USVK_ABI_VERSION` in [`usvk_cat
 | Header | Contents |
 | --- | --- |
 | [`usvk.h`](include/usvk.h) | Includes all the others |
-| [`usvk_catalog.h`](include/usvk_catalog.h) | Upscalers, quality presets, options and their configuration keys |
+| [`usvk_catalog.h`](include/usvk_catalog.h) | The scalers, their options, and the player's settings |
 | [`usvk_types.h`](include/usvk_types.h) | Results, images, buffers, asset loaders, depth and camera-cut helpers |
 | [`usvk_capabilities.h`](include/usvk_capabilities.h) | What the card and the files allow, and the Vulkan features to enable |
 | [`usvk_setup.h`](include/usvk_setup.h) | The shared folder and background downloads |
-| [`usvk_upscaler.h`](include/usvk_upscaler.h) | Upscaling |
+| [`usvk_upscaler.h`](include/usvk_upscaler.h) | Every scaler, DLSS 5 included |
 | [`usvk_framegen.h`](include/usvk_framegen.h) | Frame generation, and helpers to present the frames |
-| [`usvk_neural_render.h`](include/usvk_neural_render.h) | DLSS 5 |
+| [`usvk_neural_render.h`](include/usvk_neural_render.h) | DLSS 5 internals. `usvk_upscaler.h` is easier |
 | [`usvk_fsr4.h`](include/usvk_fsr4.h) | FSR 4 internals. `usvk_upscaler.h` is easier |
 
 ### CMake options
@@ -159,6 +161,7 @@ If you work on the library, read the comment on `USVK_ABI_VERSION` in [`usvk_cat
 | `USVK_BUILD_SHARED` | On when built by itself | Builds the library that can replace a game's own |
 | `USVK_BUILD_TESTS`, `USVK_BUILD_PROBE` | On | Tests and `usvk_capability_probe` |
 | `USVK_BUILD_EXAMPLES`, `USVK_INSTALL` | Off | Examples and install rules |
+| `USVK_DLSS_NR_SHADER_OUTPUT_DIR` | `dlssnr_shaders` in the build folder | Where the DLSS 5 shaders go |
 | `USVK_GLSLANG` | `glslangValidator` | The compiler for the DLSS 5 shaders |
 
 ### Measuring picture quality

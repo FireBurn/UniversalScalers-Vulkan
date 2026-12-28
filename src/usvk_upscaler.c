@@ -8,7 +8,9 @@
  */
 
 #include "usvk_upscaler.h"
+#include "usvk_neural_render.h"
 #include "internal/usvk_backend_common.h"
+#include "internal/usvk_loader_folder.h"
 #include "internal/usvk_dlss.h"
 #include "internal/usvk_dlss4.h"
 #include "internal/usvk_dlss45.h"
@@ -94,6 +96,8 @@ struct UsVkUpscalerContext {
     FfxVkNisContext *nis;
     UsVkSpatialContext *spatial;
     UsVkAsrContext *asr;
+    UsVkNrContext *nr;
+    UsVkSettings settings;
 };
 
 static float halton_seq(int base, int index)
@@ -797,17 +801,162 @@ float usvkCalculateDrsScale(
     return next;
 }
 
+/* Puts info->settings into the members that the backends read. */
+static void take_settings(UsVkUpscalerContext *ctx, char *note, size_t noteSize)
+{
+    UsVkUpscalerCreateInfo *info = &ctx->info;
+    note[0] = '\0';
+    if (!info->settings) {
+        usvkSettingsInit(&ctx->settings, usvkScalerGetKey(info->scaler));
+        return;
+    }
+    ctx->settings = *info->settings;
+    info->settings = NULL;
+    info->scaler = ctx->settings.scaler;
+
+    static const UsVkScalerOptionId kChecked[] = {
+        USVK_OPTION_FSR4_VARIANT, USVK_OPTION_XESS_VARIANT, USVK_OPTION_DLSS_BACKEND,
+        USVK_OPTION_DLSS5_MODEL, USVK_OPTION_DLSS5_TIER
+    };
+    for (size_t i = 0; i < sizeof(kChecked) / sizeof(kChecked[0]); ++i) {
+        const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(kChecked[i]);
+        float *value = &ctx->settings.values[kChecked[i]];
+        UsVkChoiceAvailability avail[USVK_MAX_OPTIONS];
+        const uint32_t count = usvkEvaluateOption(&ctx->caps, info->assetLoader ? &ctx->assets : NULL, kChecked[i],
+            avail, USVK_MAX_OPTIONS);
+        if (!usvkScalerHasOption(info->scaler, kChecked[i]) || *value == o->defaultValue)
+            continue;
+        for (uint32_t c = 0; c < count; ++c) {
+            if (*value == (float)o->choices[c].value && !avail[c].available) {
+                snprintf(note, noteSize, "not %s: %s", o->choices[c].label, avail[c].reason);
+                *value = o->defaultValue;
+                break;
+            }
+        }
+    }
+    info->quality = (UsVkQualityPreset)ctx->settings.values[USVK_OPTION_QUALITY];
+    info->fsr4Variant = (UsVkFsr4Variant)ctx->settings.values[USVK_OPTION_FSR4_VARIANT];
+    info->xessVariant = (UsVkXessVariant)ctx->settings.values[USVK_OPTION_XESS_VARIANT];
+    info->dlssBackend = (UsVkDlssBackend)ctx->settings.values[USVK_OPTION_DLSS_BACKEND];
+    info->dlssPreset = (UsVkDlssPreset)ctx->settings.values[USVK_OPTION_DLSS_PRESET];
+    info->useReactiveMask = ctx->settings.values[USVK_OPTION_REACTIVE_MASK] != 0.0f;
+}
+
+static UsVkResult init_neural_backend(UsVkUpscalerContext *ctx, const UsVkUpscalerCreateInfo *info)
+{
+    const char *why = "";
+    if (!usvkCheckScalerSupport(&ctx->caps, &ctx->assets, USVK_SCALER_DLSS5, &why)) {
+        snprintf(ctx->reason, sizeof(ctx->reason), "%s", why);
+        return ctx->caps.supportsDlssNrWave32 ? USVK_ERROR_MISSING_ASSETS : USVK_ERROR_INCOMPATIBLE_DEVICE;
+    }
+    char models[1024], shaders[1024], error[256] = "";
+    const bool hasShaders = usvkLoaderGetFolder(info->assetLoader, "dlssnr_shaders", shaders, sizeof(shaders));
+    if (!usvkLoaderGetFolder(info->assetLoader, "dlss_models", models, sizeof(models))) {
+        snprintf(ctx->reason, sizeof(ctx->reason), "DLSS 5's weights must be in a folder, not inside a pack");
+        return USVK_ERROR_MISSING_ASSETS;
+    }
+
+    UsVkNrCreateInfo ci;
+    memset(&ci, 0, sizeof(ci));
+    ci.instance = info->instance;
+    ci.physicalDevice = info->physicalDevice;
+    ci.device = info->device;
+    ci.queue = info->graphicsQueue;
+    ci.queueFamilyIndex = info->queueFamilyIndex;
+    ci.displayWidth = info->maxOutputExtent.width;
+    ci.displayHeight = info->maxOutputExtent.height;
+    ci.modelDir = models;
+    ci.shaderDir = hasShaders ? shaders : NULL;
+    ci.model = (UsVkNrModeId)ctx->settings.values[USVK_OPTION_DLSS5_MODEL];
+    ci.modelScale = ctx->settings.values[USVK_OPTION_DLSS5_SCALE];
+    ci.enableTemporal = ctx->settings.values[USVK_OPTION_DLSS5_TEMPORAL] != 0.0f;
+    /* The device may have been created with less than the GPU can do. */
+    ci.preferredTier = (UsVkNrTier)ctx->settings.values[USVK_OPTION_DLSS5_TIER];
+    if (ci.preferredTier == USVK_NR_TIER_AUTO)
+        ci.preferredTier = usvkSelectBestNrTier(&ctx->caps, &ctx->assets);
+    ci.enableBufferDeviceAddress = ctx->caps.supportsBufferDeviceAddress;
+
+    const UsVkResult r = usvkNrCreate(&ci, &ctx->nr, error, sizeof(error));
+    if (r != USVK_OK) {
+        snprintf(ctx->reason, sizeof(ctx->reason), "%s", error);
+        return r;
+    }
+    uint32_t w = 0u, h = 0u;
+    usvkNrGetModelExtent(ctx->nr, &w, &h);
+    snprintf(ctx->reason, sizeof(ctx->reason), "DLSS 5 active: %s, %s network, %ux%u%s",
+             usvkNrGetTierName(usvkNrGetActiveTier(ctx->nr)), ci.model == USVK_NR_SMALL_FP8 ? "small" : "full",
+             w, h, ci.enableTemporal ? "" : ", single frames");
+    return USVK_OK;
+}
+
+static UsVkResult dispatch_neural_backend(UsVkUpscalerContext *ctx, const UsVkUpscalerDispatchDesc *d)
+{
+    const UsVkSettings *s = d->settings ? d->settings : &ctx->settings;
+    const UsVkImage *motion = &d->motionVectors;
+    UsVkNrDispatchDesc nd;
+    memset(&nd, 0, sizeof(nd));
+    nd.commandBuffer = d->commandBuffer;
+    nd.colorInput = d->color.image;
+    nd.colorInputView = d->color.view;
+    nd.inputLayout = usvkImageLayoutToVkLayout(d->color.layout);
+    nd.colorOutput = d->output.image;
+    nd.colorOutputView = d->output.view;
+    nd.outputLayout = usvkImageLayoutToVkLayout(d->output.layout);
+    nd.inputIsLinear = !(ctx->info.flags & USVK_UPSCALER_FLAG_ENCODED_COLOR);
+    nd.whiteLevel = d->whiteLevel;
+    nd.useTemporal = ctx->settings.values[USVK_OPTION_DLSS5_TEMPORAL] != 0.0f;
+    if (nd.useTemporal) {
+        nd.motionImage = motion->image;
+        nd.motionFormat = motion->vkFormat != VK_FORMAT_UNDEFINED ? motion->vkFormat : usvkSurfaceFormatToVkFormat(motion->format);
+        nd.motionLayout = usvkImageLayoutToVkLayout(motion->layout);
+        nd.motionWidth = d->renderSize.width;
+        nd.motionHeight = d->renderSize.height;
+        nd.motionTextureWidth = motion->extent.width;
+        nd.motionTextureHeight = motion->extent.height;
+        /* Here in screen widths and heights, not pixels. */
+        nd.motionScaleX = d->motionVectorScale.x != 0.0f ? d->motionVectorScale.x / (float)d->renderSize.width : 1.0f;
+        nd.motionScaleY = d->motionVectorScale.y != 0.0f ? d->motionVectorScale.y / (float)d->renderSize.height : 1.0f;
+    }
+    nd.intensity = s->values[USVK_OPTION_DLSS5_INTENSITY];
+    nd.style = (UsVkNrStyle)s->values[USVK_OPTION_DLSS5_STYLE];
+    nd.reset = d->reset;
+    return usvkNrDispatch(ctx->nr, &nd);
+}
+
+static uint32_t get_traits(const UsVkUpscalerContext *ctx)
+{
+    if (ctx->nr)
+        return ctx->settings.values[USVK_OPTION_DLSS5_TEMPORAL] != 0.0f ? USVK_TRAIT_MOTION_VECTORS : 0u;
+    if (is_spatial(ctx->dispatchBackend))
+        return 0u;
+    uint32_t traits = USVK_TRAIT_MOTION_VECTORS;
+    if (!ctx->dlss.initialized)
+        traits |= USVK_TRAIT_JITTER;
+    if (ctx->dispatchBackend == USVK_SCALER_FSR4)
+        traits |= USVK_TRAIT_VIEW_DEPTH |
+            (ctx->info.quality == USVK_QUALITY_CUSTOM ? USVK_TRAIT_KEEPS_HISTORY_ON_RESIZE : 0u);
+    else
+        traits |= USVK_TRAIT_DEVICE_DEPTH;
+    if (ctx->info.useReactiveMask && (ctx->dispatchBackend == USVK_SCALER_FSR3 ||
+        ctx->dispatchBackend == USVK_SCALER_FSR4 || ctx->dispatchBackend == USVK_SCALER_ASR))
+        traits |= USVK_TRAIT_REACTIVE_MASKS;
+    return traits;
+}
+
 UsVkResult usvkUpscalerCreate(
     const UsVkUpscalerCreateInfo *info,
     UsVkUpscalerContext **outContext)
 {
     if (outContext)
         *outContext = NULL;
+    if (info && info->errorText && info->errorTextSize)
+        info->errorText[0] = '\0';
     if (!info || !outContext || !info->physicalDevice || !info->device ||
         !info->maxRenderExtent.width || !info->maxRenderExtent.height ||
         !info->maxOutputExtent.width || !info->maxOutputExtent.height)
         return USVK_ERROR_INVALID_ARGUMENT;
-    if (info->scaler == USVK_SCALER_OFF || (int)info->scaler >= USVK_SCALER_COUNT)
+    const UsVkScalerId requested = info->settings ? info->settings->scaler : info->scaler;
+    if (requested == USVK_SCALER_OFF || (int)requested >= USVK_SCALER_COUNT)
         return USVK_ERROR_INVALID_ARGUMENT;
 
     UsVkUpscalerContext *ctx = (UsVkUpscalerContext *)calloc(1, sizeof(*ctx));
@@ -823,6 +972,9 @@ UsVkResult usvkUpscalerCreate(
     }
     if (info->assetLoader)
         usvkProbeInstalledAssets(info->assetLoader, &ctx->assets);
+    char note[160];
+    take_settings(ctx, note, sizeof(note));
+    info = &ctx->info;
 
     UsVkScalerId target = info->scaler;
     if (target == USVK_SCALER_AUTO) {
@@ -928,9 +1080,7 @@ UsVkResult usvkUpscalerCreate(
         break;
     }
     case USVK_SCALER_DLSS5:
-        snprintf(ctx->reason, sizeof(ctx->reason),
-                 "DLSS 5 Neural Rendering runs via UsVkNrContext");
-        r = USVK_ERROR_UNSUPPORTED;
+        r = init_neural_backend(ctx, info);
         break;
     case USVK_SCALER_SGSR2: {
         FfxVkSgsr2CreateInfo sci;
@@ -982,8 +1132,18 @@ UsVkResult usvkUpscalerCreate(
     }
 
     if (r != USVK_OK) {
+        if (info->errorText && info->errorTextSize) {
+            const char *why = "";
+            if (!ctx->reason[0] && usvkCheckScalerSupport(&ctx->caps, info->assetLoader ? &ctx->assets : NULL, target, &why))
+                why = "it could not be set up";
+            snprintf(info->errorText, info->errorTextSize, "%s (%s)", ctx->reason[0] ? ctx->reason : why, usvkResultToString(r));
+        }
         usvkUpscalerDestroy(ctx);
         return r;
+    }
+    if (note[0]) {
+        const size_t used = strlen(ctx->reason);
+        snprintf(ctx->reason + used, sizeof(ctx->reason) - used, "; %s", note);
     }
     *outContext = ctx;
     return USVK_OK;
@@ -1000,10 +1160,17 @@ UsVkResult usvkUpscalerDispatch(
         !d->output.image || !d->output.view)
         return USVK_ERROR_INVALID_ARGUMENT;
 
-    if (!is_spatial(ctx->dispatchBackend) &&
-        (!d->depth.image || !d->depth.view ||
-         !d->motionVectors.image || !d->motionVectors.view))
+    const uint32_t traits = get_traits(ctx);
+    if (((traits & (USVK_TRAIT_DEVICE_DEPTH | USVK_TRAIT_VIEW_DEPTH)) && (!d->depth.image || !d->depth.view)) ||
+        ((traits & USVK_TRAIT_MOTION_VECTORS) && (!d->motionVectors.image || !d->motionVectors.view)))
         return USVK_ERROR_INVALID_ARGUMENT;
+
+    UsVkUpscalerDispatchDesc withSettings;
+    if (d->settings) {
+        withSettings = *d;
+        withSettings.sharpness = d->settings->values[USVK_OPTION_SHARPNESS];
+        d = &withSettings;
+    }
 
     const float preExp = d->preExposure > 0.0f ? d->preExposure : 1.0f;
     const float nearZ = d->cameraNear > 0.0f ? d->cameraNear : 0.1f;
@@ -1079,14 +1246,14 @@ UsVkResult usvkUpscalerDispatch(
         dd.verticalFov = fovY;
         dd.nearZ = nearZ;
         dd.farZ = farZ;
-        dd.preExposure = preExp;
+        dd.preExposure = 1.0f; /* it blends neighbours, so any scale of the color is right as it is */
         dd.frameReset = d->reset ? VK_TRUE : VK_FALSE;
         (void)preset;
         return ffxVkDlssExecuteDispatch(d->commandBuffer, &ctx->dlss.pipeline, &dd) == FFX_VK_PORTABLE_OK
             ? USVK_OK : USVK_ERROR_VULKAN;
     }
     case USVK_SCALER_DLSS5:
-        return USVK_ERROR_UNSUPPORTED;
+        return dispatch_neural_backend(ctx, d);
     case USVK_SCALER_SGSR2: {
         FfxVkSgsr2DispatchInfo sd;
         memset(&sd, 0, sizeof(sd));
@@ -1166,6 +1333,7 @@ UsVkResult usvkUpscalerGetStatus(
     outStatus->resolvedDlssBackend = ctx->resolvedDlssBackend;
     outStatus->ready = true;
     outStatus->usedFallback = ctx->usedFallback;
+    outStatus->traits = get_traits(ctx);
     snprintf(outStatus->reason, sizeof(outStatus->reason), "%s", ctx->reason);
     return USVK_OK;
 }
@@ -1222,5 +1390,6 @@ void usvkUpscalerDestroy(UsVkUpscalerContext *ctx)
         ffxVkNisDestroy(ctx->nis);
     usvkSpatialDestroy(ctx->spatial);
     usvkAsrDestroy(ctx->asr);
+    usvkNrDestroy(ctx->nr);
     free(ctx);
 }

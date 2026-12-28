@@ -1068,6 +1068,8 @@ bool usvkSelectFrameGenBackend(
     if (choice > USVK_FRAMEGEN_CHOICE_AUTO && choice < USVK_FRAMEGEN_CHOICE_COUNT) {
         backend = (UsVkFrameGenBackend)(choice - 1);
     } else {
+        if (scaler == USVK_SCALER_AUTO)
+            scaler = usvkResolveAutoScaler(caps, assets);
         const UsVkFrameGenBackend preferred = scaler == USVK_SCALER_FSR4 ? USVK_FRAMEGEN_BACKEND_FSR4_ML
             : scaler == USVK_SCALER_DLSS || scaler == USVK_SCALER_DLSS5 ? USVK_FRAMEGEN_BACKEND_DLSS
             : scaler == USVK_SCALER_XESS ? USVK_FRAMEGEN_BACKEND_XESS
@@ -1094,4 +1096,130 @@ void usvkEvaluateScalers(
         bool ok = usvkCheckScalerSupport(caps, assets, (UsVkScalerId)i, &reason);
         set_choice(&outAvail[i], ok, ((UsVkScalerId)i == autoBest || i == USVK_SCALER_AUTO), reason);
     }
+}
+
+uint32_t usvkEvaluateOption(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerOptionId option,
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count)
+{
+    const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(option);
+    if (!o || !o->choices)
+        return 0u;
+
+    UsVkChoiceAvailability modes[USVK_NR_MODE_COUNT], tiers[USVK_NR_TIER_COUNT];
+    if (option == USVK_OPTION_DLSS5_MODEL || option == USVK_OPTION_DLSS5_TIER)
+        usvkEvaluateDlssNrOptions(caps, assets, modes, USVK_NR_MODE_COUNT, tiers, USVK_NR_TIER_COUNT);
+
+    for (uint32_t i = 0; outAvail && i < o->choiceCount && i < count; ++i) {
+        const int value = o->choices[i].value;
+        const char *reason = "";
+        bool ok = true;
+        switch (option) {
+        case USVK_OPTION_FSR4_VARIANT:
+            ok = usvkCheckFsr4VariantSupport(caps, assets, (UsVkFsr4Variant)value, &reason);
+            break;
+        case USVK_OPTION_XESS_VARIANT:
+            ok = usvkCheckXessVariantSupport(caps, assets, (UsVkXessVariant)value, &reason);
+            break;
+        case USVK_OPTION_DLSS_BACKEND:
+            ok = usvkCheckDlssBackendSupport(caps, assets, (UsVkDlssBackend)value, &reason);
+            break;
+        case USVK_OPTION_FRAME_GEN_BACKEND:
+            ok = usvkSelectFrameGenBackend(caps, assets, USVK_SCALER_FSR3, (UsVkFrameGenChoice)value, NULL, &reason);
+            break;
+        case USVK_OPTION_DLSS5_MODEL:
+            outAvail[i] = modes[value];
+            continue;
+        case USVK_OPTION_DLSS5_TIER:
+            outAvail[i] = tiers[value];
+            continue;
+        default:
+            break;
+        }
+        set_choice(&outAvail[i], ok, false, ok ? "" : reason);
+    }
+    return (uint32_t)o->choiceCount;
+}
+
+void usvkDescribeScaler(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    char *outText,
+    uint32_t textSize)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(scaler);
+    const char *reason = "";
+    if (!outText || !textSize)
+        return;
+    if (!d)
+        snprintf(outText, textSize, "Unknown scaler");
+    else if (!usvkCheckScalerSupport(caps, assets, scaler, &reason))
+        snprintf(outText, textSize, "Unavailable: %s", reason);
+    else if (scaler == USVK_SCALER_AUTO)
+        snprintf(outText, textSize, "Auto -> %s", usvkScalerGetDescriptor(usvkResolveAutoScaler(caps, assets))->label);
+    else
+        snprintf(outText, textSize, "%s", d->description);
+}
+
+static void append_reason(char *text, uint32_t size, const char *label, const char *reason)
+{
+    const size_t used = strlen(text);
+    if (reason[0] && used + 1u < size)
+        snprintf(text + used, size - used, "%s%s: %s", used ? "; " : "", label, reason);
+}
+
+void usvkDescribeUnavailable(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    const UsVkSettings *settings,
+    char *outText,
+    uint32_t textSize)
+{
+    if (!outText || !textSize)
+        return;
+    outText[0] = '\0';
+    if (!settings)
+        return;
+    if (settings->scaler == USVK_SCALER_OFF) {
+        for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
+            const char *reason = "";
+            if (!usvkCheckScalerSupport(caps, assets, (UsVkScalerId)i, &reason))
+                append_reason(outText, textSize, usvkScalerGetDescriptor((UsVkScalerId)i)->shortLabel, reason);
+        }
+        return;
+    }
+    int option;
+    for (uint32_t row = 0; (option = usvkScalerGetMenuOption(settings->scaler, row)) >= 0; ++row) {
+        UsVkChoiceAvailability avail[USVK_MAX_OPTIONS];
+        if (!usvkSettingsShowOption(settings, (UsVkScalerOptionId)option))
+            continue;
+        const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor((UsVkScalerOptionId)option);
+        const uint32_t count = usvkEvaluateOption(caps, assets, (UsVkScalerOptionId)option, avail, USVK_MAX_OPTIONS);
+        for (uint32_t i = 0; i < count && i < USVK_MAX_OPTIONS; ++i) {
+            if (!avail[i].available)
+                append_reason(outText, textSize, o->choices[i].label, avail[i].reason);
+        }
+    }
+}
+
+bool usvkSelectFrameGen(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    const UsVkSettings *settings,
+    UsVkFrameGenBackend *outBackend,
+    const char **outMissingReason)
+{
+    if (!settings || !usvkScalerHasOption(settings->scaler, USVK_OPTION_FRAME_GEN)) {
+        if (outBackend)
+            *outBackend = USVK_FRAMEGEN_BACKEND_FSR3;
+        if (outMissingReason)
+            *outMissingReason = "needs an upscaler";
+        return false;
+    }
+    return usvkSelectFrameGenBackend(caps, assets, settings->scaler,
+        (UsVkFrameGenChoice)settings->values[USVK_OPTION_FRAME_GEN_BACKEND], outBackend, outMissingReason);
 }

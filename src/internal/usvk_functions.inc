@@ -29,6 +29,15 @@ USVK_FUNCTION(bool, usvkNrOptionValueValid, (UsVkNrModeId mode, UsVkNrOptionId o
 USVK_FUNCTION(bool, usvkNrOptionConfigurable, (UsVkNrModeId mode, UsVkNrOptionId option, unsigned readyModesMask), (mode, option, readyModesMask))
 USVK_FUNCTION(const char *, usvkNrOptionValueToKey, (UsVkNrOptionId option, int value), (option, value))
 USVK_FUNCTION(int, usvkNrOptionKeyToValue, (UsVkNrOptionId option, const char *str), (option, str))
+USVK_FUNCTION(uint32_t, usvkScalerGetCount, (void), ())
+USVK_FUNCTION(uint32_t, usvkScalerOptionGetCount, (void), ())
+USVK_FUNCTION(int, usvkScalerGetMenuOption, (UsVkScalerId id, uint32_t row), (id, row))
+USVK_FUNCTION(UsVkScalerStage, usvkScalerGetStage, (UsVkScalerId id), (id))
+USVK_VOID(usvkSettingsInit, (UsVkSettings *settings, const char *scalerKey), (settings, scalerKey))
+USVK_VOID(usvkSettingsSet, (UsVkSettings *settings, UsVkScalerOptionId option, const char *text), (settings, option, text))
+USVK_VOID(usvkSettingsGetText, (const UsVkSettings *settings, UsVkScalerOptionId option, char *outText, uint32_t textSize), (settings, option, outText, textSize))
+USVK_FUNCTION(bool, usvkSettingsShowOption, (const UsVkSettings *settings, UsVkScalerOptionId option), (settings, option))
+USVK_FUNCTION(bool, usvkSettingsNeedNewUpscaler, (const UsVkSettings *from, const UsVkSettings *to), (from, to))
 #endif
 #ifdef USVK_VULKAN_FUNCTIONS
 USVK_FUNCTION(const char *, usvkResultToString, (UsVkResult result), (result))
@@ -133,4 +142,9 @@ USVK_FUNCTION(const char *, usvkAssetsGetFolder, (const UsVkAssets *assets, cons
 USVK_FUNCTION(bool, usvkAssetsNeedFetch, (const UsVkAssets *assets, const UsVkGpuCapabilities *caps), (assets, caps))
 USVK_FUNCTION(UsVkResult, usvkAssetsFetch, (UsVkAssets *assets, const UsVkGpuCapabilities *caps), (assets, caps))
 USVK_FUNCTION(UsVkFetchState, usvkAssetsPoll, (UsVkAssets *assets, char *outLine, uint32_t lineSize), (assets, outLine, lineSize))
+USVK_FUNCTION(uint32_t, usvkEvaluateOption, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, UsVkScalerOptionId option, UsVkChoiceAvailability *outAvail, uint32_t count), (caps, assets, option, outAvail, count))
+USVK_VOID(usvkDescribeScaler, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, UsVkScalerId scaler, char *outText, uint32_t textSize), (caps, assets, scaler, outText, textSize))
+USVK_VOID(usvkDescribeUnavailable, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, const UsVkSettings *settings, char *outText, uint32_t textSize), (caps, assets, settings, outText, textSize))
+USVK_FUNCTION(bool, usvkSelectFrameGen, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, const UsVkSettings *settings, UsVkFrameGenBackend *outBackend, const char **outMissingReason), (caps, assets, settings, outBackend, outMissingReason))
+USVK_FUNCTION(const char *, usvkFrameGenGetBackendName, (UsVkFrameGenBackend backend), (backend))
 #endif

@@ -254,6 +254,41 @@ UsVkScalerId usvkResolveAutoScaler(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets);
 
+/* For menus that name no scaler (see UsVkSettings). NULL assets: as if every file were here, which is what a menu
+ * should show while usvkAssetsFetch runs. */
+
+/* Which choices of an option work, in the order of UsVkOptionDescriptor::choices. Returns how many there are. */
+uint32_t usvkEvaluateOption(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerOptionId option,
+    UsVkChoiceAvailability *outAvail,
+    uint32_t count);
+
+/* A line about the scaler: what it is, why it cannot run, or what Auto means here. */
+void usvkDescribeScaler(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    UsVkScalerId scaler,
+    char *outText,
+    uint32_t textSize);
+
+/* Which choices of the options shown now do not work and why; empty if all do. With the scaler Off, which scalers. */
+void usvkDescribeUnavailable(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    const UsVkSettings *settings,
+    char *outText,
+    uint32_t textSize);
+
+/* The frame generator that the settings ask for. */
+bool usvkSelectFrameGen(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    const UsVkSettings *settings,
+    UsVkFrameGenBackend *outBackend,
+    const char **outMissingReason);
+
 #ifdef __cplusplus
 }
 #endif

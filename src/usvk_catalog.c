@@ -703,3 +703,119 @@ int usvkNrOptionKeyToValue(UsVkNrOptionId option, const char *str)
 {
     return option_key_to_value(usvkNrOptionGetDescriptor(option), str);
 }
+
+uint32_t usvkScalerGetCount(void)
+{
+    return USVK_SCALER_COUNT;
+}
+
+uint32_t usvkScalerOptionGetCount(void)
+{
+    return USVK_OPTION_COUNT;
+}
+
+int usvkScalerGetMenuOption(UsVkScalerId id, uint32_t row)
+{
+    static const UsVkScalerOptionId kOrder[] = {
+        USVK_OPTION_QUALITY, USVK_OPTION_SHARPNESS, USVK_OPTION_FSR4_VARIANT, USVK_OPTION_XESS_VARIANT,
+        USVK_OPTION_DLSS_BACKEND, USVK_OPTION_DLSS_PRESET, USVK_OPTION_REACTIVE_MASK, USVK_OPTION_FRAME_GEN,
+        USVK_OPTION_FRAME_GEN_BACKEND, USVK_OPTION_FRAME_GEN_MULTIPLIER, USVK_OPTION_FRAME_GEN_MIN_FPS,
+        USVK_OPTION_DLSS5_MODEL, USVK_OPTION_DLSS5_SCALE, USVK_OPTION_DLSS5_INTENSITY, USVK_OPTION_DLSS5_STYLE,
+        USVK_OPTION_DLSS5_TEMPORAL, USVK_OPTION_DLSS5_TIER
+    };
+    typedef char every_option_has_a_place[sizeof(kOrder) / sizeof(kOrder[0]) == USVK_OPTION_COUNT ? 1 : -1];
+    (void)sizeof(every_option_has_a_place);
+    for (size_t i = 0; i < sizeof(kOrder) / sizeof(kOrder[0]); ++i) {
+        if (usvkScalerHasOption(id, kOrder[i]) && row-- == 0u)
+            return (int)kOrder[i];
+    }
+    return -1;
+}
+
+UsVkScalerStage usvkScalerGetStage(UsVkScalerId id)
+{
+    const UsVkScalerDescriptor *d = usvkScalerGetDescriptor(id);
+    if (!d || d->family == USVK_FAMILY_OFF)
+        return USVK_STAGE_NONE;
+    return d->family == USVK_FAMILY_NEURAL_RENDER ? USVK_STAGE_AFTER_TONE_MAPPING : USVK_STAGE_BEFORE_TONE_MAPPING;
+}
+
+void usvkSettingsInit(UsVkSettings *settings, const char *scalerKey)
+{
+    if (!settings)
+        return;
+    memset(settings, 0, sizeof(*settings));
+    settings->scaler = usvkScalerGetIdByKey(scalerKey);
+    for (int i = 0; i < USVK_OPTION_COUNT; ++i)
+        settings->values[i] = usvkScalerOptionGetDescriptor((UsVkScalerOptionId)i)->defaultValue;
+}
+
+void usvkSettingsSet(UsVkSettings *settings, UsVkScalerOptionId option, const char *text)
+{
+    const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(option);
+    if (!settings || !o)
+        return;
+    if (o->type != USVK_OPTION_TYPE_RANGE) {
+        settings->values[option] = (float)(option == USVK_OPTION_QUALITY && text && text[0]
+            ? (int)usvkQualityPresetFromKey(text) : usvkScalerOptionKeyToValue(option, text));
+        return;
+    }
+    char *end = NULL;
+    float value = text ? strtof(text, &end) : 0.0f;
+    if (!text || end == text || !isfinite(value))
+        value = o->defaultValue;
+    if (value < o->minimum)
+        value = o->minimum;
+    if (value > o->maximum)
+        value = o->maximum;
+    if (option == USVK_OPTION_DLSS5_SCALE && value > 0.0f && value < 0.25f)
+        value = 0.25f;
+    settings->values[option] = value;
+}
+
+void usvkSettingsGetText(const UsVkSettings *settings, UsVkScalerOptionId option, char *outText, uint32_t textSize)
+{
+    const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor(option);
+    if (!outText || !textSize)
+        return;
+    outText[0] = '\0';
+    if (!settings || !o)
+        return;
+    const char *key = o->type == USVK_OPTION_TYPE_RANGE ? NULL : option_value_to_key(o, (int)settings->values[option]);
+    if (key)
+        snprintf(outText, textSize, "%s", key);
+    else
+        snprintf(outText, textSize, "%g", (double)settings->values[option]);
+}
+
+bool usvkSettingsShowOption(const UsVkSettings *settings, UsVkScalerOptionId option)
+{
+    if (!settings || !usvkScalerOptionVisible(settings->scaler, option))
+        return false;
+    if (option == USVK_OPTION_FRAME_GEN_BACKEND || option == USVK_OPTION_FRAME_GEN_MULTIPLIER ||
+        option == USVK_OPTION_FRAME_GEN_MIN_FPS)
+        return settings->values[USVK_OPTION_FRAME_GEN] != 0.0f;
+    return true;
+}
+
+bool usvkSettingsNeedNewUpscaler(const UsVkSettings *from, const UsVkSettings *to)
+{
+    if (!from || !to || from->scaler != to->scaler)
+        return true;
+    for (int i = 0; i < USVK_OPTION_COUNT; ++i) {
+        switch (i) {
+        case USVK_OPTION_SHARPNESS:
+        case USVK_OPTION_FRAME_GEN:
+        case USVK_OPTION_FRAME_GEN_BACKEND:
+        case USVK_OPTION_FRAME_GEN_MULTIPLIER:
+        case USVK_OPTION_FRAME_GEN_MIN_FPS:
+        case USVK_OPTION_DLSS5_INTENSITY:
+        case USVK_OPTION_DLSS5_STYLE:
+            continue;
+        default:
+            if (usvkScalerHasOption(to->scaler, (UsVkScalerOptionId)i) && from->values[i] != to->values[i])
+                return true;
+        }
+    }
+    return false;
+}

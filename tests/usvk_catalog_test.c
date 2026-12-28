@@ -113,5 +113,47 @@ int main(void)
     CHECK(usvkNrOptionValueValid(USVK_NR_AUTO, USVK_NR_OPTION_SCALE, 0.5f));
     CHECK(!usvkNrOptionValueValid(USVK_NR_AUTO, USVK_NR_OPTION_SCALE, 0.1f));
 
+    /* Settings, as a game uses them that names no scaler */
+    CHECK(usvkScalerGetCount() == USVK_SCALER_COUNT && usvkScalerOptionGetCount() == USVK_OPTION_COUNT);
+    for (uint32_t id = 0; id < usvkScalerGetCount(); ++id) {
+        const UsVkScalerDescriptor *d = usvkScalerGetDescriptor((UsVkScalerId)id);
+        UsVkSettings settings;
+        unsigned seen = 0u;
+        int option;
+        usvkSettingsInit(&settings, d->key);
+        CHECK(settings.scaler == d->id);
+        CHECK((usvkScalerGetStage(d->id) == USVK_STAGE_NONE) == (d->id == USVK_SCALER_OFF));
+        for (uint32_t row = 0; (option = usvkScalerGetMenuOption(d->id, row)) >= 0; ++row) {
+            const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor((UsVkScalerOptionId)option);
+            char text[32];
+            seen |= 1u << (unsigned)option;
+            for (size_t c = 0; c < o->choiceCount; ++c) {
+                usvkSettingsSet(&settings, (UsVkScalerOptionId)option, o->choices[c].key);
+                CHECK(settings.values[option] == (float)o->choices[c].value);
+                usvkSettingsGetText(&settings, (UsVkScalerOptionId)option, text, sizeof(text));
+                CHECK(strcmp(text, o->choices[c].key) == 0);
+            }
+            usvkSettingsSet(&settings, (UsVkScalerOptionId)option, "nonsense");
+            CHECK(usvkScalerOptionValueValid(d->id, (UsVkScalerOptionId)option, settings.values[option]));
+            usvkSettingsSet(&settings, (UsVkScalerOptionId)option, "0.1");
+            CHECK(usvkScalerOptionValueValid(d->id, (UsVkScalerOptionId)option, settings.values[option]));
+        }
+        CHECK(seen == d->optionMask);
+    }
+    CHECK(usvkScalerGetStage(USVK_SCALER_DLSS5) == USVK_STAGE_AFTER_TONE_MAPPING);
+    {
+        UsVkSettings a, b;
+        usvkSettingsInit(&a, "dlss");
+        b = a;
+        CHECK(!usvkSettingsShowOption(&a, USVK_OPTION_FRAME_GEN_BACKEND));
+        usvkSettingsSet(&a, USVK_OPTION_FRAME_GEN, "1");
+        CHECK(usvkSettingsShowOption(&a, USVK_OPTION_FRAME_GEN_BACKEND));
+        usvkSettingsSet(&a, USVK_OPTION_SHARPNESS, "0.7");
+        usvkSettingsSet(&a, USVK_OPTION_FSR4_VARIANT, "412_fp8"); /* not one of DLSS's */
+        CHECK(!usvkSettingsNeedNewUpscaler(&b, &a));
+        usvkSettingsSet(&a, USVK_OPTION_DLSS_BACKEND, "dlss45_m");
+        CHECK(usvkSettingsNeedNewUpscaler(&b, &a));
+    }
+
     return failures == 0 ? 0 : 1;
 }

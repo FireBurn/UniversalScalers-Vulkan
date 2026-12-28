@@ -10,13 +10,19 @@
 
 int main(void)
 {
-    UsVkExtent2D outputExtent = { 1920u, 1080u };
+    /* What the player chose. "auto" could be any key of the library. */
+    UsVkSettings settings;
+    usvkSettingsInit(&settings, "auto");
+    usvkSettingsSet(&settings, USVK_OPTION_QUALITY, "quality");
+
+    const UsVkExtent2D outputExtent = { 1920u, 1080u };
     UsVkExtent2D renderExtent = { 0u, 0u };
-    if (!usvkUpscalerGetExactRenderExtent(USVK_SCALER_FSR4, USVK_QUALITY_QUALITY, 0.0f, outputExtent, &renderExtent)) {
+    if (!usvkUpscalerGetExactRenderExtent(settings.scaler, (UsVkQualityPreset)settings.values[USVK_OPTION_QUALITY],
+                                          0.0f, outputExtent, &renderExtent)) {
         fprintf(stderr, "Failed to compute render extent\n");
         return 1;
     }
-    printf("FSR 4.1.2 Quality render extent for 1080p: %ux%u\n", renderExtent.width, renderExtent.height);
+    printf("Quality render extent for 1080p: %ux%u\n", renderExtent.width, renderExtent.height);
 
     VkApplicationInfo appInfo = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -41,9 +47,12 @@ int main(void)
         if (gpus && vkEnumeratePhysicalDevices(instance, &count, gpus) == VK_SUCCESS) {
             UsVkGpuCapabilities caps;
             if (usvkQueryDeviceCapabilities(gpus[0], &caps)) {
-                printf("Primary GPU: %s -- Auto scaler: %s\n",
-                       caps.deviceName,
-                       usvkScalerGetKey(usvkResolveAutoScaler(&caps, NULL)));
+                printf("GPU: %s\n", caps.deviceName);
+                for (uint32_t i = 0; i < usvkScalerGetCount(); ++i) {
+                    char line[256];
+                    usvkDescribeScaler(&caps, NULL, (UsVkScalerId)i, line, sizeof(line));
+                    printf("  %-6s %s\n", usvkScalerGetKey((UsVkScalerId)i), line);
+                }
             }
         }
         free(gpus);

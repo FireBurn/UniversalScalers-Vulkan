@@ -198,6 +198,7 @@ VkPresentModeKHR usvkFrameGenSelectPresentMode(
 
 /* Most frames shown per rendered frame: all current backends allow 6. */
 uint32_t usvkFrameGenMaxMultiplier(UsVkFrameGenBackend backend);
+const char *usvkFrameGenGetBackendName(UsVkFrameGenBackend backend);
 
 /* Acquires up to `count` images, one semaphore each, stopping early when no more can be had.
  * Every image counted in outAcquired is held by the caller, whatever the result. */

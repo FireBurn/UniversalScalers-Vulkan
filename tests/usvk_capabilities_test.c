@@ -134,5 +134,34 @@ int main(void)
     usvkIntersectEnabledCapabilities(&rtx, NULL, &derived);
     CHECK(!derived.supportsDlssNrWave32);
 
+    /* Options go by position in their list, whatever the values there are. */
+    const UsVkInstalledAssets none = {0};
+    UsVkChoiceAvailability choices[32];
+    char text[512];
+    for (uint32_t i = 0; i < usvkScalerOptionGetCount(); ++i) {
+        const UsVkOptionDescriptor *o = usvkScalerOptionGetDescriptor((UsVkScalerOptionId)i);
+        CHECK(usvkEvaluateOption(&rdna4, NULL, (UsVkScalerOptionId)i, choices, 32u) == o->choiceCount);
+        for (size_t c = 0; o->type == USVK_OPTION_TYPE_BOOL && c < o->choiceCount; ++c)
+            CHECK(choices[c].available);
+    }
+    const UsVkOptionDescriptor *variants = usvkScalerOptionGetDescriptor(USVK_OPTION_FSR4_VARIANT);
+    CHECK(usvkEvaluateOption(&rdna4, &assets, USVK_OPTION_FSR4_VARIANT, choices, 32u) == variants->choiceCount);
+    for (size_t c = 1; c < variants->choiceCount; ++c)
+        CHECK(choices[c].available == fsr4Avail[variants->choices[c].value].available);
+
+    UsVkSettings settings;
+    usvkSettingsInit(&settings, "fsr4");
+    usvkDescribeUnavailable(&rdna4, &none, &settings, text, sizeof(text));
+    CHECK(text[0] != '\0');
+    usvkDescribeUnavailable(&rdna4, &none, &settings, text, 8u);
+    CHECK(strlen(text) < 8u);
+
+    /* Auto frame generation follows the scaler that Auto stands for. */
+    UsVkFrameGenBackend chosen, automatic;
+    settings.scaler = usvkResolveAutoScaler(&rdna4, NULL);
+    CHECK(usvkSelectFrameGen(&rdna4, NULL, &settings, &chosen, NULL));
+    settings.scaler = USVK_SCALER_AUTO;
+    CHECK(usvkSelectFrameGen(&rdna4, NULL, &settings, &automatic, NULL) && automatic == chosen);
+
     return failures == 0 ? 0 : 1;
 }

@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Q2RTX contributors
 // SPDX-License-Identifier: MIT
+#include "internal/usvk_loader_folder.h"
 #include "usvk_setup.h"
 #include "internal/usvk_replacement.hpp"
 #include "usvk_store.hpp"
@@ -365,6 +366,35 @@ void usvkAssetsClose(UsVkAssets *assets)
 }
 
 const UsVkAssetLoader *usvkAssetsGetLoader(const UsVkAssets *assets) { return assets ? &assets->loader : nullptr; }
+
+bool usvkLoaderGetFolder(const UsVkAssetLoader *loader, const char *name, char *outPath, size_t pathSize)
+try {
+    if (!loader)
+        return false;
+    fs::path places[3];
+    if (loader->readBinary == readBinary) {
+        const UsVkAssets &assets = *static_cast<const UsVkAssets *>(loader->userData);
+        if (const char *shared = usvkAssetsGetFolder(&assets, name))
+            places[0] = shared;
+        if (assets.hasOwn && assets.own.rootDir[0])
+            places[1] = fs::path(assets.own.rootDir) / name;
+        if (!assets.setupDir.empty())
+            places[2] = assets.setupDir / name;
+    } else if (loader->rootDir[0])
+        places[0] = fs::path(loader->rootDir) / name;
+    std::error_code error;
+    for (const fs::path &place : places)
+        if (!place.empty() && fs::is_directory(place, error)) {
+            const std::string text = place.string();
+            if (text.size() >= pathSize)
+                return false;
+            std::memcpy(outPath, text.c_str(), text.size() + 1);
+            return true;
+        }
+    return false;
+} catch (const std::exception &) {
+    return false;
+}
 
 const char *usvkAssetsGetFolder(const UsVkAssets *assets, const char *name)
 {

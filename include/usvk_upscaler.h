@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: MIT
  *
  * Unified Vulkan super-resolution upscaler API owning FSR 3.1.6, FSR 4.1.2,
- * XeSS 2.0.2 (DP4a U-Net & spatial), DLSS 4 (model K),
- * Qualcomm SGSR2, and NVIDIA Image Scaling v1.0.3 behind one lifecycle.
+ * XeSS 2.0.2 (DP4a U-Net & spatial), DLSS 4 and 4.5, DLSS 5, Arm ASR, FSR 1,
+ * Qualcomm SGSR 1 and 2, and NVIDIA Image Scaling v1.0.3 behind one lifecycle.
  */
 
 #ifndef USVK_UPSCALER_H
@@ -25,7 +25,19 @@ enum {
     USVK_UPSCALER_FLAG_INFINITE_DEPTH = 1u << 2,
     USVK_UPSCALER_FLAG_AUTO_EXPOSURE = 1u << 3,
     USVK_UPSCALER_FLAG_ENABLE_SHARPENING = 1u << 4,
-    USVK_UPSCALER_FLAG_DEBUG_CHECKING = 1u << 5
+    USVK_UPSCALER_FLAG_DEBUG_CHECKING = 1u << 5,
+    /* USVK_STAGE_AFTER_TONE_MAPPING: the color is sRGB-encoded, not linear. */
+    USVK_UPSCALER_FLAG_ENCODED_COLOR = 1u << 6
+};
+
+/* What UsVkUpscalerStatus::traits says about the scaler that runs. It needs no other inputs. */
+enum {
+    USVK_TRAIT_MOTION_VECTORS = 1u << 0,
+    USVK_TRAIT_DEVICE_DEPTH = 1u << 1, /* UsVkUpscalerDispatchDesc::depth is the depth buffer */
+    USVK_TRAIT_VIEW_DEPTH = 1u << 2,   /* or the distance in front of the camera */
+    USVK_TRAIT_REACTIVE_MASKS = 1u << 3,
+    USVK_TRAIT_JITTER = 1u << 4,       /* render with usvkUpscalerGetJitterOffset; without this, do not move the camera */
+    USVK_TRAIT_KEEPS_HISTORY_ON_RESIZE = 1u << 5 /* no reset if only renderSize changes */
 };
 
 typedef struct UsVkUpscalerCreateInfo {
@@ -54,7 +66,13 @@ typedef struct UsVkUpscalerCreateInfo {
     const UsVkAssetLoader *assetLoader;
     /* Optional pre-queried effective capabilities; NULL auto-probes physicalDevice. */
     const UsVkGpuCapabilities *capabilities;
-    uint32_t reserved[16];
+    /* Optional: replaces scaler, quality, the variants and useReactiveMask above. Choices that do not work here
+     * become Auto, and UsVkUpscalerStatus::reason says so. */
+    const UsVkSettings *settings;
+    /* Optional: gets the reason if creation fails. */
+    char *errorText;
+    uint32_t errorTextSize;
+    uint32_t reserved[11];
 } UsVkUpscalerCreateInfo;
 
 typedef struct UsVkUpscalerDispatchDesc {
@@ -81,7 +99,11 @@ typedef struct UsVkUpscalerDispatchDesc {
     bool reset;
     uint64_t frameIndex;
     uint32_t frameSlot;
-    uint32_t reserved[16];
+    /* USVK_STAGE_AFTER_TONE_MAPPING: the color of SDR white, such as peak nits / 80 for scRGB. Zero: 1. */
+    float whiteLevel;
+    /* Optional: replaces sharpness, and has the other values that can change from frame to frame. */
+    const UsVkSettings *settings;
+    uint32_t reserved[13];
 } UsVkUpscalerDispatchDesc;
 
 typedef struct UsVkUpscalerStatus {
@@ -93,7 +115,8 @@ typedef struct UsVkUpscalerStatus {
     bool ready;
     bool usedFallback;
     char reason[160];
-    uint32_t reserved[16];
+    uint32_t traits; /* USVK_TRAIT_... */
+    uint32_t reserved[15];
 } UsVkUpscalerStatus;
 
 bool usvkUpscalerGetExactRenderExtent(
@@ -125,6 +148,8 @@ UsVkResult usvkUpscalerCreate(
     const UsVkUpscalerCreateInfo *info,
     UsVkUpscalerContext **outContext);
 
+/* For USVK_STAGE_BEFORE_TONE_MAPPING, color has renderSize and output has outputSize. After tone mapping both have
+ * outputSize and may be the same image, and renderSize is that of the motion vectors. */
 UsVkResult usvkUpscalerDispatch(
     UsVkUpscalerContext *context,
     const UsVkUpscalerDispatchDesc *desc);

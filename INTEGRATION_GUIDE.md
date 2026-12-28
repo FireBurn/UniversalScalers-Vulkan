@@ -5,10 +5,12 @@ In the order you need them:
 1. [Add it to your build](#1-add-it-to-your-build)
 2. [Create the device](#2-create-the-device)
 3. [The vendors' files](#3-the-vendors-files)
-4. [Upscale](#4-upscale)
-5. [Generate frames](#5-generate-frames)
-6. [DLSS 5](#6-dlss-5)
+4. [Settings and a menu](#4-settings-and-a-menu)
+5. [Upscale](#5-upscale)
+6. [Generate frames](#6-generate-frames)
 7. [Ship the game](#7-ship-the-game)
+
+Your game needs no code for any particular scaler. The library lists them, says what each needs from you, and says why one cannot run.
 
 Two rules hold throughout:
 
@@ -76,42 +78,65 @@ if (state == USVK_FETCH_DONE || state == USVK_FETCH_FAILED)
 
 To handle the files yourself, use `usvkAssetLoaderInitDirectory(&loader, folder)` or fill in a `UsVkAssetLoader` with your own callbacks. The names are `fsr4_shaders/*`, `fsr4_mlfg_shaders/*`, `xess/xess-quality-1.xessvk`, `xefg_models/*`, `dlss4_models/{k,l,m}/*`, `dlssg_models/lite/*` and `dlss_models/*.bin`.
 
-## 4. Upscale
+## 4. Settings and a menu
 
-Once, and again when the size, scaler or quality changes:
+`UsVkSettings` holds the chosen scaler and the value of every option:
 
-1. `usvkUpscalerGetExactRenderExtent(scaler, quality, customScale, outputExtent, &renderExtent)` gives the size to render at.
-2. `usvkUpscalerCreate(&createInfo, &context)`. `usvkUpscalerGetStatus` says which scaler is really in use and why.
+```c
+UsVkSettings settings;
+usvkSettingsInit(&settings, savedScalerKey);          /* "auto", "off", … */
+for (uint32_t i = 0; i < usvkScalerOptionGetCount(); ++i)
+    usvkSettingsSet(&settings, i, saved_text(usvkScalerOptionGetDescriptor(i)->key));
+```
+
+Saved text that makes no sense becomes something that does. `usvkSettingsGetText` gives the text to save.
+
+For the menu:
+
+- `usvkScalerGetCount` and `usvkScalerGetDescriptor(id)`: the scalers, with labels and descriptions.
+- `usvkScalerGetMenuOption(id, row)`: the options of a scaler, from row 0 until it returns -1. `usvkScalerOptionGetDescriptor` says whether an option is a switch, a list or a range, and what is in it.
+- `usvkSettingsShowOption(&settings, option)`: whether to show it now.
+- `usvkCheckScalerSupport` and `usvkEvaluateOption`: what works on this card, to grey out the rest.
+- `usvkDescribeScaler` and `usvkDescribeUnavailable`: a line of text for the player.
+
+Use the counts from these functions, not the `_COUNT` values in the headers. A newer library may have more.
+
+## 5. Upscale
+
+`usvkScalerGetStage(settings.scaler)` says where in the frame the scaler goes:
+
+| Stage | Where | Color you pass |
+|---|---|---|
+| `USVK_STAGE_BEFORE_TONE_MAPPING` | in place of your anti-aliasing, before bloom and tone mapping | linear, at render size |
+| `USVK_STAGE_AFTER_TONE_MAPPING` | on the finished picture, before the interface. Your own anti-aliasing stays on | at output size. Color and output may be the same image |
+
+Once, and again when the size changes or `usvkSettingsNeedNewUpscaler(&old, &settings)` says so:
+
+1. For the first stage, `usvkUpscalerGetExactRenderExtent(settings.scaler, quality, customScale, outputExtent, &renderExtent)` gives the size to render at. The quality is `settings.values[USVK_OPTION_QUALITY]`.
+2. `usvkUpscalerCreate(&createInfo, &context)`, with `createInfo.settings`. If it fails, `errorText` has the reason.
+3. `usvkUpscalerGetStatus` says which scaler is really in use and why, and its `traits` say what to pass each frame: motion vectors, which depth, masks, and whether to jitter the camera.
 
 Each frame:
 
-1. `usvkUpscalerGetJitterOffset(frame, usvkUpscalerGetJitterPhaseCount(...), &x, &y)` gives the camera jitter to render with.
-2. `usvkUpscalerDispatch(context, &desc)` records the work. Do this before bloom, tone mapping and the interface. Set `reset` after a camera cut.
+1. With `USVK_TRAIT_JITTER`, `usvkUpscalerGetJitterOffset(frame, usvkUpscalerGetJitterPhaseCount(...), &x, &y)` gives the camera jitter to render with.
+2. `usvkUpscalerDispatch(context, &desc)`, with `desc.settings`, records the work. Set `reset` after a camera cut. After tone mapping in HDR, `whiteLevel` is the color of SDR white.
 3. `usvkUpscalerRetireFrame(context, frame)` once the GPU has finished that frame.
 
 At the end, `usvkUpscalerDestroy(context)`.
 
-## 5. Generate frames
+## 6. Generate frames
 
-`UsVkFrameGenCreateInfo::backend` picks the method. It does not have to match the upscaler.
+`usvkSelectFrameGen(&caps, &installed, &settings, &backend, &why)` picks the method for `UsVkFrameGenCreateInfo::backend`. It does not have to match the upscaler.
 
-1. `usvkFrameGenCreate(&createInfo, &context)`, with a swapchain of at least `usvkFrameGenRequiredImageCountMulti` images.
+1. `usvkFrameGenCreate(&createInfo, &context)`, with a swapchain of at least `usvkFrameGenRequiredImageCountMulti` images. If your color is linear, set `USVK_FRAMEGEN_FLAG_LINEAR_COLOR`.
 2. Each frame, `usvkFrameGenPrepare` with depth, motion vectors and camera, then `usvkFrameGenDispatch` once per frame to generate. `interpolationPhase` is its place between the previous frame (0) and this one (1). Give it the picture without the interface, and draw the interface on each frame afterwards.
 3. Present the generated frames, then the real one. `usvkFrameGenAcquireImages` and `usvkFrameGenBuildMultiPresentPlan` help. After a reset show only the real frame: `usvkFrameGenShouldPresentGenerated` tells you.
 4. `usvkFrameGenRetireFrame` once the GPU has finished, and `usvkFrameGenDestroy` at the end.
-
-## 6. DLSS 5
-
-It runs on the finished picture, after upscaling.
-
-1. `usvkNrQueryCapabilities` says whether the card can.
-2. `usvkNrCreate`, with `modelDir` from `usvkAssetsGetFolder(assets, "dlss_models")` and `shaderDir` set to the `dlssnr_shaders` folder of your build.
-3. `usvkNrDispatch` each frame, and `usvkNrDestroy` at the end.
 
 ## 7. Ship the game
 
 - `usvk-setup` and `glslang` in one folder, the `setupDir` of step 3. Their CMake targets are `usvk_setup` and your own glslang's.
 - Their licences: `upstream/dxil-spirv/LICENSES.txt`, `upstream/zstd-1.6.0/LICENSE` and glslang's `LICENSE.txt`.
 - The licences in [NOTICE.md](NOTICE.md).
-- `dlssnr_shaders`, if you use DLSS 5.
+- `dlssnr_shaders` from your build, in the same folder, for DLSS 5. With `USVK_DLSS_NR_SHADER_OUTPUT_DIR` set to that folder, the build puts them there.
 - Not the converted files. They are the vendors'.
