@@ -138,6 +138,8 @@ target_include_directories(usvk_objects PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/dlssnr"
+)
+target_include_directories(usvk_objects SYSTEM PRIVATE
         "${FFX_2_3_0_ROOT}/api/include"
         "${FFX_2_3_0_ROOT}/api/internal"
         "${FFX_2_3_0_ROOT}/upscalers/fsr3/include"
@@ -231,7 +233,8 @@ if(NOT MSVC)
 endif()
 
 if(NOT MSVC)
-    target_compile_options(usvk_objects PRIVATE -Wall -Wextra)
+    # VkFoo info{VK_STRUCTURE_TYPE_FOO} leaves the rest zero on purpose.
+    target_compile_options(usvk_objects PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:CXX>:-Wno-missing-field-initializers>)
     set_source_files_properties(
         "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
         "${FFX_2_3_0_ROOT}/api/internal/ffx_message.cpp"
@@ -240,7 +243,7 @@ if(NOT MSVC)
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_frameinterpolation.cpp"
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal/ffx_opticalflow.cpp"
         PROPERTIES COMPILE_FLAGS
-        "-Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-ignored-qualifiers -Wno-extra-semi"
+        "-w" # AMD's own code
     )
 endif()
 
@@ -258,7 +261,7 @@ if(USVK_BUILD_DLSS_NR)
             src/dlssnr/nr_runtime.cpp
             src/dlssnr/nr_native_plan.cpp
             PROPERTIES COMPILE_FLAGS
-            "-Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-function"
+            "-Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-unused-function -Wno-unused-variable"
         )
     endif()
 endif()
@@ -471,7 +474,7 @@ if(USVK_BUILD_TESTS)
     usvk_add_c_test(usvk_fsr3_reflection_test tests/usvk_fsr3_reflection_test.c INTERNAL)
     usvk_add_cpp_test(usvk_fsr3_bridge_test tests/usvk_fsr3_bridge_test.cpp INTERNAL SERIAL)
     set_target_properties(usvk_fsr3_bridge_test PROPERTIES CXX_STANDARD 20)
-    target_include_directories(usvk_fsr3_bridge_test PRIVATE
+    target_include_directories(usvk_fsr3_bridge_test SYSTEM PRIVATE
         "${FFX_2_3_0_ROOT}/api/include"
         "${FFX_2_3_0_ROOT}/api/internal"
         "${FFX_2_3_0_ROOT}/upscalers/include"
