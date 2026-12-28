@@ -717,11 +717,11 @@ int main()
         if (!expect(bridge != nullptr, "create bridge"))
             goto cleanup;
         if (storageImageWithoutFormat) {
-            FfxOpticalflowContext opticalFlow{};
+            static FfxOpticalflowContext opticalFlow{};
             FfxOpticalflowContextDescription opticalFlowDescription{};
             opticalFlowDescription.backendInterface = backend;
             opticalFlowDescription.resolution = {128u, 128u};
-            FfxFrameInterpolationContext frameInterpolation{};
+            static FfxFrameInterpolationContext frameInterpolation{};
             FfxFrameInterpolationContextDescription frameInterpolationDescription{};
             frameInterpolationDescription.backendInterface = backend;
             frameInterpolationDescription.maxRenderSize = {64u, 64u};
@@ -1250,7 +1250,7 @@ int main()
         }
         {
             FfxFsr3UpscalerContextDescription description{};
-            FfxFsr3UpscalerContext context{};
+            static FfxFsr3UpscalerContext context{}; /* too large for the stack on Windows */
             VkCommandPool commandPool = VK_NULL_HANDLE;
             VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
             VkQueue queue = VK_NULL_HANDLE;

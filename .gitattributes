@@ -1,0 +1,4 @@
+# Tests compare sources and checksums byte for byte.
+* text=auto eol=lf
+*.spv binary
+*.pyc binary
