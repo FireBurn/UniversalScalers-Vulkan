@@ -42,10 +42,6 @@ endif()
 # Target 2: UniversalScalers::Vulkan (Unified Vulkan Upscalers + FrameGen + NR)
 # ----------------------------------------------------------------------------
 set(FFX_2_3_0_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/upstream/ffx-2.3.0/Kits/FidelityFX")
-set(FFX_2_3_0_GENERATED_FSR3UPSCALER
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/ffx-2.3.0/vk/fsr3upscaler-q2-v2")
-set(FFX_2_3_0_GENERATED_FSR3FRAMEGEN
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/ffx-2.3.0/vk/fsr3framegeneration-q2-v1")
 
 set(USVK_SDK2_SOURCES
     "${FFX_2_3_0_ROOT}/api/internal/ffx_assert.cpp"
@@ -145,8 +141,6 @@ target_include_directories(usvk_objects PRIVATE
         "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-        "${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-        "${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
 )
 
 target_link_libraries(usvk_objects PRIVATE Vulkan::Vulkan)
@@ -465,17 +459,13 @@ if(USVK_BUILD_TESTS)
     usvk_add_c_test(usvk_xess_recovered_test tests/usvk_xess_recovered_test.c INTERNAL)
     set_tests_properties(usvk_xess_recovered_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
-    usvk_add_c_test(usvk_fsr3_bundle_test tests/usvk_fsr3_bundle_test.c INTERNAL)
-    target_include_directories(usvk_fsr3_bundle_test PRIVATE "${FFX_2_3_0_GENERATED_FSR3UPSCALER}")
-    target_compile_definitions(usvk_fsr3_bundle_test PRIVATE
-        FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-    )
+    add_executable(usvk_fsr3_bundle_test tests/usvk_fsr3_bundle_test.c)
+    set_target_properties(usvk_fsr3_bundle_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
+    target_link_libraries(usvk_fsr3_bundle_test PRIVATE UniversalScalers::Vulkan)
+    target_include_directories(usvk_fsr3_bundle_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fsr3_spirv")
+    add_test(NAME usvk_fsr3_bundle_test COMMAND usvk_fsr3_bundle_test "${CMAKE_CURRENT_BINARY_DIR}/fsr3_spirv")
     usvk_add_c_test(usvk_fsr3_reflection_test tests/usvk_fsr3_reflection_test.c INTERNAL)
-    target_include_directories(usvk_fsr3_reflection_test PRIVATE "${FFX_2_3_0_GENERATED_FSR3UPSCALER}")
-    target_compile_definitions(usvk_fsr3_reflection_test PRIVATE
-        FSR3_315_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-        FSR3_316_FRAMEGEN_SPV_DIR="${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
-    )
     usvk_add_cpp_test(usvk_fsr3_bridge_test tests/usvk_fsr3_bridge_test.cpp INTERNAL SERIAL)
     set_target_properties(usvk_fsr3_bridge_test PROPERTIES CXX_STANDARD 20)
     target_include_directories(usvk_fsr3_bridge_test PRIVATE
@@ -486,7 +476,6 @@ if(USVK_BUILD_TESTS)
         "${FFX_2_3_0_ROOT}/upscalers/fsr3/internal"
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/include"
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
-        "${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
     )
     target_compile_definitions(usvk_fsr3_bridge_test PRIVATE ${USVK_FFX_PRIVATE_DEFS})
     if(NOT MSVC)
@@ -547,52 +536,16 @@ if(USVK_BUILD_TESTS)
             -DEXPECTED_COUNT=166
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
     )
-    add_test(NAME usvk_fsr3_generated_hashes
-        COMMAND "${CMAKE_COMMAND}"
-            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3UPSCALER}/SHA256SUMS"
-            "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
-            -DEXPECTED_COUNT=11
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-    )
-    add_test(NAME usvk_framegen_source_hashes
-        COMMAND "${CMAKE_COMMAND}"
-            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/SOURCE_SHA256SUMS"
-            "-DBASE_DIR=${FFX_2_3_0_ROOT}"
-            -DEXPECTED_COUNT=18
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-    )
-    add_test(NAME usvk_framegen_generated_hashes
-        COMMAND "${CMAKE_COMMAND}"
-            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/SHA256SUMS"
-            "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
-            -DEXPECTED_COUNT=18
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-    )
-    add_test(NAME usvk_framegen_embedded_hashes
-        COMMAND "${CMAKE_COMMAND}"
-            "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/EMBEDDED_SOURCE_SHA256SUMS"
-            "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
-            -DEXPECTED_COUNT=18
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_sha256.cmake"
-    )
 
     find_program(USVK_SPIRV_VAL spirv-val)
     if(USVK_SPIRV_VAL)
         add_test(NAME usvk_fsr3_spirv_val
             COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3UPSCALER}/SHA256SUMS"
-                "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3UPSCALER}"
+                "-DFOLDER=${CMAKE_CURRENT_BINARY_DIR}/fsr3_spirv"
                 "-DVALIDATOR=${USVK_SPIRV_VAL}"
-                -DEXPECTED_COUNT=11
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv_manifest.cmake"
+                -DEXPECTED_COUNT=29
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv.cmake"
         )
-        add_test(NAME usvk_framegen_spirv_val
-            COMMAND "${CMAKE_COMMAND}"
-                "-DMANIFEST=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}/SHA256SUMS"
-                "-DBASE_DIR=${FFX_2_3_0_GENERATED_FSR3FRAMEGEN}"
-                "-DVALIDATOR=${USVK_SPIRV_VAL}"
-                -DEXPECTED_COUNT=18
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate_spirv_manifest.cmake"
-        )
+        set_tests_properties(usvk_fsr3_spirv_val PROPERTIES DEPENDS usvk_fsr3_bundle_test)
     endif()
 endif()

@@ -13,7 +13,7 @@
 #include "ffx_opticalflow_shaderblobs.h"
 #include "ffx_opticalflow_private.h"
 
-#include "ffx_vk_fsr3_3_1_6_framegen_embedded_spirv.h"
+#include "shaders/fsr3_framegen_spv.h"
 
 #include <cstring>
 

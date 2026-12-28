@@ -78,10 +78,11 @@ echo "[*] Running standalone CTest suite..."
 ctest --test-dir "${BUILD_DIR}" --output-on-failure
 
 # Step 4: Install into a versioned folder and archive it
-NAME="UniversalScalers-Vulkan-$(sed -n 's/^project(UniversalScalers_Vulkan VERSION \([0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt")"
+VERSION=$(sed -n 's/^#define USVK_API_VERSION_[A-Z]* *\([0-9]*\).*/\1/p' "${ROOT_DIR}/include/usvk_catalog.h" | paste -sd.)
+NAME="UniversalScalers-Vulkan-${VERSION}"
 echo "[*] Creating ${NAME} archives..."
 cmake --install "${BUILD_DIR}" --prefix "${BUILD_DIR}/${NAME}"
-cp "${ROOT_DIR}"/{LICENSE.txt,NOTICE.md,README.md} "${BUILD_DIR}/${NAME}/"
+cp "${ROOT_DIR}"/{LICENSE.txt,NOTICE.md,README.md,INTEGRATION_GUIDE.md,UPSTREAM.md} "${BUILD_DIR}/${NAME}/"
 tar -C "${BUILD_DIR}" -czf "${OUTPUT_DIR}/${NAME}.tar.gz" "${NAME}"
 (cd "${BUILD_DIR}" && cmake -E tar cf "${OUTPUT_DIR}/${NAME}.zip" --format=zip "${NAME}")
 

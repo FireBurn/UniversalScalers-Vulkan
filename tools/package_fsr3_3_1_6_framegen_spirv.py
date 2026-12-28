@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import struct
 from pathlib import Path
 
@@ -82,10 +81,6 @@ def main() -> int:
         "",
     ))
     args.output_header.write_text("\n".join(lines), encoding="utf-8")
-    manifest = "\n".join(
-        f"{hashlib.sha256(data).hexdigest()}  {filename}" for filename, data in payloads
-    )
-    (args.output_header.parent / "EMBEDDED_SOURCE_SHA256SUMS").write_text(manifest + "\n", encoding="ascii")
     return 0
 
 

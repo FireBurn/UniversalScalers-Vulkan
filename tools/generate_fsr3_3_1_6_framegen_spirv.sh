@@ -10,8 +10,8 @@
 
 set -euo pipefail
 
-if (( $# != 1 )); then
-    printf 'usage: DXC_BIN=/path/to/dxc %s OUTPUT_DIRECTORY\n' "$0" >&2
+if (( $# != 0 )); then
+    printf 'usage: DXC_BIN=/path/to/dxc %s\n' "$0" >&2
     exit 2
 fi
 
@@ -21,7 +21,7 @@ sdk_dir="$module_dir/upstream/ffx-2.3.0/Kits/FidelityFX"
 shader_dir="$sdk_dir/framegeneration/fsr3/internal/shaders"
 core_include="$sdk_dir/api/internal/gpu"
 framegen_include="$sdk_dir/framegeneration/fsr3/include/gpu"
-output_dir=$1
+output_header="$module_dir/src/shaders/fsr3_framegen_spv.h"
 
 : "${DXC_BIN:?set DXC_BIN to the native DirectXShaderCompiler dxc executable}"
 SPIRV_VAL_BIN=${SPIRV_VAL_BIN:-spirv-val}
@@ -36,8 +36,7 @@ command -v "$SPIRV_DIS_BIN" >/dev/null 2>&1 || {
 }
 
 # This is the same audited DXC used by the 3.1.5 and FSR4 validation paths.
-# A toolchain transition must be deliberate, reviewable, and accompanied by a
-# new output manifest.
+# A toolchain transition must be deliberate and reviewable.
 expected_dxc_sha256=7bb324044a6e5ad5a89070457f91a21e0854985d8e66bd88fc01a222315eaa66
 actual_dxc_sha256=$(sha256sum -- "$DXC_BIN")
 actual_dxc_sha256=${actual_dxc_sha256%% *}
@@ -48,15 +47,10 @@ if [[ $actual_dxc_sha256 != "$expected_dxc_sha256" && ${FSR3_316_ALLOW_UNPINNED_
     exit 2
 fi
 
-if [[ -d $output_dir ]] && [[ -n $(find "$output_dir" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-    printf 'output directory must be empty: %s\n' "$output_dir" >&2
-    exit 2
-fi
-mkdir -p -- "$output_dir"
-output_dir=$(CDPATH= cd -- "$output_dir" && pwd)
+output_dir=$(mktemp -d)
 
 staging=$(mktemp -d)
-trap 'find -- "$staging" -depth -delete; rmdir -- "$staging" 2>/dev/null || true' EXIT
+trap 'rm -rf -- "$staging" "$output_dir"' EXIT
 overlay_dir="$staging/overlay"
 python3 "$script_dir/prepare_fsr3_3_1_6_vulkan_sources.py" "$framegen_include" "$overlay_dir"
 
@@ -168,14 +162,6 @@ for pass in "${of_passes[@]}"; do
     compile_module fsr3_3_1_6_of "$shader_dir/$pass" "${of_args[@]}"
 done
 
-(cd "$output_dir" && sha256sum -- *.spv | LC_ALL=C sort > SHA256SUMS)
-(
-    cd "$sdk_dir"
-    for pass in "${fi_passes[@]}" "${of_passes[@]}"; do
-        sha256sum "framegeneration/fsr3/internal/shaders/$pass"
-    done | LC_ALL=C sort > "$output_dir/SOURCE_SHA256SUMS"
-)
-python3 "$script_dir/package_fsr3_3_1_6_framegen_spirv.py" "$output_dir" \
-    "$output_dir/ffx_vk_fsr3_3_1_6_framegen_embedded_spirv.h"
+python3 "$script_dir/package_fsr3_3_1_6_framegen_spirv.py" "$output_dir" "$output_header"
 printf 'Generated and validated %s public FSR3.1.6 FI/OF Vulkan modules in %s\n' \
-    "$(( ${#fi_passes[@]} + ${#of_passes[@]} ))" "$output_dir"
+    "$(( ${#fi_passes[@]} + ${#of_passes[@]} ))" "$output_header"

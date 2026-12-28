@@ -11,8 +11,8 @@
 
 set -euo pipefail
 
-if (( $# != 1 )); then
-    printf 'usage: DXC_BIN=/path/to/dxc %s OUTPUT_DIRECTORY\n' "$0" >&2
+if (( $# != 0 )); then
+    printf 'usage: DXC_BIN=/path/to/dxc %s\n' "$0" >&2
     exit 2
 fi
 
@@ -22,7 +22,7 @@ sdk_dir="$module_dir/upstream/ffx-2.3.0/Kits/FidelityFX"
 shader_dir="$sdk_dir/upscalers/fsr3/internal/shaders"
 core_include="$sdk_dir/api/internal/gpu"
 fsr_include="$sdk_dir/upscalers/fsr3/include/gpu"
-output_dir=$1
+output_header="$module_dir/src/shaders/fsr3_upscaler_spv.h"
 
 : "${DXC_BIN:?set DXC_BIN to the native DirectXShaderCompiler dxc executable}"
 SPIRV_VAL_BIN=${SPIRV_VAL_BIN:-spirv-val}
@@ -50,8 +50,7 @@ validate_module() {
 }
 
 # Pin the locally built DXC that has been used for the FSR4 ABI-validated
-# assets.  An intentional toolchain migration must be explicit and leaves a
-# new checked manifest for review.
+# assets.  An intentional toolchain migration must be explicit.
 expected_dxc_sha256=7bb324044a6e5ad5a89070457f91a21e0854985d8e66bd88fc01a222315eaa66
 actual_dxc_sha256=$(sha256sum -- "$DXC_BIN")
 actual_dxc_sha256=${actual_dxc_sha256%% *}
@@ -62,12 +61,8 @@ if [[ $actual_dxc_sha256 != "$expected_dxc_sha256" && ${FSR3_315_ALLOW_UNPINNED_
     exit 2
 fi
 
-if [[ -d $output_dir ]] && [[ -n $(find "$output_dir" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
-    printf 'output directory must be empty: %s\n' "$output_dir" >&2
-    exit 2
-fi
-mkdir -p -- "$output_dir"
-output_dir=$(CDPATH= cd -- "$output_dir" && pwd)
+output_dir=$(mktemp -d)
+trap 'rm -rf -- "$output_dir"' EXIT
 
 common_args=(
     -spirv
@@ -157,8 +152,6 @@ done
     -Fo "$output_dir/fsr3_3_1_5_accumulate_sharpen.spv"
 validate_module "$output_dir/fsr3_3_1_5_accumulate_sharpen.spv"
 
-(cd "$output_dir" && sha256sum -- *.spv | LC_ALL=C sort > SHA256SUMS)
-python3 "$script_dir/package_fsr3_3_1_5_spirv.py" "$output_dir" \
-    "$output_dir/ffx_vk_fsr3_3_1_5_embedded_spirv.h"
+python3 "$script_dir/package_fsr3_3_1_5_spirv.py" "$output_dir" "$output_header"
 printf 'Generated and validated %s FSR3.1.5 Vulkan modules in %s\n' \
-    "$(( ${#passes[@]} + 1 ))" "$output_dir"
+    "$(( ${#passes[@]} + 1 ))" "$output_header"

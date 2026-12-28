@@ -10,7 +10,7 @@
 #include "ffx_fsr3upscaler.h"
 #include "ffx_frameinterpolation.h"
 #include "ffx_opticalflow.h"
-#include "ffx_vk_fsr3_3_1_6_framegen_embedded_spirv.h"
+#include "shaders/fsr3_framegen_spv.h"
 
 #include <cwchar>
 #include <atomic>

@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 Q2RTX FSR Vulkan contributors SPDX-License-Identifier: MIT */
 #include "internal/usvk_fsr3_bundle.h"
-#include "ffx_vk_fsr3_3_1_5_embedded_spirv.h"
+#include "shaders/fsr3_upscaler_spv.h"
 
 #include <string.h>
 

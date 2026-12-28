@@ -7,7 +7,6 @@ fn main() {
         "include",
         "src",
         "shaders",
-        "generated",
         "upstream",
         "cmake",
     ] {

@@ -1,15 +1,9 @@
 #!/usr/bin/env python3
-"""Embed the checked public FSR 3.1.5 Vulkan shader bundle as C data.
-
-This is deliberately a tiny standard-library-only generator.  The generated
-header is part of the portable backend build, while the input SPIR-V remains
-the audited artifact and SHA-256 manifest used by the CTests.
-"""
+"""Embed the checked public FSR 3.1.5 Vulkan modules as C data."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import struct
 from pathlib import Path
 
@@ -85,9 +79,6 @@ def main() -> int:
         "",
     ))
     args.output_header.write_text("\n".join(lines), encoding="utf-8")
-    digest_lines = [f"{hashlib.sha256(data).hexdigest()}  {filename}" for filename, data in payloads]
-    (args.output_header.parent / "EMBEDDED_SOURCE_SHA256SUMS").write_text(
-        "\n".join(digest_lines) + "\n", encoding="ascii")
     return 0
 
 
