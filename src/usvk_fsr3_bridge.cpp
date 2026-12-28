@@ -50,6 +50,8 @@ struct BridgeResource {
     FfxApiResourceState restoreState = FFX_API_RESOURCE_STATE_COMMON;
     bool owned = true;
     bool imported = false;
+    /* A dispatch since the last barrier may be using it as a storage resource. */
+    bool pendingStorage = false;
 };
 
 struct BridgeConstantBuffer {
@@ -370,6 +372,30 @@ static bool ensure_image_layout(VkCommandBuffer commandBuffer, BridgeResource* r
     return true;
 }
 
+/* AMD's DirectX 12 backend puts a UAV barrier between two passes that share a storage resource, and the
+ * effects count on it. A layout change already is a barrier, so this is for resources that keep their layout. */
+static void record_storage_barrier(VkCommandBuffer commandBuffer,
+                                   BridgeResource* const* used, uint32_t usedCount,
+                                   BridgeResource* const* written, uint32_t writtenCount,
+                                   std::vector<std::unique_ptr<BridgeResource>>& resources)
+{
+    if (std::any_of(used, used + usedCount, [](const BridgeResource* item) { return item->pendingStorage; })) {
+        VkMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &barrier,
+                             0u, nullptr, 0u, nullptr);
+        for (const std::unique_ptr<BridgeResource>& resource : resources) {
+            if (resource)
+                resource->pendingStorage = false;
+        }
+    }
+    for (uint32_t index = 0u; index < writtenCount; ++index)
+        written[index]->pendingStorage = true;
+}
+
 static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
                                VkCommandBuffer commandBuffer,
                                const FfxComputeJobDescription& job)
@@ -388,6 +414,10 @@ static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
     uint32_t srvBufferIndex = 0u;
     uint32_t uavBufferIndex = 0u;
     uint32_t cbIndex = 0u;
+    BridgeResource* used[FFX_VK_FSR3_3_1_5_MAX_PIPELINE_BINDINGS]{};
+    BridgeResource* written[FFX_VK_FSR3_3_1_5_MAX_PIPELINE_BINDINGS]{};
+    uint32_t usedCount = 0u;
+    uint32_t writtenCount = 0u;
     for (uint32_t index = 0; index < pipeline->pipeline.bindingCount; ++index) {
         const FfxVkFsr3_3_1_5DescriptorBinding& binding = pipeline->pipeline.bindings[index];
         FfxVkFsr3_3_1_5DescriptorResource& descriptor = descriptorResources[descriptorCount];
@@ -401,6 +431,7 @@ static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
             if (!resource || !ensure_image_layout(commandBuffer, resource,
                                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL))
                 return false;
+            used[usedCount++] = resource;
             descriptor.imageView = resource->srvView;
             descriptor.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             ++descriptorCount;
@@ -414,6 +445,7 @@ static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
             if (!resource || resource->uavViews.empty() ||
                 !ensure_image_layout(commandBuffer, resource, VK_IMAGE_LAYOUT_GENERAL))
                 return false;
+            used[usedCount++] = written[writtenCount++] = resource;
             /* FI shaders statically declare its full 13-level SPD pyramid,
              * while a smaller display allocation has fewer legal Vulkan mips.
              * The SDK's dispatch constants prevent accesses to those inactive
@@ -433,6 +465,7 @@ static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
             if (!resource || resource->buffer == VK_NULL_HANDLE ||
                 srv.offset >= resource->description.width)
                 return false;
+            used[usedCount++] = resource;
             descriptor.buffer = resource->buffer;
             descriptor.bufferOffset = srv.offset;
             /* SDK buffer views use zero to mean the remaining buffer.  The
@@ -453,6 +486,7 @@ static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
             if (!resource || resource->buffer == VK_NULL_HANDLE ||
                 uav.offset >= resource->description.width)
                 return false;
+            used[usedCount++] = written[writtenCount++] = resource;
             descriptor.buffer = resource->buffer;
             descriptor.bufferOffset = uav.offset;
             descriptor.bufferRange = uav.size ? uav.size :
@@ -493,6 +527,7 @@ static bool record_compute_job(FfxVkFsr3_3_1_5Bridge* bridge,
             &pipeline->pipeline, descriptorResources, descriptorCount,
             &descriptorSet->descriptorSet) != FFX_VK_PORTABLE_OK)
         return false;
+    record_storage_barrier(commandBuffer, used, usedCount, written, writtenCount, bridge->resources);
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline->pipeline.pipeline);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             pipeline->pipeline.pipelineLayout, 0u, 1u,
@@ -1300,9 +1335,14 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeExecuteGpuJobs(
         }
         case FFX_GPU_JOB_CLEAR_FLOAT: {
             BridgeResource* target = lookup_resource(bridge, job.clearJobDescriptor.target.internalIndex);
-            if (!target || target->image == VK_NULL_HANDLE ||
-                !ensure_image_layout(commandBuffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))
+            if (!target || target->image == VK_NULL_HANDLE)
                 return static_cast<FfxErrorCode>(FFX_ERROR_INVALID_ARGUMENT);
+            if (target->imageLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                transition_image(commandBuffer, target, target->imageLayout, target->imageLayout,
+                                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            else if (!ensure_image_layout(commandBuffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL))
+                return static_cast<FfxErrorCode>(FFX_ERROR_BACKEND_API_ERROR);
             VkClearColorValue clear{};
             clear.float32[0] = job.clearJobDescriptor.color[0];
             clear.float32[1] = job.clearJobDescriptor.color[1];
@@ -1351,6 +1391,7 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeExecuteGpuJobs(
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 0u, nullptr,
                         0u, nullptr, 1u, &memoryBarrier);
+                    resource->pendingStorage = false;
                 }
                 resource->currentState = barrier.newState;
             } else {
