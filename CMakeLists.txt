@@ -82,6 +82,7 @@ set(USVK_CORE_SOURCES
     src/usvk_dlss45.cpp
     src/usvk_dlss45_weights.cpp
     src/usvk_native.cpp
+    src/usvk_nvidia.cpp
     src/usvk_spatial.cpp
     src/usvk_asr.cpp
     src/usvk_dlssg.cpp
@@ -460,6 +461,7 @@ if(USVK_BUILD_TESTS)
     set_tests_properties(usvk_nis_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     usvk_add_cpp_test(usvk_dlss45_test tests/usvk_dlss45_test.cpp INTERNAL)
+    usvk_add_cpp_test(usvk_nvidia_test tests/usvk_nvidia_test.cpp INTERNAL)
     usvk_add_cpp_test(usvk_xefg_test tests/usvk_xefg_test.cpp INTERNAL)
     usvk_add_c_test(usvk_dlss_test tests/usvk_dlss_test.c INTERNAL)
     set_tests_properties(usvk_dlss_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)

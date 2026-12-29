@@ -23,6 +23,7 @@
 //     bind 43      UNIFORM_BUFFER          b0 (MLSR_Optimized_Constants / cbRCAS / etc.)
 
 #include "internal/usvk_fsr4_internal.h"
+#include "internal/usvk_nvidia.h"
 #include "internal/usvk_stages.h"
 #include <string.h>
 #include <stdio.h>
@@ -194,6 +195,7 @@ struct FfxFsr4VkContext {
     VkBool32  fp16Supported;
     VkBool32  int8Supported;
     VkBool32  dotProductSupported;
+    uint32_t  nvidiaFixes;
     VkBool32  computeDerivativesSupported;
     VkBool32  subgroupSizeControl32Supported;
     VkBool32  computeFullSubgroupsSupported;
@@ -589,6 +591,11 @@ static VkResult queryRequiredFeatures(FfxFsr4VkContext* c)
     (void)tail;
     vkGetPhysicalDeviceFeatures2(c->phys, &features2);
 
+    VkPhysicalDeviceProperties card;
+    vkGetPhysicalDeviceProperties(c->phys, &card);
+    c->nvidiaFixes = usvkNvidiaGetFixes(card.vendorID);
+    if (c->modelVariant == USVK_FSR4_VARIANT_412_RDNA3)
+        c->nvidiaFixes &= ~USVK_NVIDIA_FIX_LOOPS; /* works there as it is */
     c->fp16Supported = features12.shaderFloat16;
     c->int8Supported = features12.shaderInt8;
     c->dotProductSupported = features13.shaderIntegerDotProduct;
@@ -882,7 +889,14 @@ static VkResult mkPipeline(FfxFsr4VkContext* c, uint32_t passIdx, VkPipe* out)
     smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     smci.codeSize=blob->sizeBytes; smci.pCode=blob->spirv;
     VkShaderModule sm;
+    size_t fixedWords = 0;
+    uint32_t *fixed = usvkNvidiaFixShader(blob->spirv, blob->sizeBytes / 4u, c->nvidiaFixes & USVK_NVIDIA_FIX_LOOPS, &fixedWords);
+    if (fixed) {
+        smci.codeSize = fixedWords * 4u;
+        smci.pCode = fixed;
+    }
     r = vkCreateShaderModule(c->dev, &smci, c->alloc, &sm);
+    free(fixed);
     if (r) {
         vkDestroyPipelineLayout(c->dev,out->layout,c->alloc);
         vkDestroyDescriptorSetLayout(c->dev,out->dsLayout,c->alloc);
@@ -899,6 +913,8 @@ static VkResult mkPipeline(FfxFsr4VkContext* c, uint32_t passIdx, VkPipe* out)
     cpci.stage.module=sm;
     cpci.stage.pName=blob->entryPoint ? blob->entryPoint : "main";
     cpci.layout=out->layout;
+    if (c->nvidiaFixes & USVK_NVIDIA_NO_OPTIMIZATION)
+        cpci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
 #if defined(VK_VERSION_1_3)
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subSizeInfo;
     if (c->modelVariant == USVK_FSR4_VARIANT_412_FP8 &&

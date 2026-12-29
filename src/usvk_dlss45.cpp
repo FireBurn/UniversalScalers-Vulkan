@@ -8,6 +8,7 @@
 
 #include "internal/usvk_dlss45.h"
 #include "internal/usvk_backend_common.h"
+#include "internal/usvk_nvidia.h"
 #include "internal/usvk_stages.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlss4_exposure_mean_spv.h"
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <memory>
@@ -410,6 +412,17 @@ UsVkResult createContext(
                 sizeof(kDlss4Layer45SmallSpirv), c->layerLayout, constants));
             if (!caps->needsSmallShaders)
                 upgrades.emplace_back(kFirstLayer + i, constants);
+        }
+    }
+    const uint32_t fixes = usvkNvidiaGetFixes(caps->vendorId);
+    for (auto &shader : shaders) {
+        size_t words = 0;
+        uint32_t *const fixed = usvkNvidiaFixShader(
+            reinterpret_cast<const uint32_t *>(shader.data()), shader.size() / 4u, fixes & USVK_NVIDIA_FIX_SUMS, &words);
+        if (fixed) {
+            const auto *const bytes = reinterpret_cast<const uint8_t *>(fixed);
+            shader.assign(bytes, bytes + words * 4u);
+            std::free(fixed);
         }
     }
     VkPipeline *const loaded[3] = {&c->pipelines[kReconstruct], &c->reconstructClose, &c->pipelines[kFilter]};

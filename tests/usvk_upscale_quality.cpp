@@ -8,6 +8,7 @@
  * usvk_upscale_quality SCALER ASSET_DIR [--device NAME] [--backend KEY] [--fsr4 KEY]
  *     [--render WxH] [--output WxH] [--frames N] [--dump PREFIX] [--min-gain DB] [--matrix 0|1] [--small 0|1]
  *     [--pad PIXELS]    make the inputs larger than the area rendered, as games do
+ *     [--fixes N]       1 and 2 try the shader changes for NVIDIA, 4 turns the driver's optimizer off; 0 for none
  *     [--stages FILE]   save what each stage of DLSS 4.5 or FSR 4 wrote; use few frames and a small size
  * usvk_upscale_quality compare FILE FILE    show how far two such files, of two cards, are apart
  */
@@ -15,6 +16,7 @@
 #include "usvk_upscaler.h"
 #include "usvk_quality_common.h"
 #include "usvk_stage_dump.h"
+#include "internal/usvk_nvidia.h"
 
 int main(int argc, char **argv)
 {
@@ -40,6 +42,7 @@ int main(int argc, char **argv)
         else if (option == "--output") std::sscanf(argv[i + 1], "%ux%u", &ow, &oh);
         else if (option == "--frames") frames = std::atoi(argv[i + 1]);
         else if (option == "--dump") dump = value;
+        else if (option == "--fixes") usvkNvidiaFixes = uint32_t(std::atoi(argv[i + 1]));
         else if (option == "--stages") stageFile = value;
         else if (option == "--min-gain") minGain = std::atof(argv[i + 1]);
         else if (option == "--pad") pad = uint32_t(std::atoi(argv[i + 1]));
