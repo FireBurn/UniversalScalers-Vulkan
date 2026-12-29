@@ -14,12 +14,15 @@
 extern "C" {
 #endif
 
-/* FSR 4's packed INT8 shaders read arrays back as addresses when loops end at a number that comes from the workgroup. */
+/* FSR 4's packed INT8 shaders seem to run some loops only once. Give the loops a fixed end. */
 #define USVK_NVIDIA_FIX_LOOPS 1u
-/* DLSS 4.5 gets 0 for the sum of the weights of every second row. */
-#define USVK_NVIDIA_FIX_SUMS 2u
-/* Only for finding faults: it is slow. */
-#define USVK_NVIDIA_NO_OPTIMIZATION 4u
+/* DLSS 4.5 loses the second copy of a number that is put into both halves of a word. */
+#define USVK_NVIDIA_FIX_COPIES 2u
+/* Not known to help. They are here to find out which one does. */
+#define USVK_NVIDIA_TRY_INDICES 4u   /* FSR 4: x * 4 / 4 becomes x */
+#define USVK_NVIDIA_TRY_UNROLL 8u    /* FSR 4: ask for every loop to be unrolled */
+#define USVK_NVIDIA_TRY_NO_UNROLL 16u /* FSR 4: ask for none to be */
+#define USVK_NVIDIA_TRY_PRODUCTS 32u /* DLSS 4.5: also multiply both copies */
 
 /* Set by usvk_upscale_quality to try fixes on any card. USVK_NVIDIA_BY_CARD otherwise. */
 #define USVK_NVIDIA_BY_CARD ~0u

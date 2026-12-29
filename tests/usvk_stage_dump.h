@@ -187,22 +187,27 @@ inline int compare(const char *firstName, const char *secondName)
             values[f] = decode(h[0], now);
         }
         double error = 0.0, signal = 0.0, largest = 0.0;
-        size_t differ = 0;
+        size_t differ = 0, invalid = 0;
         for (size_t i = 0; i < values[0].size(); ++i) {
             const double a = values[0][i], b = values[1][i];
             if (a == b || (!std::isfinite(a) && !std::isfinite(b)))
                 continue;
             ++differ;
-            if (!std::isfinite(a) || !std::isfinite(b))
+            if (!std::isfinite(a) || !std::isfinite(b)) {
+                ++invalid;
                 continue;
+            }
             error += (a - b) * (a - b);
             largest = std::max(largest, std::fabs(a - b));
         }
         for (float v : values[0])
             signal += std::isfinite(v) ? double(v) * v : 0.0;
-        std::printf("%5u %5u %-16s %6.2f%%  %12.5f  %g\n", h[0].frame, h[0].stage, h[0].name,
+        std::printf("%5u %5u %-16s %6.2f%%  %12.5f  %g", h[0].frame, h[0].stage, h[0].name,
             values[0].empty() ? 0.0 : 100.0 * double(differ) / double(values[0].size()),
             signal > 0.0 ? std::sqrt(error / signal) : 0.0, largest);
+        if (invalid)
+            std::printf("  (%zu left out: a number in one file only)", invalid);
+        std::printf("\n");
     }
     std::fclose(files[0]);
     std::fclose(files[1]);

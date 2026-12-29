@@ -4,7 +4,6 @@
  */
 
 #include "internal/usvk_native.h"
-#include "internal/usvk_nvidia.h"
 #include "internal/usvk_stages.h"
 #include "internal/usvk_backend_common.h"
 
@@ -168,8 +167,6 @@ VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipe
     info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     info.stage.module = module;
     info.stage.pName = "main";
-    if (usvkNvidiaFixes != USVK_NVIDIA_BY_CARD && usvkNvidiaFixes & USVK_NVIDIA_NO_OPTIMIZATION)
-        info.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
     std::vector<VkSpecializationMapEntry> entries;
     for (uint32_t i = 0; i < constants.size(); ++i)
         entries.push_back({i, i * 4u, 4u});

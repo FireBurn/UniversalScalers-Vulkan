@@ -418,7 +418,8 @@ UsVkResult createContext(
     for (auto &shader : shaders) {
         size_t words = 0;
         uint32_t *const fixed = usvkNvidiaFixShader(
-            reinterpret_cast<const uint32_t *>(shader.data()), shader.size() / 4u, fixes & USVK_NVIDIA_FIX_SUMS, &words);
+            reinterpret_cast<const uint32_t *>(shader.data()), shader.size() / 4u,
+            fixes & (USVK_NVIDIA_FIX_COPIES | USVK_NVIDIA_TRY_PRODUCTS), &words);
         if (fixed) {
             const auto *const bytes = reinterpret_cast<const uint8_t *>(fixed);
             shader.assign(bytes, bytes + words * 4u);

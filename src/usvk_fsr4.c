@@ -595,7 +595,7 @@ static VkResult queryRequiredFeatures(FfxFsr4VkContext* c)
     vkGetPhysicalDeviceProperties(c->phys, &card);
     c->nvidiaFixes = usvkNvidiaGetFixes(card.vendorID);
     if (c->modelVariant == USVK_FSR4_VARIANT_412_RDNA3)
-        c->nvidiaFixes &= ~USVK_NVIDIA_FIX_LOOPS; /* works there as it is */
+        c->nvidiaFixes = 0; /* works there as it is */
     c->fp16Supported = features12.shaderFloat16;
     c->int8Supported = features12.shaderInt8;
     c->dotProductSupported = features13.shaderIntegerDotProduct;
@@ -890,7 +890,7 @@ static VkResult mkPipeline(FfxFsr4VkContext* c, uint32_t passIdx, VkPipe* out)
     smci.codeSize=blob->sizeBytes; smci.pCode=blob->spirv;
     VkShaderModule sm;
     size_t fixedWords = 0;
-    uint32_t *fixed = usvkNvidiaFixShader(blob->spirv, blob->sizeBytes / 4u, c->nvidiaFixes & USVK_NVIDIA_FIX_LOOPS, &fixedWords);
+    uint32_t *fixed = usvkNvidiaFixShader(blob->spirv, blob->sizeBytes / 4u, c->nvidiaFixes & ~USVK_NVIDIA_FIX_COPIES, &fixedWords);
     if (fixed) {
         smci.codeSize = fixedWords * 4u;
         smci.pCode = fixed;
@@ -913,8 +913,6 @@ static VkResult mkPipeline(FfxFsr4VkContext* c, uint32_t passIdx, VkPipe* out)
     cpci.stage.module=sm;
     cpci.stage.pName=blob->entryPoint ? blob->entryPoint : "main";
     cpci.layout=out->layout;
-    if (c->nvidiaFixes & USVK_NVIDIA_NO_OPTIMIZATION)
-        cpci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
 #if defined(VK_VERSION_1_3)
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subSizeInfo;
     if (c->modelVariant == USVK_FSR4_VARIANT_412_FP8 &&

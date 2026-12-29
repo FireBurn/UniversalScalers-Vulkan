@@ -8,7 +8,7 @@
  * usvk_upscale_quality SCALER ASSET_DIR [--device NAME] [--backend KEY] [--fsr4 KEY]
  *     [--render WxH] [--output WxH] [--frames N] [--dump PREFIX] [--min-gain DB] [--matrix 0|1] [--small 0|1]
  *     [--pad PIXELS]    make the inputs larger than the area rendered, as games do
- *     [--fixes N]       1 and 2 try the shader changes for NVIDIA, 4 turns the driver's optimizer off; 0 for none
+ *     [--fixes N]       add up the shader changes for NVIDIA to try, from internal/usvk_nvidia.h; 0 for none
  *     [--stages FILE]   save what each stage of DLSS 4.5 or FSR 4 wrote; use few frames and a small size
  * usvk_upscale_quality compare FILE FILE    show how far two such files, of two cards, are apart
  */

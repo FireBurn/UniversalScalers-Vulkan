@@ -13,14 +13,42 @@ uint32_t usvkNvidiaFixes = USVK_NVIDIA_BY_CARD;
 namespace {
 
 enum : uint32_t {
-    OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23, OpConstant = 43, OpLoad = 61, OpAccessChain = 65,
-    OpDecorate = 71, OpCompositeConstruct = 80, OpCompositeExtract = 81, OpCopyObject = 83, OpFConvert = 115,
-    OpBitcast = 124, OpFAdd = 129, OpFDiv = 136, OpShiftRightLogical = 194,
-    BuiltIn = 11, WorkgroupId = 26,
+    OpTypeFloat = 22, OpTypeVector = 23, OpConstant = 43, OpLoad = 61, OpAccessChain = 65, OpDecorate = 71,
+    OpCompositeConstruct = 80, OpCopyObject = 83, OpBitcast = 124, OpIMul = 132, OpFMul = 133, OpUDiv = 134,
+    OpShiftLeftLogical = 196, OpBitwiseOr = 197, OpBitwiseAnd = 199, OpLoopMerge = 246,
+    BuiltIn = 11, WorkgroupId = 26, Unroll = 1, DontUnroll = 2,
 };
-constexpr uint32_t One = 0x3f800000u;
 
-struct Constant { uint32_t type, value; };
+constexpr uint32_t start(uint32_t op, uint32_t size) { return size << 16 | op; }
+
+struct Shader {
+    const uint32_t *words;
+    std::map<uint32_t, size_t> made; /* where each value is calculated */
+    std::map<uint32_t, uint32_t> constants;
+
+    const uint32_t *find(uint32_t id, uint32_t op) const
+    {
+        const auto at = made.find(id);
+        return at != made.end() && (words[at->second] & 0xffffu) == op ? words + at->second : nullptr;
+    }
+    bool is(uint32_t id, uint32_t value) const
+    {
+        const auto constant = constants.find(id);
+        return constant != constants.end() && constant->second == value;
+    }
+    /* The half that `id`, a word, holds twice, or 0. It is put together from a pair (half, 0). */
+    uint32_t copiedHalf(uint32_t id, uint32_t pairType) const
+    {
+        const uint32_t *const both = find(id, OpBitwiseOr);
+        const uint32_t *const low = both ? find(both[3], OpBitwiseAnd) : nullptr;
+        const uint32_t *const high = both ? find(both[4], OpShiftLeftLogical) : nullptr;
+        if (!low || !high || low[3] != high[3] || !is(low[4], 0xffffu) || !is(high[4], 16))
+            return 0;
+        const uint32_t *const word = find(low[3], OpBitcast);
+        const uint32_t *const pair = word ? find(word[3], OpCompositeConstruct) : nullptr;
+        return pair && pair[1] == pairType ? pair[3] : 0;
+    }
+};
 
 } // namespace
 
@@ -28,119 +56,75 @@ uint32_t usvkNvidiaGetFixes(uint32_t vendorId)
 {
     if (usvkNvidiaFixes != USVK_NVIDIA_BY_CARD)
         return usvkNvidiaFixes;
-    return vendorId == USVK_VENDOR_NVIDIA ? USVK_NVIDIA_FIX_LOOPS | USVK_NVIDIA_FIX_SUMS : 0u;
+    return vendorId == USVK_VENDOR_NVIDIA ? USVK_NVIDIA_FIX_LOOPS | USVK_NVIDIA_FIX_COPIES : 0u;
 }
 
 uint32_t *usvkNvidiaFixShader(const uint32_t *words, size_t count, uint32_t fixes, size_t *outCount)
 {
-    std::map<uint32_t, Constant> constants;
-    std::map<uint32_t, size_t> adds;     /* where each float addition is */
-    std::map<uint32_t, uint32_t> number; /* pointers into the workgroup's number, and which part */
-    std::vector<uint32_t> divisors;
-    std::map<uint32_t, uint32_t> halves; /* float to its half */
-    struct Lane { uint32_t pair, lane; };
-    std::map<uint32_t, Lane> lanes;      /* half to the pair that holds it */
-    uint32_t workgroup = 0, floatType = 0, halfType = 0, pairType = 0, uintType = 0;
     if (count < 5)
         return nullptr;
+    Shader shader{words, {}, {}};
+    std::map<uint32_t, uint32_t> zeros; /* by type */
+    uint32_t workgroup = 0, halfType = 0, pairType = 0;
     for (size_t at = 5; at < count;) {
         const uint32_t size = words[at] >> 16, op = words[at] & 0xffffu, *w = words + at;
         if (!size || size > count - at)
             return nullptr;
         if (op == OpDecorate && size == 4 && w[2] == BuiltIn && w[3] == WorkgroupId)
             workgroup = w[1];
-        else if (op == OpTypeFloat && size == 3 && w[2] == 32)
-            floatType = w[1];
         else if (op == OpTypeFloat && size == 3 && w[2] == 16)
             halfType = w[1];
-        else if (op == OpTypeInt && w[2] == 32 && !w[3])
-            uintType = w[1];
         else if (op == OpTypeVector && halfType && w[2] == halfType && w[3] == 2)
             pairType = w[1];
-        else if (op == OpFConvert && w[1] == halfType)
-            halves[w[3]] = w[2];
-        else if (op == OpCompositeConstruct && size == 5 && w[1] == pairType) {
-            lanes.insert({w[3], {w[2], 0}});
-            lanes.insert({w[4], {w[2], 1}});
-        }
-        else if (op == OpConstant && size == 4)
-            constants[w[2]] = {w[1], w[3]};
-        else if (op == OpAccessChain && size == 5 && workgroup && w[3] == workgroup && constants.count(w[4]))
-            number[w[2]] = constants[w[4]].value;
-        else if (op == OpFAdd && w[1] == floatType)
-            adds[w[2]] = at;
-        else if (op == OpFDiv && w[1] == floatType && constants.count(w[3]) && constants[w[3]].value == One)
-            divisors.push_back(w[4]);
+        else if (op == OpConstant && size == 4) {
+            shader.constants[w[2]] = w[3];
+            if (!w[3])
+                zeros[w[1]] = w[2];
+        } else if ((size == 5 && (op == OpAccessChain || op == OpCompositeConstruct || op == OpIMul || op == OpFMul ||
+                       op == OpShiftLeftLogical || op == OpBitwiseOr || op == OpBitwiseAnd)) ||
+            (size == 4 && op == OpBitcast))
+            shader.made[w[2]] = at;
         at += size;
     }
 
-    std::vector<uint32_t> out(words, words + count);
+    std::vector<uint32_t> out(words, words + 5);
+    out.reserve(count + 256);
     bool changed = false;
-    if (fixes & USVK_NVIDIA_FIX_LOOPS)
-        for (size_t at = 5; at < count; at += words[at] >> 16) {
+    for (size_t at = 5; at < count; at += words[at] >> 16) {
+        const uint32_t size = words[at] >> 16, op = words[at] & 0xffffu, *w = words + at;
+        std::vector<uint32_t> code;
+        if (op == OpLoad && size == 4 && fixes & USVK_NVIDIA_FIX_LOOPS) {
             /* Every dispatch is one workgroup deep, so its number in z is 0. */
-            const uint32_t *w = words + at;
-            if ((w[0] & 0xffffu) != OpLoad || w[0] >> 16 != 4 || !number.count(w[3]) || number[w[3]] != 2)
-                continue;
-            for (const auto &[id, constant] : constants)
-                if (constant.type == w[1] && !constant.value) {
-                    out[at] = 4u << 16 | OpCopyObject;
-                    out[at + 3] = id;
-                    changed = true;
-                    break;
-                }
+            const uint32_t *const part = shader.find(w[3], OpAccessChain);
+            if (part && workgroup && part[3] == workgroup && shader.is(part[4], 2) && zeros.count(w[1]))
+                code = {start(OpCopyObject, 4), w[1], w[2], zeros[w[1]]};
+        } else if (op == OpUDiv && size == 5 && fixes & USVK_NVIDIA_TRY_INDICES) {
+            const uint32_t *const product = shader.find(w[3], OpIMul);
+            for (uint32_t i = 3; product && i < 5; ++i)
+                if (shader.is(w[4], 4) && shader.is(product[i], 4))
+                    code = {start(OpCopyObject, 4), w[1], w[2], product[7 - i]};
+        } else if (op == OpLoopMerge && size == 4 && fixes & (USVK_NVIDIA_TRY_UNROLL | USVK_NVIDIA_TRY_NO_UNROLL)) {
+            code = {w[0], w[1], w[2], uint32_t(fixes & USVK_NVIDIA_TRY_UNROLL ? Unroll : DontUnroll)};
+        } else if (op == OpBitcast && size == 4 && pairType && w[1] == pairType && fixes & USVK_NVIDIA_FIX_COPIES) {
+            const uint32_t half = shader.copiedHalf(w[3], pairType);
+            const uint32_t *const product = half && fixes & USVK_NVIDIA_TRY_PRODUCTS ? shader.find(half, OpFMul) : nullptr;
+            if (product) {
+                const uint32_t a = out[3]++, b = out[3]++;
+                code = {start(OpCompositeConstruct, 5), pairType, a, product[3], product[3],
+                    start(OpCompositeConstruct, 5), pairType, b, product[4], product[4],
+                    start(OpFMul, 5), pairType, w[2], a, b};
+            } else if (half) {
+                code = {start(OpCompositeConstruct, 5), pairType, w[2], half, half};
+            }
         }
-
-    /* Rather than as a chain of floats, add the weights up in the pairs of halves that the shader has them in. */
-    uint32_t sixteen = 0;
-    for (const auto &[id, constant] : constants)
-        if (constant.value == 16)
-            sixteen = id;
-    std::map<size_t, std::vector<uint32_t>> replacements;
-    if (fixes & USVK_NVIDIA_FIX_SUMS && pairType && uintType && sixteen)
-        for (uint32_t sum : divisors) {
-            std::vector<Lane> terms;
-            uint32_t rest = sum;
-            for (auto add = adds.find(sum); add != adds.end(); add = adds.find(rest)) {
-                const auto half = halves.find(words[add->second + 4]);
-                /* The first weight is added to a constant 0, in the other order. */
-                const auto first = halves.find(words[add->second + 3]);
-                const auto lane = lanes.find(half != halves.end() ? half->second : first != halves.end() ? first->second : 0);
-                if (lane == lanes.end())
-                    break;
-                terms.push_back(lane->second);
-                rest = words[add->second + 3];
-            }
-            if (terms.size() < 4 || adds.count(rest))
-                continue;
-            std::vector<uint32_t> code;
-            uint32_t total = terms.back().pair;
-            for (size_t i = terms.size() - 1; i--;) {
-                code.insert(code.end(), {5u << 16 | OpFAdd, pairType, out[3], total, terms[i].pair});
-                total = out[3]++;
-            }
-            const auto convert = [&](uint32_t op, uint32_t type, uint32_t from) {
-                code.insert(code.end(), {4u << 16 | op, type, out[3], from});
-                return out[3]++;
-            };
-            uint32_t bits = convert(OpBitcast, uintType, total);
-            if (terms[0].lane) {
-                code.insert(code.end(), {5u << 16 | OpShiftRightLogical, uintType, out[3], bits, sixteen});
-                bits = out[3]++;
-            }
-            const uint32_t pair = convert(OpBitcast, pairType, bits), half = out[3]++;
-            code.insert(code.end(), {5u << 16 | OpCompositeExtract, halfType, half, pair, 0u,
-                4u << 16 | OpFConvert, floatType, sum, half});
-            replacements[adds[sum]] = code;
+        if (code.empty()) {
+            out.insert(out.end(), w, w + size);
+        } else {
+            out.insert(out.end(), code.begin(), code.end());
+            changed = true;
         }
-    for (auto place = replacements.rbegin(); place != replacements.rend(); ++place) {
-        const auto at = out.begin() + ptrdiff_t(place->first);
-        out.insert(out.erase(at, at + 5), place->second.begin(), place->second.end());
-        changed = true;
     }
-    if (!changed)
-        return nullptr;
-    uint32_t *copy = static_cast<uint32_t *>(std::malloc(out.size() * 4));
+    uint32_t *const copy = changed ? static_cast<uint32_t *>(std::malloc(out.size() * 4)) : nullptr;
     if (!copy)
         return nullptr;
     std::memcpy(copy, out.data(), out.size() * 4);
