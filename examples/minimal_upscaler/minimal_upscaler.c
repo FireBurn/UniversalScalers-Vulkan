@@ -48,7 +48,8 @@ int main(void)
             UsVkGpuCapabilities caps;
             if (usvkQueryDeviceCapabilities(gpus[0], &caps)) {
                 printf("GPU: %s\n", caps.deviceName);
-                for (uint32_t i = 0; i < usvkScalerGetCount(); ++i) {
+                int i;
+                for (uint32_t row = 0; (i = usvkScalerGetMenuScaler(row)) >= 0; ++row) {
                     char line[256];
                     usvkDescribeScaler(&caps, NULL, (UsVkScalerId)i, line, sizeof(line));
                     printf("  %-6s %s\n", usvkScalerGetKey((UsVkScalerId)i), line);

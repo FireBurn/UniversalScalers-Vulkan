@@ -115,6 +115,13 @@ int main(void)
 
     /* Settings, as a game uses them that names no scaler */
     CHECK(usvkScalerGetCount() == USVK_SCALER_COUNT && usvkScalerOptionGetCount() == USVK_OPTION_COUNT);
+    {
+        unsigned seen = 0u;
+        for (uint32_t row = 0; row < usvkScalerGetCount(); ++row)
+            seen |= 1u << (unsigned)usvkScalerGetMenuScaler(row);
+        CHECK(seen == (1u << usvkScalerGetCount()) - 1u);
+        CHECK(usvkScalerGetMenuScaler(usvkScalerGetCount()) == -1);
+    }
     for (uint32_t id = 0; id < usvkScalerGetCount(); ++id) {
         const UsVkScalerDescriptor *d = usvkScalerGetDescriptor((UsVkScalerId)id);
         UsVkSettings settings;

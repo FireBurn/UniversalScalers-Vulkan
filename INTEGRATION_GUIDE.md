@@ -93,7 +93,7 @@ Saved text that makes no sense becomes something that does. `usvkSettingsGetText
 
 For the menu:
 
-- `usvkScalerGetCount` and `usvkScalerGetDescriptor(id)`: the scalers, with labels and descriptions.
+- `usvkScalerGetMenuScaler(row)`: the scalers, from row 0 until it returns -1. `usvkScalerGetDescriptor` has their labels and descriptions.
 - `usvkScalerGetMenuOption(id, row)`: the options of a scaler, from row 0 until it returns -1. `usvkScalerOptionGetDescriptor` says whether an option is a switch, a list or a range, and what is in it.
 - `usvkSettingsShowOption(&settings, option)`: whether to show it now.
 - `usvkCheckScalerSupport` and `usvkEvaluateOption`: what works on this card, to grey out the rest.

@@ -38,6 +38,7 @@ USVK_VOID(usvkSettingsSet, (UsVkSettings *settings, UsVkScalerOptionId option, c
 USVK_VOID(usvkSettingsGetText, (const UsVkSettings *settings, UsVkScalerOptionId option, char *outText, uint32_t textSize), (settings, option, outText, textSize))
 USVK_FUNCTION(bool, usvkSettingsShowOption, (const UsVkSettings *settings, UsVkScalerOptionId option), (settings, option))
 USVK_FUNCTION(bool, usvkSettingsNeedNewUpscaler, (const UsVkSettings *from, const UsVkSettings *to), (from, to))
+USVK_FUNCTION(int, usvkScalerGetMenuScaler, (uint32_t row), (row))
 #endif
 #ifdef USVK_VULKAN_FUNCTIONS
 USVK_FUNCTION(const char *, usvkResultToString, (UsVkResult result), (result))

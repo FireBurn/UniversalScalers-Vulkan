@@ -25,18 +25,18 @@ pub(crate) use catalog_enum;
 
 catalog_enum!(Scaler: UsVkScalerId {
     Off = USVK_SCALER_OFF,
+    Auto = USVK_SCALER_AUTO,
+    Fsr1 = USVK_SCALER_FSR1,
     Fsr3 = USVK_SCALER_FSR3,
     Fsr4 = USVK_SCALER_FSR4,
     Xess = USVK_SCALER_XESS,
     Dlss = USVK_SCALER_DLSS,
     /// Neural Rendering: run it with `NeuralRenderer`, not `Upscaler`.
     Dlss5 = USVK_SCALER_DLSS5,
-    Sgsr2 = USVK_SCALER_SGSR2,
     Nis = USVK_SCALER_NIS,
-    Auto = USVK_SCALER_AUTO,
-    Fsr1 = USVK_SCALER_FSR1,
-    Sgsr1 = USVK_SCALER_SGSR1,
     Asr = USVK_SCALER_ASR,
+    Sgsr1 = USVK_SCALER_SGSR1,
+    Sgsr2 = USVK_SCALER_SGSR2,
 });
 catalog_enum!(Quality: UsVkQualityPreset {
     NativeAa = USVK_QUALITY_NATIVE_AA,

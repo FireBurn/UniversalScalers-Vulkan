@@ -129,6 +129,7 @@
 #define usvkAssetsPoll usvkAssetsPoll_REAL
 #define usvkScalerGetCount usvkScalerGetCount_REAL
 #define usvkScalerOptionGetCount usvkScalerOptionGetCount_REAL
+#define usvkScalerGetMenuScaler usvkScalerGetMenuScaler_REAL
 #define usvkScalerGetMenuOption usvkScalerGetMenuOption_REAL
 #define usvkScalerGetStage usvkScalerGetStage_REAL
 #define usvkSettingsInit usvkSettingsInit_REAL

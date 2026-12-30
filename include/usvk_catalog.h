@@ -262,6 +262,8 @@ typedef enum UsVkScalerStage {
 
 uint32_t usvkScalerGetCount(void);
 uint32_t usvkScalerOptionGetCount(void);
+/* The scalers in the order for a menu, each maker's together: row 0, 1, … until it returns -1. */
+int usvkScalerGetMenuScaler(uint32_t row);
 /* The options of a scaler in the order for a menu: row 0, 1, … until it returns -1. */
 int usvkScalerGetMenuOption(UsVkScalerId id, uint32_t row);
 UsVkScalerStage usvkScalerGetStage(UsVkScalerId id);

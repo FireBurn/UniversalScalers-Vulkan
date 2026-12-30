@@ -20,15 +20,15 @@ More: [integration guide](INTEGRATION_GUIDE.md) for adding it to a game, [Rust c
 | Key | Upscaler | Files | Notes |
 | --- | --- | --- | --- |
 | `auto` | Automatic | | The best one for the card and the files present |
-| `fsr4` | AMD FSR 4.1.2 | Fetched | Temporal, neural. One model each for RDNA 2, RDNA 3 and RDNA 4, and a light one |
+| `fsr1` | AMD FSR 1 | Built in | Spatial |
 | `fsr3` | AMD FSR 3.1.6 | Built in | Temporal |
+| `fsr4` | AMD FSR 4.1.2 | Fetched | Temporal, neural. One model each for RDNA 2, RDNA 3 and RDNA 4, and a light one |
 | `xess` | Intel XeSS 2.0.2 | Fetched | Temporal, neural. The newest there is: SDK 3.0.2 still has 2.0.2. Without its files, a simple spatial scaler stands in |
 | `dlss` | NVIDIA DLSS 4 (model K) and 4.5 (models L and M) | Fetched | Temporal, neural. M looks best for its cost and L is the slowest. Without its files, FSR 4, XeSS or FSR 3 stands in |
-| `asr` | Arm ASR 25.06 | Built in | Temporal, based on FSR 2 |
-| `sgsr2` | Qualcomm SGSR 2 | Built in | Temporal, light |
-| `fsr1` | AMD FSR 1 | Built in | Spatial |
-| `sgsr1` | Qualcomm SGSR 1 | Built in | Spatial, one pass |
 | `nis` | NVIDIA Image Scaling 1.0.3 | Built in | Spatial, one pass |
+| `asr` | Arm ASR 25.06 | Built in | Temporal, based on FSR 2 |
+| `sgsr1` | Qualcomm SGSR 1 | Built in | Spatial, one pass |
+| `sgsr2` | Qualcomm SGSR 2 | Built in | Temporal, light |
 
 Temporal scalers need depth, motion vectors and camera jitter. Spatial ones need only the picture.
 

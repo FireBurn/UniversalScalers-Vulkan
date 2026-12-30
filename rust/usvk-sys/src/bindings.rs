@@ -477,6 +477,9 @@ extern "C" {
     pub fn usvkScalerOptionGetCount() -> u32;
 }
 extern "C" {
+    pub fn usvkScalerGetMenuScaler(row: u32) -> ::std::os::raw::c_int;
+}
+extern "C" {
     pub fn usvkScalerGetMenuOption(id: UsVkScalerId, row: u32) -> ::std::os::raw::c_int;
 }
 extern "C" {

@@ -1191,7 +1191,8 @@ void usvkDescribeUnavailable(
     if (!settings)
         return;
     if (settings->scaler == USVK_SCALER_OFF) {
-        for (int i = 0; i < USVK_SCALER_COUNT; ++i) {
+        int i;
+        for (uint32_t row = 0; (i = usvkScalerGetMenuScaler(row)) >= 0; ++row) {
             const char *reason = "";
             if (!usvkCheckScalerSupport(caps, assets, (UsVkScalerId)i, &reason))
                 append_reason(outText, textSize, usvkScalerGetDescriptor((UsVkScalerId)i)->shortLabel, reason);

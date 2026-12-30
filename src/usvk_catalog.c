@@ -714,6 +714,17 @@ uint32_t usvkScalerOptionGetCount(void)
     return USVK_OPTION_COUNT;
 }
 
+int usvkScalerGetMenuScaler(uint32_t row)
+{
+    static const UsVkScalerId kOrder[] = {
+        USVK_SCALER_OFF, USVK_SCALER_AUTO, USVK_SCALER_FSR1, USVK_SCALER_FSR3, USVK_SCALER_FSR4, USVK_SCALER_XESS,
+        USVK_SCALER_DLSS, USVK_SCALER_DLSS5, USVK_SCALER_NIS, USVK_SCALER_ASR, USVK_SCALER_SGSR1, USVK_SCALER_SGSR2
+    };
+    typedef char every_scaler_has_a_place[sizeof(kOrder) / sizeof(kOrder[0]) == USVK_SCALER_COUNT ? 1 : -1];
+    (void)sizeof(every_scaler_has_a_place);
+    return row < USVK_SCALER_COUNT ? (int)kOrder[row] : -1;
+}
+
 int usvkScalerGetMenuOption(UsVkScalerId id, uint32_t row)
 {
     static const UsVkScalerOptionId kOrder[] = {

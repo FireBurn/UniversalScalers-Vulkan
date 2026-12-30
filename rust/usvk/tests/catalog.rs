@@ -13,6 +13,11 @@ fn the_crate_knows_every_scaler_and_option_in_the_library() {
         Scaler::ALL.len() as u32,
         sys::UsVkScalerId::USVK_SCALER_COUNT.0
     );
+    for (row, scaler) in Scaler::ALL.iter().enumerate() {
+        // SAFETY: takes any row.
+        let id = unsafe { sys::usvkScalerGetMenuScaler(row as u32) };
+        assert_eq!(id as u32, scaler.to_raw().0);
+    }
     assert_eq!(
         ScalerOption::ALL.len() as u32,
         sys::UsVkScalerOptionId::USVK_OPTION_COUNT.0
