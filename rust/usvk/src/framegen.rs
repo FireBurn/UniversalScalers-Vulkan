@@ -163,6 +163,9 @@ impl FrameGenerator {
         let info = sys::UsVkFrameGenCreateInfo {
             physicalDevice: physical_device,
             device: device.handle(),
+            instance: vk::Instance::null(),
+            getInstanceProcAddr: None,
+            getDeviceProcAddr: None,
             maxRenderWidth: config.max_render.width,
             maxRenderHeight: config.max_render.height,
             displayWidth: config.display.width,

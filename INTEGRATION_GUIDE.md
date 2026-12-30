@@ -9,6 +9,7 @@ In the order you need them:
 5. [Upscale](#5-upscale)
 6. [Generate frames](#6-generate-frames)
 7. [Ship the game](#7-ship-the-game)
+8. [Bring your own Vulkan loader](#8-bring-your-own-vulkan-loader)
 
 Your game needs no code for any particular scaler. The library lists them, says what each needs from you, and says why one cannot run.
 
@@ -140,3 +141,14 @@ At the end, `usvkUpscalerDestroy(context)`.
 - The licences in [NOTICE.md](NOTICE.md).
 - `dlssnr_shaders` from your build, in the same folder, for DLSS 5. With `USVK_DLSS_NR_SHADER_OUTPUT_DIR` set to that folder, the build puts them there.
 - Not the converted files. They are the vendors'.
+
+## 8. Bring your own Vulkan loader
+
+For programs that open the loader or a driver themselves, build with `-DUSVK_NO_LOADER=ON`. The library then calls only the functions you give it, each context its own:
+
+- `instance`, `getInstanceProcAddr` and `getDeviceProcAddr` in the create info of every upscaler and frame generator. Without `getDeviceProcAddr`, the device's functions come from the instance's `vkGetDeviceProcAddr`.
+- `usvkQueryDeviceCapabilitiesVia` and `usvkQueryRequiredDeviceFeaturesVia` in place of the calls without `Via`, which return false in such a build.
+
+If your project has a `Vulkan::Headers` target, add it before this library. Otherwise CMake looks for the headers, and on Android finds the older ones of the NDK.
+
+These also work without the option, and the system loader then has whatever you leave out.

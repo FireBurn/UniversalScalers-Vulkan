@@ -91,7 +91,7 @@ int main(int argc, char **argv)
 
     for (uint32_t idx = 0; idx < gpuCount; ++idx) {
         UsVkGpuCapabilities caps;
-        if (!usvkQueryDeviceCapabilities(gpus[idx], &caps))
+        if (!usvkQueryDeviceCapabilitiesVia(vkGetInstanceProcAddr, instance, gpus[idx], &caps))
             continue;
 
         printf("GPU %u: %s (%s 0x%04X:0x%04X)\n",

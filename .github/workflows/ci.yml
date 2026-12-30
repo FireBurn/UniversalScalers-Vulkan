@@ -46,3 +46,33 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  no-loader:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ libvulkan-dev glslang-tools spirv-tools
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSVK_NO_LOADER=ON -DUSVK_BUILD_SETUP=OFF
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DUSVK_NO_LOADER=ON -DUSVK_BUILD_TESTS=OFF
+          -DUSVK_BUILD_PROBE=OFF -DUSVK_BUILD_SETUP=OFF -DUSVK_BUILD_SHARED=OFF -DUSVK_BUILD_DLSS_NR=OFF
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Check
+        run: >-
+          cmake -DNM="$(echo "$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)"
+          -DLIBRARY=build/libusvk_vulkan.a -P tests/check_no_loader.cmake

@@ -101,7 +101,11 @@ typedef struct UsVkFsr4CreateInfo {
     bool enableSharpening;
     const UsVkFsr4ShaderSet *shaders;
     const UsVkAssetLoader *assetLoader;
-    uint32_t reserved[16];
+    /* Optional: the Vulkan to use, with `instance`. Without getInstanceProcAddr, the system loader has the functions of
+     * the instance; without either, all of them. A library built with USVK_NO_LOADER needs getInstanceProcAddr. */
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr;
+    PFN_vkGetDeviceProcAddr getDeviceProcAddr;
+    uint32_t reserved[12];
 } UsVkFsr4CreateInfo;
 
 typedef struct UsVkFsr4DispatchDesc {

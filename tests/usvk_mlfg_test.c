@@ -5,6 +5,8 @@
  * Contract + schedule + live Vulkan RDNA4 GPU test for FSR 4.0.2 ML Frame Generation.
  */
 
+#define USVK_TEST_INTERNALS
+#include "usvk_test_loader.h"
 #include "usvk.h"
 #include "usvk_mlfg_schedule.h"
 
@@ -374,7 +376,7 @@ int main(void)
     } else {
         for (uint32_t i = 0u; i < gpuCount; ++i) {
             UsVkGpuCapabilities c;
-            if (usvkQueryDeviceCapabilities(gpus[i], &c) && c.supportsFsr4Mlfg) {
+            if (usvkQueryDeviceCapabilitiesVia(testInstanceProcAddr(), instance, gpus[i], &c) && c.supportsFsr4Mlfg) {
                 chosenIdx = i;
                 break;
             }
@@ -401,7 +403,7 @@ int main(void)
     usvkProbeInstalledAssets(&loader, &assets);
 
     UsVkGpuCapabilities hwCaps;
-    CHECK(usvkQueryDeviceCapabilities(phys, &hwCaps));
+    CHECK(usvkQueryDeviceCapabilitiesVia(testInstanceProcAddr(), instance, phys, &hwCaps));
     const char *mlfgWhy = NULL;
     if (!usvkCheckFrameGenSupport(&hwCaps, &assets, USVK_SCALER_FSR4, &mlfgWhy)) {
         printf("Skipping live FSR4 MLFG GPU test on %s: %s\n",
@@ -433,7 +435,7 @@ int main(void)
     }
 
     UsVkRequiredDeviceFeatures req;
-    CHECK(usvkQueryRequiredDeviceFeatures(phys, &req));
+    CHECK(usvkQueryRequiredDeviceFeaturesVia(testInstanceProcAddr(), instance, phys, &req));
     void **tail = &req.vk11.pNext;
     *tail = &req.vk12; tail = &req.vk12.pNext;
     *tail = &req.vk13; tail = &req.vk13.pNext;
@@ -462,6 +464,7 @@ int main(void)
 
     VkDevice dev = VK_NULL_HANDLE;
     CHECK(vkCreateDevice(phys, &dci, NULL, &dev) == VK_SUCCESS);
+    CHECK(testUseVulkan(instance, dev));
 
     VkQueue queue = VK_NULL_HANDLE;
     vkGetDeviceQueue(dev, family, 0u, &queue);
@@ -530,6 +533,9 @@ int main(void)
 
     UsVkFrameGenCreateInfo fgCi;
     memset(&fgCi, 0, sizeof(fgCi));
+    fgCi.instance = instance;
+    fgCi.getInstanceProcAddr = testInstanceProcAddr();
+    fgCi.getDeviceProcAddr = testDeviceProcAddr(instance);
     fgCi.physicalDevice = phys;
     fgCi.device = dev;
     fgCi.maxRenderWidth = W;

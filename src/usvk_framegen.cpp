@@ -4,6 +4,7 @@
  */
 
 #include "internal/usvk_dlssg.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_xefg.h"
 #include "usvk_framegen.h"
 #include "usvk_mlfg.h"
@@ -286,6 +287,7 @@ static void initialize_shared_image_layouts(
 } // namespace
 
 struct UsVkFrameGenContext {
+    UsVkFunctions functions = *usvkVk;
     UsVkFrameGenBackend backendKind = USVK_FRAMEGEN_BACKEND_FSR3;
     UsVkMlfgContext* mlfg = nullptr;
     UsVkDlssgContext* dlssg = nullptr;
@@ -325,6 +327,11 @@ struct UsVkFrameGenContext {
     };
     std::vector<RetainedFrame> retainedFrames;
 };
+
+extern "C" const UsVkFunctions* usvkFrameGenGetFunctions(const UsVkFrameGenContext* context)
+{
+    return context ? &context->functions : nullptr;
+}
 
 extern "C" UsVkResult
 usvkFrameGenCreate(

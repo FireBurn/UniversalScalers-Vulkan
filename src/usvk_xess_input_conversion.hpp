@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "internal/usvk_xess_fixed_context.hpp"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_xess_recovered.h"
 #include "shaders/xess_input_conversion_spv.h"
 #include <cmath>

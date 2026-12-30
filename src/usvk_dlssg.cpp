@@ -8,6 +8,7 @@
  */
 
 #include "internal/usvk_dlssg.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlssg_network_spv.h"
 #include "shaders/dlssg_transfer_spv.h"
@@ -291,7 +292,7 @@ UsVkResult createContext(UsVkDlssgContext *c, const UsVkFrameGenCreateInfo *info
     c->transfer = createPipeline(c->device, kDlssgTransferSpirv, sizeof(kDlssgTransferSpirv), c->transferLayout, false);
     std::array<std::future<VkPipeline>, kKernelCount> kernels;
     for (uint32_t i = 0; i < kKernelCount; ++i)
-        kernels[i] = std::async(std::launch::async, createPipeline, c->device, shaders[i].data(), shaders[i].size(),
+        kernels[i] = usvk::async(createPipeline, c->device, shaders[i].data(), shaders[i].size(),
             c->layouts[i], false, std::vector<uint32_t>());
     std::map<std::vector<uint32_t>, std::future<VkPipeline>> pending;
     std::array<std::vector<uint32_t>, kLayerCount> constants;
@@ -300,7 +301,7 @@ UsVkResult createContext(UsVkDlssgContext *c, const UsVkFrameGenCreateInfo *info
         const Layer &layer = kNetwork[i];
         constants[i] = {layer.kind, layer.inputs, layer.outputs, layer.taps, i + 1 != kLayerCount ? 1u : 0u};
         if (!pending.count(constants[i]))
-            pending[constants[i]] = std::async(std::launch::async, createPipeline, c->device, kDlssgNetworkSpirv,
+            pending[constants[i]] = usvk::async(createPipeline, c->device, kDlssgNetworkSpirv,
                 sizeof(kDlssgNetworkSpirv), c->networkLayout, false, constants[i]);
         if (layer.kind == kConvolution) {
             c->weightOffsets[i] = offset;

@@ -9,6 +9,7 @@
  */
 
 #include "usvk_mlfg.h"
+#include "internal/usvk_vk.h"
 #include "usvk_mlfg_schedule.h"
 #include "usvk_capabilities.h"
 

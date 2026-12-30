@@ -30,7 +30,7 @@ pub type VkPhysicalDeviceVulkan12Features = vk::PhysicalDeviceVulkan12Features<'
 pub type VkPhysicalDeviceVulkan13Features = vk::PhysicalDeviceVulkan13Features<'static>;
 
 pub const USVK_API_VERSION_MAJOR: u32 = 2;
-pub const USVK_API_VERSION_MINOR: u32 = 1;
+pub const USVK_API_VERSION_MINOR: u32 = 2;
 pub const USVK_API_VERSION_PATCH: u32 = 0;
 pub const USVK_ABI_VERSION: u32 = 1;
 pub const USVK_MAX_OPTIONS: u32 = 32;
@@ -565,6 +565,12 @@ extern "C" {
     ) -> ::std::os::raw::c_int;
 }
 pub type PFN_vkVoidFunction = ::std::option::Option<unsafe extern "C" fn()>;
+pub type PFN_vkGetInstanceProcAddr = ::std::option::Option<
+    unsafe extern "C" fn(
+        instance: VkInstance,
+        pName: *const ::std::os::raw::c_char,
+    ) -> PFN_vkVoidFunction,
+>;
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR {
@@ -1067,7 +1073,10 @@ pub struct UsVkFrameGenCreateInfo {
     pub flags: u32,
     pub backend: UsVkFrameGenBackend,
     pub assetLoader: *const UsVkAssetLoader,
-    pub reserved: [u32; 16usize],
+    pub instance: VkInstance,
+    pub getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
+    pub getDeviceProcAddr: PFN_vkGetDeviceProcAddr,
+    pub reserved: [u32; 10usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -1094,8 +1103,14 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFrameGenCreateInfo, backend) - 40usize];
     ["Offset of field: UsVkFrameGenCreateInfo::assetLoader"]
         [::std::mem::offset_of!(UsVkFrameGenCreateInfo, assetLoader) - 48usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::instance"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, instance) - 56usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::getInstanceProcAddr"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, getInstanceProcAddr) - 64usize];
+    ["Offset of field: UsVkFrameGenCreateInfo::getDeviceProcAddr"]
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, getDeviceProcAddr) - 72usize];
     ["Offset of field: UsVkFrameGenCreateInfo::reserved"]
-        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, reserved) - 56usize];
+        [::std::mem::offset_of!(UsVkFrameGenCreateInfo, reserved) - 80usize];
 };
 impl Default for UsVkFrameGenCreateInfo {
     fn default() -> Self {
@@ -1907,6 +1922,22 @@ extern "C" {
     ) -> bool;
 }
 extern "C" {
+    pub fn usvkQueryDeviceCapabilitiesVia(
+        getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
+        instance: VkInstance,
+        physicalDevice: VkPhysicalDevice,
+        outCaps: *mut UsVkGpuCapabilities,
+    ) -> bool;
+}
+extern "C" {
+    pub fn usvkQueryRequiredDeviceFeaturesVia(
+        getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
+        instance: VkInstance,
+        physicalDevice: VkPhysicalDevice,
+        outFeatures: *mut UsVkRequiredDeviceFeatures,
+    ) -> bool;
+}
+extern "C" {
     pub fn usvkIntersectEnabledCapabilities(
         hwCaps: *const UsVkGpuCapabilities,
         deviceCreateInfo: *const VkDeviceCreateInfo,
@@ -2304,7 +2335,9 @@ pub struct UsVkFsr4CreateInfo {
     pub enableSharpening: bool,
     pub shaders: *const UsVkFsr4ShaderSet,
     pub assetLoader: *const UsVkAssetLoader,
-    pub reserved: [u32; 16usize],
+    pub getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
+    pub getDeviceProcAddr: PFN_vkGetDeviceProcAddr,
+    pub reserved: [u32; 12usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -2340,8 +2373,12 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFsr4CreateInfo, shaders) - 64usize];
     ["Offset of field: UsVkFsr4CreateInfo::assetLoader"]
         [::std::mem::offset_of!(UsVkFsr4CreateInfo, assetLoader) - 72usize];
+    ["Offset of field: UsVkFsr4CreateInfo::getInstanceProcAddr"]
+        [::std::mem::offset_of!(UsVkFsr4CreateInfo, getInstanceProcAddr) - 80usize];
+    ["Offset of field: UsVkFsr4CreateInfo::getDeviceProcAddr"]
+        [::std::mem::offset_of!(UsVkFsr4CreateInfo, getDeviceProcAddr) - 88usize];
     ["Offset of field: UsVkFsr4CreateInfo::reserved"]
-        [::std::mem::offset_of!(UsVkFsr4CreateInfo, reserved) - 80usize];
+        [::std::mem::offset_of!(UsVkFsr4CreateInfo, reserved) - 96usize];
 };
 impl Default for UsVkFsr4CreateInfo {
     fn default() -> Self {
@@ -2594,7 +2631,8 @@ pub struct UsVkUpscalerCreateInfo {
     pub settings: *const UsVkSettings,
     pub errorText: *mut ::std::os::raw::c_char,
     pub errorTextSize: u32,
-    pub reserved: [u32; 11usize],
+    pub getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
+    pub reserved: [u32; 8usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -2647,8 +2685,10 @@ const _: () = {
         [::std::mem::offset_of!(UsVkUpscalerCreateInfo, errorText) - 128usize];
     ["Offset of field: UsVkUpscalerCreateInfo::errorTextSize"]
         [::std::mem::offset_of!(UsVkUpscalerCreateInfo, errorTextSize) - 136usize];
+    ["Offset of field: UsVkUpscalerCreateInfo::getInstanceProcAddr"]
+        [::std::mem::offset_of!(UsVkUpscalerCreateInfo, getInstanceProcAddr) - 144usize];
     ["Offset of field: UsVkUpscalerCreateInfo::reserved"]
-        [::std::mem::offset_of!(UsVkUpscalerCreateInfo, reserved) - 140usize];
+        [::std::mem::offset_of!(UsVkUpscalerCreateInfo, reserved) - 152usize];
 };
 impl Default for UsVkUpscalerCreateInfo {
     fn default() -> Self {
@@ -2928,7 +2968,9 @@ pub struct UsVkNrCreateInfo {
     pub modelDir: *const ::std::os::raw::c_char,
     pub shaderDir: *const ::std::os::raw::c_char,
     pub assetLoader: *const UsVkAssetLoader,
-    pub reserved: [u32; 16usize],
+    pub getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
+    pub getDeviceProcAddr: PFN_vkGetDeviceProcAddr,
+    pub reserved: [u32; 12usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -2964,8 +3006,12 @@ const _: () = {
         [::std::mem::offset_of!(UsVkNrCreateInfo, shaderDir) - 72usize];
     ["Offset of field: UsVkNrCreateInfo::assetLoader"]
         [::std::mem::offset_of!(UsVkNrCreateInfo, assetLoader) - 80usize];
+    ["Offset of field: UsVkNrCreateInfo::getInstanceProcAddr"]
+        [::std::mem::offset_of!(UsVkNrCreateInfo, getInstanceProcAddr) - 88usize];
+    ["Offset of field: UsVkNrCreateInfo::getDeviceProcAddr"]
+        [::std::mem::offset_of!(UsVkNrCreateInfo, getDeviceProcAddr) - 96usize];
     ["Offset of field: UsVkNrCreateInfo::reserved"]
-        [::std::mem::offset_of!(UsVkNrCreateInfo, reserved) - 88usize];
+        [::std::mem::offset_of!(UsVkNrCreateInfo, reserved) - 104usize];
 };
 impl Default for UsVkNrCreateInfo {
     fn default() -> Self {
@@ -3080,6 +3126,14 @@ extern "C" {
 }
 extern "C" {
     pub fn usvkNrQueryCapabilities(
+        instance: VkInstance,
+        physicalDevice: VkPhysicalDevice,
+        outCapabilities: *mut UsVkNrCapabilities,
+    ) -> UsVkResult;
+}
+extern "C" {
+    pub fn usvkNrQueryCapabilitiesVia(
+        getInstanceProcAddr: PFN_vkGetInstanceProcAddr,
         instance: VkInstance,
         physicalDevice: VkPhysicalDevice,
         outCapabilities: *mut UsVkNrCapabilities,

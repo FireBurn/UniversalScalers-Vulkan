@@ -4,6 +4,7 @@
  */
 
 #include "internal/usvk_xess.h"
+#include "internal/usvk_vk.h"
 #include "shaders/xess_unet_reconstruct_spv.h"
 
 #include <math.h>

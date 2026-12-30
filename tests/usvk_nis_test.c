@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MIT */
+#define USVK_TEST_INTERNALS
+#include "usvk_test_loader.h"
 #include "internal/usvk_nis.h"
 #include "internal/usvk_backend_common.h"
 
@@ -195,6 +197,7 @@ int main(void)
     nisCi.hdrLinear = VK_TRUE;
 
     FfxVkNisContext *ctx = NULL;
+    testUseVulkan(instance, dev);
     if (ffxVkNisCreate(&nisCi, &ctx) != FFX_VK_PORTABLE_OK || !ctx) {
         fprintf(stderr, "ffxVkNisCreate failed\n");
         return 1;

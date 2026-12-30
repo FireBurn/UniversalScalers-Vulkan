@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: MIT
  */
 
+#define USVK_TEST_INTERNALS
+#include "usvk_test_loader.h"
 #include "internal/usvk_fsr3_bridge.h"
 #include "usvk_types.h"
 
@@ -695,6 +697,8 @@ int main()
         }
     }
     {
+        if (!testUseVulkan(instance, device))
+            goto cleanup;
         FfxVkFsr3_3_1_5Bridge* bridge =
             ffxVkFsr3_3_1_5CreateBridgeWithPhysicalDevice(physical, device, nullptr);
         FfxInterface backend{};

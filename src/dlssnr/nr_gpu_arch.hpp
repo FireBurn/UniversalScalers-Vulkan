@@ -18,6 +18,7 @@
 //    the GPU's exact PCI device ID in kDevices (the driver's own report where it can be had). No ID ranges (0x74xx
 //    holds RDNA2's Navi 24 and Instinct parts beside RDNA3), no names, no feature guesses: an unlisted ID is unknown.
 #include "nr_gpu_arch_ids.hpp"
+#include "internal/usvk_vk.h"
 #include "nr_driver_identity.hpp"
 
 #include <vulkan/vulkan.h>

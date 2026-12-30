@@ -8,6 +8,7 @@
  */
 
 #include "usvk_upscaler.h"
+#include "internal/usvk_vk.h"
 #include "usvk_neural_render.h"
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_loader_folder.h"
@@ -77,6 +78,7 @@ typedef struct DlssBackendState {
 } DlssBackendState;
 
 struct UsVkUpscalerContext {
+    UsVkFunctions functions;
     UsVkUpscalerCreateInfo info;
     UsVkGpuCapabilities caps;
     UsVkInstalledAssets assets;
@@ -951,6 +953,12 @@ static uint32_t get_traits(const UsVkUpscalerContext *ctx)
     return traits;
 }
 
+/* The functions that the context was made with. */
+const UsVkFunctions *usvkUpscalerGetFunctions(const UsVkUpscalerContext *context)
+{
+    return context ? &context->functions : NULL;
+}
+
 UsVkResult usvkUpscalerCreate(
     const UsVkUpscalerCreateInfo *info,
     UsVkUpscalerContext **outContext)
@@ -970,6 +978,7 @@ UsVkResult usvkUpscalerCreate(
     UsVkUpscalerContext *ctx = (UsVkUpscalerContext *)calloc(1, sizeof(*ctx));
     if (!ctx)
         return USVK_ERROR_OUT_OF_MEMORY;
+    ctx->functions = *usvkVk;
     ctx->info = *info;
 
     if (info->capabilities) {

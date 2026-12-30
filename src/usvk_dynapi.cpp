@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "internal/usvk_dynapi.hpp"
 #include "internal/usvk_replacement.hpp"
+#include "internal/usvk_vk_entry.hpp"
 #include "usvk_store.hpp"
 
 #include <cstdlib>
@@ -41,7 +42,7 @@ struct Tables {
     VulkanTable vulkan;
 };
 
-const Tables ownFunctions = {{
+constexpr Tables realFunctions = {{
 #define USVK_FUNCTION(result, name, parameters, arguments) name##_REAL,
 #define USVK_VOID(name, parameters, arguments) name##_REAL,
 #define USVK_CATALOG_FUNCTIONS
@@ -54,6 +55,34 @@ const Tables ownFunctions = {{
 #undef USVK_FUNCTION
 #undef USVK_VOID
 }};
+
+constexpr Tables ownFunctions = [] {
+    Tables tables = realFunctions;
+    tables.vulkan.usvkQueryDeviceCapabilities = entry::queryDeviceCapabilities;
+    tables.vulkan.usvkQueryRequiredDeviceFeatures = entry::queryRequiredDeviceFeatures;
+    tables.vulkan.usvkNrQueryCapabilities = entry::nrQueryCapabilities;
+    tables.vulkan.usvkUpscalerCreate = entry::upscalerCreate;
+    tables.vulkan.usvkUpscalerDispatch = entry::upscalerDispatch;
+    tables.vulkan.usvkUpscalerRetireFrame = entry::upscalerRetireFrame;
+    tables.vulkan.usvkUpscalerGetMemoryUsage = entry::upscalerGetMemoryUsage;
+    tables.vulkan.usvkUpscalerDestroy = entry::upscalerDestroy;
+    tables.vulkan.usvkFsr4Create = entry::fsr4Create;
+    tables.vulkan.usvkFsr4Dispatch = entry::fsr4Dispatch;
+    tables.vulkan.usvkFsr4RetireFrame = entry::fsr4RetireFrame;
+    tables.vulkan.usvkFsr4GetMemoryUsage = entry::fsr4GetMemoryUsage;
+    tables.vulkan.usvkFsr4Destroy = entry::fsr4Destroy;
+    tables.vulkan.usvkFrameGenCreate = entry::frameGenCreate;
+    tables.vulkan.usvkFrameGenPrepare = entry::frameGenPrepare;
+    tables.vulkan.usvkFrameGenDispatch = entry::frameGenDispatch;
+    tables.vulkan.usvkFrameGenRetireFrame = entry::frameGenRetireFrame;
+    tables.vulkan.usvkFrameGenGetMemoryUsage = entry::frameGenGetMemoryUsage;
+    tables.vulkan.usvkFrameGenDestroy = entry::frameGenDestroy;
+    tables.vulkan.usvkNrCreate = entry::nrCreate;
+    tables.vulkan.usvkNrDispatch = entry::nrDispatch;
+    tables.vulkan.usvkNrGetLastGpuMs = entry::nrGetLastGpuMs;
+    tables.vulkan.usvkNrDestroy = entry::nrDestroy;
+    return tables;
+}();
 
 using Entry = int (*)(uint32_t, void *, uint32_t, void *, uint32_t);
 

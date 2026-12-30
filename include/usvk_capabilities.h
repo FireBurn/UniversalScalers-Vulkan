@@ -138,6 +138,19 @@ bool usvkQueryRequiredDeviceFeatures(
     VkPhysicalDevice physicalDevice,
     UsVkRequiredDeviceFeatures *outFeatures);
 
+/* The same through the caller's own Vulkan, which a library built with USVK_NO_LOADER needs. */
+bool usvkQueryDeviceCapabilitiesVia(
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr,
+    VkInstance instance,
+    VkPhysicalDevice physicalDevice,
+    UsVkGpuCapabilities *outCaps);
+
+bool usvkQueryRequiredDeviceFeaturesVia(
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr,
+    VkInstance instance,
+    VkPhysicalDevice physicalDevice,
+    UsVkRequiredDeviceFeatures *outFeatures);
+
 /* Intersect raw physical device capabilities with the VkDeviceCreateInfo actually
  * used by the host application, avoiding false positives when extensions or
  * features were left disabled on VkDevice creation. */

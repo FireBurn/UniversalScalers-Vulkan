@@ -5,6 +5,7 @@
  * Contract + live Vulkan GPU test for UsVkUpscalerContext across all scalers.
  */
 
+#include "usvk_test_loader.h"
 #include "usvk.h"
 
 #include <math.h>
@@ -248,6 +249,8 @@ static void test_scaler_gpu(
     uci.instance = instance;
     uci.physicalDevice = phys;
     uci.device = dev;
+    uci.getInstanceProcAddr = testInstanceProcAddr();
+    uci.getDeviceProcAddr = testDeviceProcAddr(instance);
     uci.graphicsQueue = queue;
     uci.queueFamilyIndex = family;
     uci.scaler = scaler;
@@ -527,7 +530,7 @@ int main(void)
     }
 
     UsVkRequiredDeviceFeatures req;
-    CHECK(usvkQueryRequiredDeviceFeatures(phys, &req));
+    CHECK(usvkQueryRequiredDeviceFeaturesVia(testInstanceProcAddr(), instance, phys, &req));
     void **tail = &req.vk11.pNext;
     *tail = &req.vk12; tail = &req.vk12.pNext;
     *tail = &req.vk13; tail = &req.vk13.pNext;
@@ -557,7 +560,7 @@ int main(void)
     CHECK(vkCreateDevice(phys, &dci, NULL, &dev) == VK_SUCCESS);
 
     UsVkGpuCapabilities hwCaps, effCaps;
-    CHECK(usvkQueryDeviceCapabilities(phys, &hwCaps));
+    CHECK(usvkQueryDeviceCapabilitiesVia(testInstanceProcAddr(), instance, phys, &hwCaps));
     usvkIntersectEnabledCapabilities(&hwCaps, &dci, &effCaps);
     printf("Testing Unified Upscaler GPU: %s (%s)\n", effCaps.deviceName, usvkGetGpuSummary(&effCaps));
 
@@ -627,7 +630,8 @@ int main(void)
         char why[128] = "";
         UsVkUpscalerCreateInfo refused = {
             .instance = instance, .physicalDevice = phys, .device = dev, .graphicsQueue = queue,
-            .queueFamilyIndex = family, .getDeviceProcAddr = vkGetDeviceProcAddr, .scaler = USVK_SCALER_FSR4,
+            .queueFamilyIndex = family, .getInstanceProcAddr = testInstanceProcAddr(),
+            .getDeviceProcAddr = testDeviceProcAddr(instance), .scaler = USVK_SCALER_FSR4,
             .maxRenderExtent = { 256u, 144u }, .maxOutputExtent = { 384u, 216u },
             .colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT, .fsr4Variant = USVK_FSR4_VARIANT_412_FP8,
             .frameSlots = 3u, .assetLoader = loaderPtr, .capabilities = &noFp8,

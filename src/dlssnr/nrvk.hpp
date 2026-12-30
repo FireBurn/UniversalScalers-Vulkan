@@ -14,6 +14,7 @@
 // allocate the same arenas out of device-local memory.
 #pragma once
 #include "nr_path_u8.hpp"
+#include "internal/usvk_vk.h"
 #include "nr_gpu_arch.hpp"
 #include "nr_gpu_completion.hpp"
 #include "nr_log.hpp"   // (nrvk::blit's lines; the int4 path's too)

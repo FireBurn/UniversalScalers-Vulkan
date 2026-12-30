@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "usvk_test_loader.h"
 #include "usvk_framegen.h"
 
 #ifdef FSR316_SMOKE_COUNT_OBJECTS
@@ -458,6 +459,9 @@ int main()
     }
     {
         UsVkFrameGenCreateInfo create{};
+        create.instance = instance;
+        create.getInstanceProcAddr = testInstanceProcAddr();
+        create.getDeviceProcAddr = testDeviceProcAddr(instance);
         create.physicalDevice = physical;
         create.device = device;
         create.maxRenderWidth = 64u;

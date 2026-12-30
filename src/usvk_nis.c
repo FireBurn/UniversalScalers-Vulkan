@@ -8,6 +8,7 @@
  */
 
 #include "internal/usvk_nis.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_backend_common.h"
 #include "shaders/nis_scaler_spv.h"
 

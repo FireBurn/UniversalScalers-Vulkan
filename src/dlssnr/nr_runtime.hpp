@@ -175,10 +175,6 @@ struct HostDevice {
     VkDevice device{};
     VkQueue queue{};
     uint32_t queue_family{};
-    // Vulkan layers receive inner physical-device handles. Route physical
-    // queries through their next instance dispatch, not the outer loader.
-    // Null for ordinary application-owned (outer-loader) handles.
-    PFN_vkGetInstanceProcAddr physical_dispatch{};
     // The host API's queue lock, taken by the constructor around each of its
     // submits only. Empty: the caller serialises the whole construction.
     std::function<void()> queue_lock, queue_unlock;

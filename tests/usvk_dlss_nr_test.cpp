@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Contract and live-GPU smoke test for UniversalScalers-Vulkan Card-Agnostic DLSS 5 NR.
 
+#include "usvk_test_loader.h"
 #include "usvk_neural_render.h"
 #include "usvk_catalog.h"
 
@@ -288,7 +289,7 @@ int main() {
             if (!std::strstr(props.deviceName, wantDevice)) continue;
         }
         UsVkNrCapabilities caps{};
-        if (usvkNrQueryCapabilities(instance, pd, &caps) != USVK_OK) continue;
+        if (usvkNrQueryCapabilitiesVia(testInstanceProcAddr(), instance, pd, &caps) != USVK_OK) continue;
         uint32_t qCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qCount, nullptr);
         std::vector<VkQueueFamilyProperties> qps(qCount);
@@ -464,6 +465,8 @@ int main() {
 
     UsVkNrCreateInfo nrCi{};
     nrCi.instance = instance;
+    nrCi.getInstanceProcAddr = testInstanceProcAddr();
+    nrCi.getDeviceProcAddr = testDeviceProcAddr(instance);
     nrCi.physicalDevice = chosenGpu;
     nrCi.device = device;
     nrCi.queue = queue;

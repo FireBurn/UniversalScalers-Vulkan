@@ -32,6 +32,7 @@
 // Off unless set_input_check(true, ...) was called; then it costs one flag test a recording
 // between captures and one ~100 MB copy (1080p) every few seconds.
 #include <algorithm>
+#include "internal/usvk_vk.h"
 #include <atomic>
 #include <cmath>
 #include <cstdint>

@@ -1,5 +1,6 @@
 /* Copyright (c) 2026 Q2RTX FSR Vulkan contributors SPDX-License-Identifier: MIT */
 #include "internal/usvk_fsr3_descriptor.h"
+#include "internal/usvk_vk.h"
 
 #include <string.h>
 

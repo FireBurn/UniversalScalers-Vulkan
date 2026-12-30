@@ -4,6 +4,7 @@
  */
 
 #include "usvk_capabilities.h"
+#include "internal/usvk_vk.h"
 #include "usvk_fsr4.h"
 
 #include <stdio.h>

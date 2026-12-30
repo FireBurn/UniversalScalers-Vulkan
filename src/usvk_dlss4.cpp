@@ -7,6 +7,7 @@
  */
 
 #include "internal/usvk_dlss4.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlss4_exposure_spv.h"
@@ -346,7 +347,7 @@ UsVkResult createContext(
             code = matrices ? kDlss4LayerMatrixSpirv : kDlss4LayerSmallSpirv;
             size = matrices ? sizeof(kDlss4LayerMatrixSpirv) : sizeof(kDlss4LayerSmallSpirv);
         }
-        pending[i] = std::async(std::launch::async, createPipeline, c->device, code, size, layout, layer && matrices, constants);
+        pending[i] = usvk::async(createPipeline, c->device, code, size, layout, layer && matrices, constants);
     }
     bool ready = c->exposurePipeline != VK_NULL_HANDLE;
     for (uint32_t i = 0; i < kStages; ++i) {

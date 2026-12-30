@@ -6,6 +6,7 @@
  */
 
 #include "internal/usvk_asr.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_native.h"
 #include "shaders/asr_spv.h"
 

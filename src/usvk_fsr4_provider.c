@@ -6,6 +6,7 @@
  */
 
 #include "internal/usvk_fsr4_internal.h"
+#include "internal/usvk_vk.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -43,6 +44,7 @@ static uint16_t float_to_half(float value)
 }
 
 struct UsVkFsr4Context {
+    UsVkFunctions functions;
     FfxInterface iface;
     void *backendScratch;
     FfxUInt32 effectId;
@@ -246,6 +248,12 @@ static UsVkResult register_external_image(
     return USVK_OK;
 }
 
+/* The functions that the context was made with. */
+const UsVkFunctions *usvkFsr4GetFunctions(const UsVkFsr4Context *context)
+{
+    return context ? &context->functions : NULL;
+}
+
 UsVkResult usvkFsr4Create(
     const UsVkFsr4CreateInfo *info,
     UsVkFsr4Context **outContext)
@@ -307,6 +315,7 @@ UsVkResult usvkFsr4Create(
         return USVK_ERROR_OUT_OF_MEMORY;
     }
 
+    c->functions = *usvkVk;
     c->variant = variant;
     c->maxRenderSize = info->maxRenderSize;
     c->maxOutputSize = info->maxOutputSize;

@@ -68,6 +68,8 @@ impl NeuralRenderer {
         ))?;
         let info = sys::UsVkNrCreateInfo {
             instance: instance.handle(),
+            getInstanceProcAddr: None,
+            getDeviceProcAddr: None,
             physicalDevice: physical_device,
             device: device.handle(),
             queue,

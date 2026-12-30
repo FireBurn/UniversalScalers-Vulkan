@@ -7,16 +7,35 @@ project(UniversalScalers_Vulkan VERSION ${USVK_VERSION} LANGUAGES C CXX)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+include(CMakeDependentOption)
 
 option(USVK_BUILD_TESTS "Build UniversalScalers-Vulkan unit and GPU verification tests" ON)
 option(USVK_BUILD_PROBE "Build usvk_capability_probe tool" ON)
 option(USVK_BUILD_EXAMPLES "Build minimal consumer examples" OFF)
 option(USVK_BUILD_SETUP "Build usvk-setup, which downloads and converts the files FSR 4, XeSS and DLSS need" ON)
-option(USVK_BUILD_SHARED "Build the shared library that can replace the one inside a game" ${PROJECT_IS_TOP_LEVEL})
+option(USVK_NO_LOADER "Do not refer to the Vulkan loader: the program gives getInstanceProcAddr and getDeviceProcAddr" OFF)
+# It has to work for programs that give no functions, so it needs the loader.
+cmake_dependent_option(USVK_BUILD_SHARED "Build the shared library that can replace the one inside a game"
+    ${PROJECT_IS_TOP_LEVEL} "NOT USVK_NO_LOADER" OFF)
 option(USVK_INSTALL "Install UniversalScalers::Catalog and UniversalScalers::Vulkan targets" OFF)
 option(USVK_BUILD_DLSS_NR "Compile card-agnostic DLSS 5 Neural Rendering shaders and runtime" ON)
 
-find_package(Vulkan REQUIRED)
+if(NOT USVK_NO_LOADER)
+    find_package(Vulkan REQUIRED)
+    set(USVK_VULKAN Vulkan::Vulkan)
+else()
+    # The program may have a target for the headers already.
+    if(NOT TARGET Vulkan::Headers)
+        find_package(Vulkan)
+    endif()
+    if(NOT TARGET Vulkan::Headers)
+        message(FATAL_ERROR "USVK_NO_LOADER still needs the Vulkan headers")
+    endif()
+    set(USVK_VULKAN Vulkan::Headers)
+    if((USVK_BUILD_TESTS OR USVK_BUILD_PROBE OR USVK_BUILD_EXAMPLES) AND NOT TARGET Vulkan::Vulkan)
+        find_package(Vulkan REQUIRED)
+    endif()
+endif()
 
 # ----------------------------------------------------------------------------
 # Target 1: UniversalScalers::Catalog (Pure C11, ZERO Vulkan dependency)
@@ -63,6 +82,7 @@ set(USVK_CORE_SOURCES
     src/usvk_setup.cpp
     src/usvk_store.cpp
     src/usvk_types.c
+    src/usvk_vk.cpp
     src/usvk_capabilities.c
     src/usvk_fsr4.c
     src/usvk_fsr4_assets.c
@@ -93,6 +113,9 @@ set(USVK_CORE_SOURCES
     src/usvk_nis.c
     ${USVK_SDK2_SOURCES}
 )
+if(NOT USVK_NO_LOADER)
+    list(APPEND USVK_CORE_SOURCES src/usvk_vk_loader.c)
+endif()
 
 if(USVK_BUILD_DLSS_NR)
     set(USVK_GLSLANG "glslangValidator" CACHE STRING "GLSL compiler for the DLSS 5 shaders: a program or generator expression")
@@ -148,10 +171,13 @@ target_include_directories(usvk_objects SYSTEM PRIVATE
         "${FFX_2_3_0_ROOT}/framegeneration/fsr3/internal"
 )
 
-target_link_libraries(usvk_objects PRIVATE Vulkan::Vulkan)
+target_link_libraries(usvk_objects PRIVATE ${USVK_VULKAN})
+if(USVK_NO_LOADER)
+    target_compile_definitions(usvk_objects PRIVATE USVK_NO_LOADER VK_NO_PROTOTYPES)
+endif()
 target_link_libraries(usvk_vulkan
     PUBLIC
-        Vulkan::Vulkan
+        ${USVK_VULKAN}
     PRIVATE
         ${CMAKE_DL_LIBS}
         $<$<PLATFORM_ID:Linux>:m>
@@ -266,12 +292,20 @@ if(USVK_BUILD_DLSS_NR)
     endif()
 endif()
 
+# What the programs here link: they call Vulkan themselves too.
+add_library(usvk_program INTERFACE)
+target_link_libraries(usvk_program INTERFACE UniversalScalers::Vulkan)
+if(USVK_NO_LOADER)
+    target_link_libraries(usvk_program INTERFACE Vulkan::Vulkan)
+    target_compile_definitions(usvk_program INTERFACE USVK_NO_LOADER)
+endif()
+
 # ----------------------------------------------------------------------------
 # Tools & Examples
 # ----------------------------------------------------------------------------
 if(USVK_BUILD_PROBE)
     add_executable(usvk_capability_probe tools/capability_probe.c)
-    target_link_libraries(usvk_capability_probe PRIVATE UniversalScalers::Vulkan)
+    target_link_libraries(usvk_capability_probe PRIVATE usvk_program)
     set_target_properties(usvk_capability_probe PROPERTIES
         C_STANDARD 11
         C_STANDARD_REQUIRED YES
@@ -281,7 +315,7 @@ endif()
 
 if(USVK_BUILD_EXAMPLES)
     add_executable(usvk_minimal_upscaler examples/minimal_upscaler/minimal_upscaler.c)
-    target_link_libraries(usvk_minimal_upscaler PRIVATE UniversalScalers::Vulkan)
+    target_link_libraries(usvk_minimal_upscaler PRIVATE usvk_program)
     set_target_properties(usvk_minimal_upscaler PROPERTIES
         C_STANDARD 11
         C_STANDARD_REQUIRED YES
@@ -391,7 +425,7 @@ if(USVK_BUILD_TESTS)
         if(ARG_LIBS)
             target_link_libraries(${name} PRIVATE ${ARG_LIBS})
         else()
-            target_link_libraries(${name} PRIVATE UniversalScalers::Vulkan)
+            target_link_libraries(${name} PRIVATE usvk_program)
         endif()
         if(ARG_INTERNAL)
             target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -410,7 +444,7 @@ if(USVK_BUILD_TESTS)
         if(ARG_LIBS)
             target_link_libraries(${name} PRIVATE ${ARG_LIBS})
         else()
-            target_link_libraries(${name} PRIVATE UniversalScalers::Vulkan)
+            target_link_libraries(${name} PRIVATE usvk_program)
         endif()
         if(ARG_INTERNAL)
             target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -432,6 +466,12 @@ if(USVK_BUILD_TESTS)
     add_test(NAME usvk_public_functions_listed
         COMMAND "${CMAKE_COMMAND}" "-DMODULE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_public_functions.cmake")
+    usvk_add_cpp_test(usvk_vk_functions_test tests/usvk_vk_functions_test.cpp INTERNAL)
+    if(USVK_NO_LOADER AND CMAKE_NM)
+        add_test(NAME usvk_no_loader_symbols
+            COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:usvk_vulkan>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_no_loader.cmake")
+    endif()
     usvk_add_c_test(usvk_capabilities_test tests/usvk_capabilities_test.c)
     usvk_add_c_test(usvk_fsr4_assets_test tests/usvk_fsr4_assets_test.c)
 
@@ -470,7 +510,7 @@ if(USVK_BUILD_TESTS)
 
     add_executable(usvk_fsr3_bundle_test tests/usvk_fsr3_bundle_test.c)
     set_target_properties(usvk_fsr3_bundle_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
-    target_link_libraries(usvk_fsr3_bundle_test PRIVATE UniversalScalers::Vulkan)
+    target_link_libraries(usvk_fsr3_bundle_test PRIVATE usvk_program)
     target_include_directories(usvk_fsr3_bundle_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fsr3_spirv")
     add_test(NAME usvk_fsr3_bundle_test COMMAND usvk_fsr3_bundle_test "${CMAKE_CURRENT_BINARY_DIR}/fsr3_spirv")
@@ -504,7 +544,7 @@ if(USVK_BUILD_TESTS)
         add_executable(${quality_test} tests/${quality_test}.cpp)
         set_target_properties(${quality_test} PROPERTIES
             CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
-        target_link_libraries(${quality_test} PRIVATE UniversalScalers::Vulkan)
+        target_link_libraries(${quality_test} PRIVATE usvk_program)
         target_include_directories(${quality_test} PRIVATE src)
     endforeach()
 

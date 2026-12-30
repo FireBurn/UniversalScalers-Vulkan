@@ -46,7 +46,7 @@ typedef struct UsVkUpscalerCreateInfo {
     VkDevice device;
     VkQueue graphicsQueue;
     uint32_t queueFamilyIndex;
-    PFN_vkGetDeviceProcAddr getDeviceProcAddr;
+    PFN_vkGetDeviceProcAddr getDeviceProcAddr; /* optional: see getInstanceProcAddr */
 
     UsVkScalerId scaler;
     UsVkQualityPreset quality;
@@ -72,7 +72,10 @@ typedef struct UsVkUpscalerCreateInfo {
     /* Optional: gets the reason if creation fails. */
     char *errorText;
     uint32_t errorTextSize;
-    uint32_t reserved[11];
+    /* Optional: the Vulkan to use, with `instance`. Without getInstanceProcAddr, the system loader has the functions of
+     * the instance; without either, all of them. A library built with USVK_NO_LOADER needs getInstanceProcAddr. */
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr;
+    uint32_t reserved[8];
 } UsVkUpscalerCreateInfo;
 
 typedef struct UsVkUpscalerDispatchDesc {

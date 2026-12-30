@@ -68,7 +68,8 @@ int main(int argc, char **argv)
     create.device = device;
     create.graphicsQueue = queue;
     create.queueFamilyIndex = family;
-    create.getDeviceProcAddr = vkGetDeviceProcAddr;
+    create.getInstanceProcAddr = testInstanceProcAddr();
+    create.getDeviceProcAddr = testDeviceProcAddr(instance);
     create.scaler = usvkScalerGetIdByKey(argv[1]);
     const double factor = double(ow) / rw;
     create.quality = factor < 1.2 ? USVK_QUALITY_NATIVE_AA : factor < 1.6 ? USVK_QUALITY_QUALITY

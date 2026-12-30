@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define USVK_API_VERSION_MAJOR 2u
-#define USVK_API_VERSION_MINOR 1u
+#define USVK_API_VERSION_MINOR 2u
 #define USVK_API_VERSION_PATCH 0u
 
 /* A newer build of this library can stand in for the one a game came with (see README.md) if this number is

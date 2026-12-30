@@ -5,9 +5,16 @@
  * Stands in for DLSS 5 in builds without it.
  */
 #include "usvk_neural_render.h"
+#include "internal/usvk_vk.h"
 
 #include <stdio.h>
 #include <string.h>
+
+const UsVkFunctions *usvkNrGetFunctions(const UsVkNrContext *context)
+{
+    (void)context;
+    return NULL;
+}
 
 const char *usvkNrGetTierName(UsVkNrTier tier)
 {

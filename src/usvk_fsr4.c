@@ -23,6 +23,7 @@
 //     bind 43      UNIFORM_BUFFER          b0 (MLSR_Optimized_Constants / cbRCAS / etc.)
 
 #include "internal/usvk_fsr4_internal.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_stages.h"
 #include <string.h>
 #include <stdio.h>

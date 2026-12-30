@@ -4,6 +4,7 @@
  */
 
 #include "internal/usvk_fsr3_pipeline.h"
+#include "internal/usvk_vk.h"
 
 #include <string.h>
 

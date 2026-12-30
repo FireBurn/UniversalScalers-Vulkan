@@ -4,6 +4,7 @@
  */
 
 #include "internal/usvk_spatial.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_native.h"
 #include "shaders/fsr1_easu_spv.h"
 #include "shaders/fsr1_rcas_spv.h"

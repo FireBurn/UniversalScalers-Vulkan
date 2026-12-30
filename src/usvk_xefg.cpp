@@ -8,6 +8,7 @@
  */
 
 #include "internal/usvk_xefg.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlssg_transfer_spv.h"
 #include "shaders/xefg_retime_spv.h"
@@ -441,7 +442,7 @@ UsVkResult createContext(UsVkXefgContext *c, const UsVkFrameGenCreateInfo *info,
     const bool wide = usvkQueryDeviceCapabilities(c->physicalDevice, &caps) && caps.needsWideDotProducts;
     std::vector<std::future<bool>> pending;
     for (auto &entry : code)
-        pending.push_back(std::async(std::launch::async, createProgram, c->device, std::cref(entry.second), 8u,
+        pending.push_back(usvk::async(createProgram, c->device, std::cref(entry.second), 8u,
             wide && entry.first == "fine_up", &c->programs[entry.first]));
     bool complete = true;
     for (auto &result : pending)

@@ -1,7 +1,11 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(Vulkan)
+if(NOT "@USVK_NO_LOADER@")
+    find_dependency(Vulkan)
+elseif(NOT TARGET Vulkan::Headers)
+    find_package(Vulkan QUIET)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/UniversalScalers_Vulkan-targets.cmake")
 

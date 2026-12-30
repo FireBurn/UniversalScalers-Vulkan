@@ -4,6 +4,7 @@
  */
 
 #include "internal/usvk_native.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_stages.h"
 #include "internal/usvk_backend_common.h"
 
@@ -190,7 +191,7 @@ VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipe
 void PipelineUpgrades::add(VkDevice device, VkPipeline *slot, const void *code, size_t size, VkPipelineLayout layout,
     std::vector<uint32_t> constants)
 {
-    pending.push_back({slot, std::async(std::launch::async, createPipeline, device, code, size, layout, false, constants)});
+    pending.push_back({slot, usvk::async(createPipeline, device, code, size, layout, false, constants)});
 }
 
 void PipelineUpgrades::apply(VkDevice device, uint32_t slots)

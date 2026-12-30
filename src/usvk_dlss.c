@@ -4,6 +4,7 @@
  */
 
 #include "internal/usvk_dlss.h"
+#include "internal/usvk_vk.h"
 #include "shaders/d4r_swin_reconstruct_spv.h"
 #include "shaders/d4r_input_preprocess_spv.h"
 #include "shaders/d4r_swin_encoder_spv.h"

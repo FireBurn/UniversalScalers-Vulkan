@@ -9,6 +9,7 @@
  */
 
 #include "internal/usvk_fsr3_bridge.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_fsr3_bundle.h"
 #include "internal/usvk_fsr3_descriptor.h"
 #include "internal/usvk_fsr3_pipeline.h"

@@ -5,6 +5,7 @@
  */
 
 #include "internal/usvk_sgsr2.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_backend_common.h"
 #include "shaders/sgsr2_convert_spv.h"
 #include "shaders/sgsr2_upscale_spv.h"

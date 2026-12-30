@@ -46,7 +46,7 @@ int main(void)
         VkPhysicalDevice *gpus = (VkPhysicalDevice *)calloc(count, sizeof(*gpus));
         if (gpus && vkEnumeratePhysicalDevices(instance, &count, gpus) == VK_SUCCESS) {
             UsVkGpuCapabilities caps;
-            if (usvkQueryDeviceCapabilities(gpus[0], &caps)) {
+            if (usvkQueryDeviceCapabilitiesVia(vkGetInstanceProcAddr, instance, gpus[0], &caps)) {
                 printf("GPU: %s\n", caps.deviceName);
                 int i;
                 for (uint32_t row = 0; (i = usvkScalerGetMenuScaler(row)) >= 0; ++row) {

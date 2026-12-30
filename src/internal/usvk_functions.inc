@@ -148,4 +148,7 @@ USVK_VOID(usvkDescribeScaler, (const UsVkGpuCapabilities *caps, const UsVkInstal
 USVK_VOID(usvkDescribeUnavailable, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, const UsVkSettings *settings, char *outText, uint32_t textSize), (caps, assets, settings, outText, textSize))
 USVK_FUNCTION(bool, usvkSelectFrameGen, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, const UsVkSettings *settings, UsVkFrameGenBackend *outBackend, const char **outMissingReason), (caps, assets, settings, outBackend, outMissingReason))
 USVK_FUNCTION(const char *, usvkFrameGenGetBackendName, (UsVkFrameGenBackend backend), (backend))
+USVK_FUNCTION(bool, usvkQueryDeviceCapabilitiesVia, (PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice physicalDevice, UsVkGpuCapabilities *outCaps), (getInstanceProcAddr, instance, physicalDevice, outCaps))
+USVK_FUNCTION(bool, usvkQueryRequiredDeviceFeaturesVia, (PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice physicalDevice, UsVkRequiredDeviceFeatures *outFeatures), (getInstanceProcAddr, instance, physicalDevice, outFeatures))
+USVK_FUNCTION(UsVkResult, usvkNrQueryCapabilitiesVia, (PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice physicalDevice, UsVkNrCapabilities *outCapabilities), (getInstanceProcAddr, instance, physicalDevice, outCapabilities))
 #endif

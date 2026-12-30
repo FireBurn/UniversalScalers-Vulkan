@@ -159,6 +159,7 @@ If you work on the library, read the comment on `USVK_ABI_VERSION` in [`usvk_cat
 | `USVK_BUILD_SETUP` | On | Builds `usvk-setup` |
 | `USVK_BUILD_DLSS_NR` | On | Builds DLSS 5. Its shaders take a few minutes |
 | `USVK_BUILD_SHARED` | On when built by itself | Builds the library that can replace a game's own |
+| `USVK_NO_LOADER` | Off | Needs only the Vulkan headers and refers to no Vulkan function. See [Bring your own Vulkan loader](INTEGRATION_GUIDE.md#8-bring-your-own-vulkan-loader). Turns `USVK_BUILD_SHARED` off |
 | `USVK_BUILD_TESTS`, `USVK_BUILD_PROBE` | On | Tests and `usvk_capability_probe` |
 | `USVK_BUILD_EXAMPLES`, `USVK_INSTALL` | Off | Examples and install rules |
 | `USVK_DLSS_NR_SHADER_OUTPUT_DIR` | `dlssnr_shaders` in the build folder | Where the DLSS 5 shaders go |

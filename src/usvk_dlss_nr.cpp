@@ -4,6 +4,7 @@
 // software MMA fallback (AMD RDNA2 RX 6800M, etc.), FP16 CoopMat, and FP8 CoopMat.
 
 #include "usvk_neural_render.h"
+#include "internal/usvk_vk.h"
 #include "usvk_capabilities.h"
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_replacement.hpp"
@@ -304,6 +305,7 @@ struct BridgePipeline {
 } // namespace
 
 struct UsVkNrContext {
+    UsVkFunctions functions = *usvkVk;
     VkDevice device{};
     VkQueue queue{};
     uint32_t queueFamily{};
@@ -325,6 +327,10 @@ struct UsVkNrContext {
 };
 
 extern "C" {
+
+extern "C" const UsVkFunctions *usvkNrGetFunctions(const UsVkNrContext *context) {
+    return context ? &context->functions : nullptr;
+}
 
 const char *usvkNrGetTierName(UsVkNrTier tier) {
     switch (tier) {

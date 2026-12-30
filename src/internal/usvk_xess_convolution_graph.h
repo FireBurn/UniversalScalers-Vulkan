@@ -6,6 +6,7 @@
 #ifndef FFX_VK_XESS_CONVOLUTION_GRAPH_H
 #define FFX_VK_XESS_CONVOLUTION_GRAPH_H
 #include <vulkan/vulkan.h>
+#include "usvk_vk.h"
 
 typedef struct FfxVkXeSSConvolutionPass {
     VkPipeline pipeline;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <vulkan/vulkan.h>
+#include "internal/usvk_vk.h"
 #include <set>
 #include <stdexcept>
 #include <string>

@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
+#define USVK_TEST_INTERNALS
+#include "usvk_test_loader.h"
 #include "internal/usvk_sgsr2.h"
 #include "internal/usvk_backend_common.h"
 
@@ -255,6 +257,7 @@ int main(void)
     sgsrCi.maxDisplaySize = (FfxVkPortableExtent2D){outW, outH};
 
     FfxVkSgsr2Context *ctx = NULL;
+    testUseVulkan(instance, dev);
     if (ffxVkSgsr2Create(&sgsrCi, &ctx) != FFX_VK_PORTABLE_OK || !ctx) {
         fprintf(stderr, "ffxVkSgsr2Create failed\n");
         return 1;

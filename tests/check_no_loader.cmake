@@ -1,0 +1,10 @@
+# With USVK_NO_LOADER, the library must not refer to any function of the Vulkan loader.
+execute_process(COMMAND "${NM}" -u "${LIBRARY}" OUTPUT_VARIABLE symbols RESULT_VARIABLE result ERROR_QUIET)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "${NM} could not read ${LIBRARY}")
+endif()
+string(REGEX MATCHALL "[ \t]_?vk[A-Z][A-Za-z0-9]*" found "${symbols}")
+if(found)
+    list(REMOVE_DUPLICATES found)
+    message(FATAL_ERROR "refers to the Vulkan loader:${found}")
+endif()

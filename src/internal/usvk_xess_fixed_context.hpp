@@ -2,6 +2,7 @@
 // Experimental recovered XeSS 2.0.2 cross-vendor graph, fixed quality profile.
 #pragma once
 #include "internal/usvk_xess_resources.hpp"
+#include "usvk_vk.h"
 #include "internal/usvk_xess_convolution_graph.h"
 #include "internal/usvk_xess_replay_constants.h"
 #include <algorithm>

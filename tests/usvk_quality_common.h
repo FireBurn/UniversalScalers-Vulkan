@@ -8,6 +8,7 @@
 #ifndef USVK_QUALITY_COMMON_H
 #define USVK_QUALITY_COMMON_H
 
+#include "usvk_test_loader.h"
 #include "usvk_capabilities.h"
 
 #include <algorithm>
@@ -280,7 +281,7 @@ bool openDevice(const std::string &deviceName)
     }
 
     UsVkRequiredDeviceFeatures required;
-    if (!usvkQueryRequiredDeviceFeatures(physicalDevice, &required))
+    if (!usvkQueryRequiredDeviceFeaturesVia(testInstanceProcAddr(), instance, physicalDevice, &required))
         return false;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.features = required.core10;
@@ -314,7 +315,7 @@ bool openDevice(const std::string &deviceName)
     check(vkCreateDevice(physicalDevice, &deviceInfo, nullptr, &device), "device");
     vkGetDeviceQueue(device, family, 0, &queue);
     UsVkGpuCapabilities hardware;
-    usvkQueryDeviceCapabilities(physicalDevice, &hardware);
+    usvkQueryDeviceCapabilitiesVia(testInstanceProcAddr(), instance, physicalDevice, &hardware);
     usvkIntersectEnabledCapabilities(&hardware, &deviceInfo, &capabilities);
     return true;
 }

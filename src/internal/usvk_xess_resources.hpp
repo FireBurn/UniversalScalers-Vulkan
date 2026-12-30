@@ -2,6 +2,7 @@
 // Experimental recovered-graph resource ownership on a borrowed Vulkan device.
 #pragma once
 #include "usvk_capabilities.h"
+#include "usvk_vk.h"
 #include <vulkan/vulkan.h>
 #include "internal/usvk_backend_common.h"
 #include <cstdint>

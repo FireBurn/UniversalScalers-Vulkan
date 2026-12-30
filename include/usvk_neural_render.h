@@ -41,7 +41,11 @@ typedef struct UsVkNrCreateInfo {
     const char *modelDir;
     const char *shaderDir;
     const UsVkAssetLoader *assetLoader;
-    uint32_t reserved[16];
+    /* Optional: the Vulkan to use, with `instance`. Without getInstanceProcAddr, the system loader has the functions of
+     * the instance; without either, all of them. A library built with USVK_NO_LOADER needs getInstanceProcAddr. */
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr;
+    PFN_vkGetDeviceProcAddr getDeviceProcAddr;
+    uint32_t reserved[12];
 } UsVkNrCreateInfo;
 
 typedef struct UsVkNrDispatchDesc {
@@ -87,6 +91,13 @@ typedef struct UsVkNrDispatchDesc {
 const char *usvkNrGetTierName(UsVkNrTier tier);
 
 UsVkResult usvkNrQueryCapabilities(
+    VkInstance instance,
+    VkPhysicalDevice physicalDevice,
+    UsVkNrCapabilities *outCapabilities);
+
+/* The same through the caller's own Vulkan, which a library built with USVK_NO_LOADER needs. */
+UsVkResult usvkNrQueryCapabilitiesVia(
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr,
     VkInstance instance,
     VkPhysicalDevice physicalDevice,
     UsVkNrCapabilities *outCapabilities);

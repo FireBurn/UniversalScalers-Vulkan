@@ -245,6 +245,7 @@ impl Upscaler {
             device: device.handle(),
             graphicsQueue: queue,
             queueFamilyIndex: queue_family,
+            getInstanceProcAddr: None,
             getDeviceProcAddr: Some(instance.fp_v1_0().get_device_proc_addr),
             scaler: config.scaler.to_raw(),
             quality: config.quality.to_raw(),

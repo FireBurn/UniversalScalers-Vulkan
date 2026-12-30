@@ -7,6 +7,7 @@
  */
 
 #include "internal/usvk_dlss45.h"
+#include "internal/usvk_vk.h"
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_stages.h"
 #include "internal/usvk_native.h"
@@ -386,7 +387,7 @@ UsVkResult createContext(
 
     const auto compile = [c](const void *code, size_t size, VkPipelineLayout layout, std::vector<uint32_t> constants,
         bool wave32 = false) {
-        return std::async(std::launch::async, createPipeline, c->device, code, size, layout, wave32, constants);
+        return usvk::async(createPipeline, c->device, code, size, layout, wave32, constants);
     };
     std::vector<std::pair<VkPipeline *, std::future<VkPipeline>>> pending;
     std::vector<std::pair<uint32_t, std::vector<uint32_t>>> upgrades;

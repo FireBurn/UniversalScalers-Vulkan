@@ -159,6 +159,9 @@ int main(int argc, char **argv)
     UsVkFrameGenCreateInfo create{};
     create.physicalDevice = physicalDevice;
     create.device = device;
+    create.instance = instance;
+    create.getInstanceProcAddr = testInstanceProcAddr();
+    create.getDeviceProcAddr = testDeviceProcAddr(instance);
     create.maxRenderWidth = rw;
     create.maxRenderHeight = rh;
     create.displayWidth = w;

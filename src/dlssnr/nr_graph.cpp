@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mochizuki0323 (https://gitlab.com/mochizuki0323/DLSSNR-AMD)
 #include <atomic>
+#include "internal/usvk_vk.h"
 // The network as a graph: one activation arena, one weight arena, one submit.
 //
 // Every other host in `src/` drives a single kernel against a captured gold.

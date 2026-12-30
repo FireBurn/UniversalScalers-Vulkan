@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 mochizuki0323 (https://gitlab.com/mochizuki0323/DLSSNR-AMD)
 #include "nr_path_u8.hpp"
+#include "internal/usvk_vk.h"
 #include "nr_runtime.hpp"
 #include "nr_d3d12_net_plan.hpp"
 #include "nr_gpu_completion.hpp"
 #include "nr_native_plan.hpp"
-#include "nr_runtime_dispatch.hpp"
 #include "nr_vram_tag.hpp"
 #define NR_NO_MAIN 1
 #include "nr_graph.cpp"
@@ -1487,7 +1487,6 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
 Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const ControlMaskConfig& mask_config,
                  const TemporalConfig& temporal_config)
     : impl_(std::make_unique<Impl>()) {
-    runtime_dispatch::Scope physical_scope(host.instance, host.physical_dispatch);
     if (!host.instance || !host.physical || !host.device || !host.queue || !config.width || !config.height)
         throw std::invalid_argument("NR requires complete host device and source extent");
     if (config.accumulation != "fp32" && config.accumulation != "round-fp16")
@@ -2454,7 +2453,6 @@ uint64_t Runtime::image_heap_wanted() const {
 }
 
 std::shared_ptr<ImageHeapRef> allocate_image_heap(const HostDevice& host, uint64_t region) {
-    runtime_dispatch::Scope physical_scope(host.instance, host.physical_dispatch);
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};   // the memory type our images take
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R32G32B32A32_SFLOAT; ii.extent = {8, 8, 1};
     ii.mipLevels = ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.tiling = VK_IMAGE_TILING_OPTIMAL;
