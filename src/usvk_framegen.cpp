@@ -492,6 +492,16 @@ usvkFrameGenGetMemoryUsage(
     return USVK_OK;
 }
 
+/* AMD numbers these differently, and has none for a plain gamma. */
+static FfxApiBackbufferTransferFunction to_ffx_transfer(UsVkFrameGenTransferFunction transfer)
+{
+    switch (transfer) {
+    case USVK_FRAMEGEN_TRANSFER_PQ: return FFX_API_BACKBUFFER_TRANSFER_FUNCTION_PQ;
+    case USVK_FRAMEGEN_TRANSFER_SCRGB: return FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SCRGB;
+    default: return FFX_API_BACKBUFFER_TRANSFER_FUNCTION_SRGB;
+    }
+}
+
 extern "C" UsVkResult
 usvkFrameGenPrepare(
     UsVkFrameGenContext* context,
@@ -576,7 +586,7 @@ usvkFrameGenPrepare(
     flow.opticalFlowVector = context->opticalFlowVector.resource;
     flow.opticalFlowSCD = context->opticalFlowScd.resource;
     flow.reset = info->reset;
-    flow.backbufferTransferFunction = static_cast<int>(info->transferFunction);
+    flow.backbufferTransferFunction = to_ffx_transfer(info->transferFunction);
     flow.minMaxLuminance = {info->minLuminance, info->maxLuminance};
     FfxErrorCode result = ffxOpticalflowContextDispatch(&context->opticalFlow, &flow);
     FfxFrameInterpolationPrepareDescription prepare{};
@@ -708,7 +718,7 @@ usvkFrameGenDispatch(
     dispatch.cameraFar = info->cameraFar;
     dispatch.cameraFovAngleVertical = info->cameraVerticalFovRadians;
     dispatch.viewSpaceToMetersFactor = info->viewSpaceToMeters;
-    dispatch.backBufferTransferFunction = static_cast<FfxApiBackbufferTransferFunction>(info->transferFunction);
+    dispatch.backBufferTransferFunction = to_ffx_transfer(info->transferFunction);
     dispatch.minMaxLuminance[0] = info->minLuminance;
     dispatch.minMaxLuminance[1] = info->maxLuminance;
     dispatch.frameID = info->frameIndex;
