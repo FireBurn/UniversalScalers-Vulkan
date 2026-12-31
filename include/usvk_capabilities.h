@@ -37,7 +37,7 @@ typedef struct UsVkGpuCapabilities {
     uint32_t dlssNrWaveLanes;
     uint32_t maxComputeSharedMemorySize;
     /* The driver's shader compiler runs out of registers, and then memory, on the largest shaders
-     * (Intel, unless on Mesa 26.3 or newer with an Xe2 GPU or later, and software drivers). Smaller, slower ones are used. */
+     * (Adreno, Intel unless on Mesa 26.3 or newer with an Xe2 GPU or later, and software drivers). Smaller, slower ones are used. */
     bool needsSmallShaders;
     /* Mesa for Intel Xe2 and later crashes on some shaders full of dot products while turning them into
      * matrix products, which it does only for shaders that may run 16 lanes wide. Ask for 32. */
@@ -78,6 +78,8 @@ typedef struct UsVkGpuCapabilities {
     bool supportsBufferInt64Atomics;
     bool supportsDlssFrameGen;
     bool supportsXessFrameGen;
+    /* Qualcomm's own driver, and not Mesa's Turnip, on an Adreno. */
+    bool usesQualcommDriver;
     uint32_t reserved[32];
 } UsVkGpuCapabilities;
 

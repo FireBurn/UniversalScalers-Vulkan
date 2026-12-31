@@ -87,7 +87,9 @@ static void recompute_derived_flags(UsVkGpuCapabilities *caps)
     caps->supportsDlssSwinCoopMat = caps->supportsFp16 && caps->supportsCooperativeMatrix;
     caps->supportsDlss4 = caps->supportsFp16 && caps->supportsInt16 && caps->supportsInt64 &&
         caps->supports16BitStorageBuffer && caps->supportsBufferDeviceAddress &&
-        caps->supportsVulkanMemoryModel && caps->supportsStorageImageWriteWithoutFormat;
+        caps->supportsVulkanMemoryModel && caps->supportsStorageImageWriteWithoutFormat &&
+        /* Without matrices a frame takes over a second, or the device is lost. Qualcomm's compiler needs minutes for the matrices. */
+        (caps->vendorId != USVK_VENDOR_QUALCOMM || (caps->supportsCooperativeMatrix && !caps->usesQualcommDriver));
     caps->supportsDlssFrameGen = caps->supportsFp16 && caps->supportsInt16 && caps->supportsInt64 &&
         caps->supports16BitStorageBuffer && caps->supportsBufferDeviceAddress &&
         caps->supportsScalarBlockLayout && caps->supportsBufferInt64Atomics &&
@@ -278,7 +280,8 @@ bool usvkQueryDeviceCapabilities(
             outCaps->minSubgroupSize = props13.minSubgroupSize;
             outCaps->maxSubgroupSize = props13.maxSubgroupSize;
             /* Mesa 26.3 brought a new compiler for GPUs whose narrowest subgroup is 16 lanes. */
-            outCaps->needsSmallShaders = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ||
+            outCaps->usesQualcommDriver = driver.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY;
+            outCaps->needsSmallShaders = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU || props.vendorID == USVK_VENDOR_QUALCOMM ||
                 (props.vendorID == USVK_VENDOR_INTEL && !(driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && props13.minSubgroupSize >= 16u &&
                   props.driverVersion >= VK_MAKE_VERSION(26, 3, 0)));
             outCaps->needsWideDotProducts = props.vendorID == USVK_VENDOR_INTEL &&
@@ -784,6 +787,12 @@ void usvkEvaluateXessVariants(
     }
 }
 
+static const char *dlss4_missing(const UsVkGpuCapabilities *caps)
+{
+    return caps->vendorId == USVK_VENDOR_QUALCOMM && (caps->usesQualcommDriver || !caps->supportsCooperativeMatrix)
+        ? "Needs the Turnip driver and FP16 matrices on an Adreno" : "Needs FP16, 16-bit storage, Int64 and buffer addresses";
+}
+
 bool usvkCheckDlssBackendSupport(
     const UsVkGpuCapabilities *caps,
     const UsVkInstalledAssets *assets,
@@ -801,7 +810,7 @@ bool usvkCheckDlssBackendSupport(
         break;
     case USVK_DLSS_BACKEND_DLSS4_K:
         if (caps && !caps->supportsDlss4)
-            reason = "Needs FP16, 16-bit storage, Int64 and buffer addresses";
+            reason = dlss4_missing(caps);
         else if (assets && !assets->hasDlssWeightsK)
             reason = "Missing dlss4_models/k (convert your nvngx_dlss.dll)";
         else
@@ -810,7 +819,7 @@ bool usvkCheckDlssBackendSupport(
     case USVK_DLSS_BACKEND_DLSS45_M:
     case USVK_DLSS_BACKEND_DLSS45_L:
         if (caps && !caps->supportsDlss4)
-            reason = "Needs FP16, 16-bit storage, Int64 and buffer addresses";
+            reason = dlss4_missing(caps);
         else if (assets && !(backend == USVK_DLSS_BACKEND_DLSS45_M ? assets->hasDlssWeightsM : assets->hasDlssWeightsL))
             reason = backend == USVK_DLSS_BACKEND_DLSS45_M
                 ? "Missing dlss4_models/m (convert your nvngx_dlss.dll)"

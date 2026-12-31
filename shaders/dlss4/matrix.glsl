@@ -16,6 +16,17 @@ const bool TALL = HEIGHT == 64u;
 
 layout(local_size_x = 64 * HALVES) in;
 
+// Adreno has 192 words of registers an invocation, too few for a layer's tokens and sums
+// together. With 64 rows the tokens stay in shared memory, and the loops over them stay
+// loops, as drivers move the loads of unrolled ones to the front.
+#if MATRIX_ROWS == 64
+#define INNER_LOOP [[dont_unroll]]
+#define HOLD(k) coopMatLoad(a[0], tokens, (k) * 8u, C2, ROWS);
+#else
+#define INNER_LOOP [[unroll]]
+#define HOLD(k)
+#endif
+
 void subgroupSync()
 {
     subgroupMemoryBarrierShared();

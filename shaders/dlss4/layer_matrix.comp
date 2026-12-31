@@ -55,8 +55,12 @@ const uint CHUNK_WORDS = CHANNELS * 16u + 16u + 32u * C2;
 const uint TAIL = MLP + 2u * C2 + CHANNELS / 8u * CHUNK_WORDS;
 
 shared f16vec2 tokens[TALL ? 64u * (DECODER ? WIDE * 32u : C2) : 64u * (DECODER && OTHER > CHANNELS ? OTHER : CHANNELS) / 2u]; // a row of channels per token
-shared f16vec2 slices[3u * 1024u]; // three sets of 64 rows of 32
-const uint KEYS = 1024u, VALUES = 2048u;
+// Sets of 64 rows of 32. With 64 rows the values are read back before the keys take
+// their place, which leaves room for the 2 KB Mesa's Adreno driver keeps for itself.
+shared f16vec2 slices[(TALL ? 2u : 3u) * 1024u];
+const uint KEYS = 1024u, VALUES = TALL ? 1024u : 2048u, SCORES = TALL ? 0u : KEYS;
+
+const uint HELD = TALL ? 1u : BLOCKS; // blocks of 16 channels of the tokens kept in registers
 
 // Constant offsets from a block's own address let the driver load whole rows.
 Weights at(uint word) { return Weights(uint64_t(arguments.weights) + uint64_t(word) * 4ul); }
@@ -126,21 +130,19 @@ void main()
             uint64_t(uint(mirrored(low.y, half2.y) * half2.x + mirrored(low.x, half2.x))) * (OTHER * 2u));
         Source skip = Source(uint64_t(arguments.skip) + uint64_t(index) * (CHANNELS * 2u));
         [[unroll]] for (uint n = share * (OTHER / 8u), i = 0u; i < OTHER / 8u; ++i)
-            tokens[lowRow * (OTHER / 2u) + n + i] = from.v[n + i];
+            slices[lowRow * (OTHER / 2u) + n + i] = from.v[n + i];
         subgroupSync();
-        OPERAND_B b[LOW_BLOCKS];
-        [[unroll]] for (uint k = 0u; k < LOW_BLOCKS; ++k)
-            coopMatLoad(b[k], tokens, k * 8u, OTHER / 2u, COLUMNS);
-        subgroupSync();
-        [[unroll]] for (uint part = 0u; part < 4u; ++part) {
+        INNER_LOOP for (uint part = 0u; part < 4u; ++part) {
             Weights w = at(part * (OTHER + 1u) * C2);
-            [[unroll]] for (uint m = 0u; m < WIDE; ++m) {
+            INNER_LOOP for (uint m = 0u; m < WIDE; ++m) {
                 SUM made = ZERO;
-                [[unroll]] for (uint k = 0u; k < LOW_BLOCKS; ++k) {
+                INNER_LOOP for (uint k = 0u; k < LOW_BLOCKS; ++k) {
                     // Rows past the last channel read what follows, and nothing reads them.
                     OPERAND_A a;
+                    OPERAND_B b;
                     coopMatLoad(a, w.v, k * 16u * C2 + m * 32u, C2, COLUMNS);
-                    made = coopMatMulAdd(a, b[k], made);
+                    coopMatLoad(b, slices, k * 8u, OTHER / 2u, COLUMNS);
+                    made = coopMatMulAdd(a, b, made);
                 }
                 coopMatStore(made, tokens, part * 16u * WIDE * 32u + m * 32u, WIDE * 32u, COLUMNS);
             }
@@ -198,35 +200,49 @@ void main()
     Weights mlp = at(MLP - C2);
     Weights norm = at(OUTER_WORDS);
     SUM y[BLOCKS];
-    OPERAND_A a[BLOCKS];
+    OPERAND_A a[HELD];
+    [[unroll]] for (uint n = 0u; n < PART; ++n)
+        tokens[mine + n] = x[n] + mlp.v[first + n];
+    subgroupSync();
+    [[unroll]] for (uint n = 0u; n < BLOCKS; ++n)
+        coopMatLoad(y[n], tokens, own + n * 8u, C2, ROWS);
+    subgroupSync();
     [[unroll]] for (uint n = 0u; n < PART; ++n)
         tokens[mine + n] = x[n] * (scale * norm.v[first + n]);
     subgroupSync();
-    [[unroll]] for (uint n = 0u; n < BLOCKS; ++n) {
-        coopMatLoad(a[n], tokens, own + n * 8u, C2, ROWS);
-        y[n] = ZERO;
-    }
+    [[unroll]] for (uint k = 0u; k < HELD; ++k)
+        coopMatLoad(a[k], tokens, own + k * 8u, C2, ROWS);
 
     [[dont_unroll]] for (uint head = 0u; head < HEADS; ++head) {
         Weights w = at(ATTENTION + head * HEAD_WORDS);
         Weights table = at(ATTENTION + head * HEAD_WORDS + CHANNELS * 48u);
         barrier();
-        [[unroll]] for (uint j = FIXED_ATTENTION ? 2u : 0u; j < 3u; ++j) {
-            [[unroll]] for (uint n = 0u; n < 2u; ++n) {
-                SUM projected = ZERO;
-                [[unroll]] for (uint k = 0u; k < BLOCKS; ++k) {
+        OPERAND_B values[8];
+        [[unroll]] for (uint i = 0u; i < (FIXED_ATTENTION ? 1u : 3u); ++i) {
+            const uint j = FIXED_ATTENTION || TALL ? (i + 2u) % 3u : i;
+            SUM projected[2];
+            projected[0] = projected[1] = ZERO;
+            INNER_LOOP for (uint k = 0u; k < BLOCKS; ++k) {
+                HOLD(k)
+                [[unroll]] for (uint n = 0u; n < 2u; ++n) {
                     OPERAND_B b;
                     coopMatLoad(b, w.v, (j * CHANNELS + k * 16u) * 16u + n * 8u, 16u, ROWS);
-                    projected = coopMatMulAdd(a[k], b, projected);
+                    projected[n] = coopMatMulAdd(a[TALL ? 0u : k], b, projected[n]);
                 }
-                coopMatStore(projected, slices, j * 1024u + slice + n * 8u, 16u, ROWS);
+            }
+            [[unroll]] for (uint n = 0u; n < 2u; ++n)
+                coopMatStore(projected[n], slices, (j == 2u ? VALUES : j * KEYS) + slice + n * 8u, 16u, ROWS);
+            if (TALL && j == 2u) {
+                subgroupSync();
+                [[unroll]] for (uint n = 0u; n < 8u; ++n)
+                    coopMatLoad(values[n], slices, VALUES + (n >> 1u) * 256u + (n & 1u) * 8u, 16u, ROWS);
+                subgroupSync();
             }
         }
         barrier();
 
         OPERAND_A shares[4];
-        OPERAND_B values[8];
-        [[unroll]] for (uint j = 0u; j < 8u; ++j)
+        [[unroll]] for (uint j = 0u; j < (TALL ? 0u : 8u); ++j)
             coopMatLoad(values[j], slices, VALUES + (j >> 1u) * 256u + (j & 1u) * 8u, 16u, ROWS);
         if (FIXED_ATTENTION) {
             [[unroll]] for (uint j = 0u; j < 4u; ++j)
@@ -246,7 +262,7 @@ void main()
             }
             // The scores, rows of 64, take the place of the keys and values.
             barrier();
-            const uint rows = KEYS + quarter * HEIGHT * 32u, line = rows + row * 32u + half_ * 16u;
+            const uint rows = SCORES + quarter * HEIGHT * 32u, line = rows + row * 32u + half_ * 16u;
             [[unroll]] for (uint j = 0u; j < 4u; ++j)
                 coopMatStore(scores[j], slices, rows + j * 8u, 32u, ROWS);
             subgroupSync();
@@ -288,27 +304,33 @@ void main()
         coopMatStore(y[n], tokens, own + n * 8u, C2, ROWS);
     subgroupSync();
     [[unroll]] for (uint n = 0u; n < PART; ++n) {
-        x[n] += tokens[mine + n] + mlp.v[first + n];
-        tokens[mine + n] = x[n] * mlp.v[C2 + first + n];
-        x[n] += mlp.v[2u * C2 + first + n];
+        x[n] = tokens[mine + n];
+        tokens[mine + n] = x[n] + mlp.v[2u * C2 + first + n];
     }
     subgroupSync();
-    [[unroll]] for (uint n = 0u; n < BLOCKS; ++n) {
-        coopMatLoad(a[n], tokens, own + n * 8u, C2, ROWS);
-        y[n] = ZERO;
-    }
+    [[unroll]] for (uint n = 0u; n < BLOCKS; ++n)
+        coopMatLoad(y[n], tokens, own + n * 8u, C2, ROWS);
+    subgroupSync();
+    [[unroll]] for (uint n = 0u; n < PART; ++n)
+        tokens[mine + n] = x[n] * mlp.v[C2 + first + n];
+    subgroupSync();
+    [[unroll]] for (uint k = 0u; k < HELD; ++k)
+        coopMatLoad(a[k], tokens, own + k * 8u, C2, ROWS);
     [[dont_unroll]] for (uint chunk = 0u; chunk < CHANNELS / 8u; ++chunk) {
         Weights w = at(MLP + 2u * C2 + chunk * CHUNK_WORDS);
         subgroupSync();
-        [[unroll]] for (uint n = 0u; n < 2u; ++n) {
-            SUM hidden = ZERO;
-            [[unroll]] for (uint k = 0u; k < BLOCKS; ++k) {
+        SUM hidden[2];
+        hidden[0] = hidden[1] = ZERO;
+        INNER_LOOP for (uint k = 0u; k < BLOCKS; ++k) {
+            HOLD(k)
+            [[unroll]] for (uint n = 0u; n < 2u; ++n) {
                 OPERAND_B b;
                 coopMatLoad(b, w.v, k * 256u + n * 8u, 16u, ROWS);
-                hidden = coopMatMulAdd(a[k], b, hidden);
+                hidden[n] = coopMatMulAdd(a[TALL ? 0u : k], b, hidden[n]);
             }
-            coopMatStore(hidden, slices, slice + n * 8u, 16u, ROWS);
         }
+        [[unroll]] for (uint n = 0u; n < 2u; ++n)
+            coopMatStore(hidden[n], slices, slice + n * 8u, 16u, ROWS);
         subgroupSync();
         [[unroll]] for (uint n = 0u; n < 16u / HALVES; ++n)
             slices[ownSlice + n] = activation(slices[ownSlice + n] + w.v[CHANNELS * 16u + half_ * 8u + n]);
@@ -328,7 +350,7 @@ void main()
         coopMatStore(y[n], tokens, own + n * 8u, C2, ROWS);
     subgroupSync();
     [[unroll]] for (uint n = 0u; n < PART; ++n)
-        x[n] += tokens[mine + n];
+        x[n] = tokens[mine + n];
 
     if (inside && KIND != KIND_LAST) {
         [[unroll]] for (uint n = 0u; n < PART; ++n) {
@@ -344,16 +366,17 @@ void main()
         [[unroll]] for (uint n = 0u; n < PART; ++n)
             tokens[mine + n] = x[n];
         subgroupSync();
-        [[unroll]] for (uint k = 0u; k < BLOCKS; ++k)
+        [[unroll]] for (uint k = 0u; k < HELD; ++k)
             coopMatLoad(a[k], tokens, own + k * 8u, C2, ROWS);
         Weights w = at(TAIL);
         const uint result = quarter * HEIGHT * 24u;
         [[unroll]] for (uint n = 0u; n < 3u; ++n) {
             SUM head = ZERO;
-            [[unroll]] for (uint k = 0u; k < BLOCKS; ++k) {
+            INNER_LOOP for (uint k = 0u; k < BLOCKS; ++k) {
+                HOLD(k)
                 OPERAND_B b;
                 coopMatLoad(b, w.v, k * 384u + n * 8u, 24u, ROWS);
-                head = coopMatMulAdd(a[k], b, head);
+                head = coopMatMulAdd(a[TALL ? 0u : k], b, head);
             }
             if (n == 0u)
                 barrier();
@@ -378,13 +401,13 @@ void main()
         SUM merged[OTHER_WIDE];
         [[unroll]] for (uint m = 0u; m < OTHER_WIDE; ++m)
             merged[m] = ZERO;
-        [[unroll]] for (uint k = 0u; k < 4u * BLOCKS; ++k) {
+        INNER_LOOP for (uint k = 0u; k < 4u * BLOCKS; ++k) {
             OPERAND_B b;
             coopMatLoad(b, tokens, k / BLOCKS * 16u * C2 + k % BLOCKS * 8u, C2, COLUMNS);
             [[unroll]] for (uint m = 0u; m < OTHER_WIDE; ++m) {
-                OPERAND_A a;
-                coopMatLoad(a, w.v, k * 8u * OTHER + m * 32u, OTHER / 2u, COLUMNS);
-                merged[m] = coopMatMulAdd(a, b, merged[m]);
+                OPERAND_A weights;
+                coopMatLoad(weights, w.v, k * 8u * OTHER + m * 32u, OTHER / 2u, COLUMNS);
+                merged[m] = coopMatMulAdd(weights, b, merged[m]);
             }
         }
         [[unroll]] for (uint m = 0u; m < OTHER_WIDE; ++m)

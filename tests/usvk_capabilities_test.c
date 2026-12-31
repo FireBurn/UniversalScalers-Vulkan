@@ -110,6 +110,22 @@ int main(void)
     assets.hasNrFullModel = true;
     CHECK(usvkCheckScalerSupport(&rdna4, &assets, USVK_SCALER_DLSS5, &dlss5Reason));
 
+    /* DLSS 4 on an Adreno needs its matrices, and a driver that compiles them in reasonable time. */
+    UsVkGpuCapabilities adreno = make_base_caps(true, true, true, false, true), phone;
+    adreno.vendorId = USVK_VENDOR_QUALCOMM;
+    adreno.supportsInt16 = adreno.supportsInt64 = adreno.supports16BitStorageBuffer = true;
+    adreno.supportsBufferDeviceAddress = adreno.supportsVulkanMemoryModel = adreno.supportsCooperativeMatrix = true;
+    usvkIntersectEnabledCapabilities(&adreno, NULL, &phone);
+    CHECK(phone.supportsDlss4);
+    adreno.usesQualcommDriver = true;
+    usvkIntersectEnabledCapabilities(&adreno, NULL, &phone);
+    const char *adrenoReason = "";
+    CHECK(!phone.supportsDlss4 && !usvkCheckDlssBackendSupport(&phone, NULL, USVK_DLSS_BACKEND_DLSS4_K, &adrenoReason));
+    CHECK(strstr(adrenoReason, "Turnip"));
+    adreno.usesQualcommDriver = adreno.supportsCooperativeMatrix = false;
+    usvkIntersectEnabledCapabilities(&adreno, NULL, &phone);
+    CHECK(!phone.supportsDlss4);
+
     /* DLSS 5 on a card like an RTX: 48 KB of shared memory, and matrices whose layout is not AMD's. */
     UsVkGpuCapabilities rtx = make_base_caps(true, true, true, true, true), derived;
     rtx.vendorId = USVK_VENDOR_NVIDIA;

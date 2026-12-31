@@ -227,7 +227,9 @@ UsVkResult createContext(
     std::string *reason)
 {
     if (!caps->supportsDlss4) {
-        *reason = "DLSS 4 needs FP16, 16-bit storage, Int64 and buffer addresses";
+        const char *why = "";
+        (void)usvkCheckDlssBackendSupport(caps, nullptr, USVK_DLSS_BACKEND_DLSS4_K, &why);
+        *reason = why;
         return USVK_ERROR_INCOMPATIBLE_DEVICE;
     }
     if (info->maxOutputExtent.width < 256u || info->maxOutputExtent.height < 256u ||

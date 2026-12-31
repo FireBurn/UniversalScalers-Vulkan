@@ -1977,6 +1977,7 @@ pub struct UsVkGpuCapabilities {
     pub supportsBufferInt64Atomics: bool,
     pub supportsDlssFrameGen: bool,
     pub supportsXessFrameGen: bool,
+    pub usesQualcommDriver: bool,
     pub reserved: [u32; 32usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
@@ -2105,6 +2106,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssFrameGen) - 359usize];
     ["Offset of field: UsVkGpuCapabilities::supportsXessFrameGen"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, supportsXessFrameGen) - 360usize];
+    ["Offset of field: UsVkGpuCapabilities::usesQualcommDriver"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, usesQualcommDriver) - 361usize];
     ["Offset of field: UsVkGpuCapabilities::reserved"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, reserved) - 364usize];
 };
