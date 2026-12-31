@@ -17,6 +17,9 @@ jobs:
         run: cmake --build build --parallel "$(nproc)"
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      # The results are checked against known ones, and compilers and systems must not change them.
+      - name: Download and convert
+        run: build/usvk-setup --data converted fetch xess xefg dlss dlssg
       - name: Install
         run: cmake --install build
       - name: Test Installed Package
@@ -46,6 +49,9 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      # The results are checked against known ones, and compilers and systems must not change them.
+      - name: Download and convert
+        run: build/usvk-setup --data converted fetch xess xefg dlss dlssg
 
   no-loader:
     runs-on: ubuntu-24.04

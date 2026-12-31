@@ -210,7 +210,10 @@ spv::Id SPIRVModule::Impl::get_type_for_builtin(spv::BuiltIn builtin, bool &requ
 	{
 	case spv::BuiltInSampleMask:
 		requires_flat = true;
-		return builder.makeArrayType(builder.makeUintType(32), builder.makeUintConstant(1), 0);
+	{
+		spv::Id element_type_id = builder.makeUintType(32);
+		return builder.makeArrayType(element_type_id, builder.makeUintConstant(1), 0);
+	}
 
 	case spv::BuiltInTessCoord:
 		return builder.makeVectorType(builder.makeFloatType(32), 3);
@@ -279,13 +282,22 @@ spv::Id SPIRVModule::Impl::get_type_for_builtin(spv::BuiltIn builtin, bool &requ
 		return builder.makeUintType(32);
 
 	case spv::BuiltInHitTriangleVertexPositionsKHR:
-		return builder.makeArrayType(builder.makeVectorType(builder.makeFloatType(32), 3), builder.makeUintConstant(3), 0);
+	{
+		spv::Id element_type_id = builder.makeVectorType(builder.makeFloatType(32), 3);
+		return builder.makeArrayType(element_type_id, builder.makeUintConstant(3), 0);
+	}
 
 	case spv::BuiltInHitLSSPositionsNV:
-		return builder.makeArrayType(builder.makeVectorType(builder.makeFloatType(32), 3), builder.makeUintConstant(2), 0);
+	{
+		spv::Id element_type_id = builder.makeVectorType(builder.makeFloatType(32), 3);
+		return builder.makeArrayType(element_type_id, builder.makeUintConstant(2), 0);
+	}
 
 	case spv::BuiltInHitLSSRadiiNV:
-		return builder.makeArrayType(builder.makeFloatType(32), builder.makeUintConstant(2), 0);
+	{
+		spv::Id element_type_id = builder.makeFloatType(32);
+		return builder.makeArrayType(element_type_id, builder.makeUintConstant(2), 0);
+	}
 
 	case spv::BuiltInHitIsLSSNV:
 	case spv::BuiltInHitIsSphereNV:
@@ -432,8 +444,9 @@ void SPIRVModule::Impl::build_demote_call_cond(spv::Id cond)
 	if (!demote_function_cond)
 	{
 		spv::Block *entry = nullptr;
+		spv::Id void_type_id = builder.makeVoidType();
 		demote_function_cond =
-			builder.makeFunctionEntry(spv::NoPrecision, builder.makeVoidType(), "demote_cond",
+			builder.makeFunctionEntry(spv::NoPrecision, void_type_id, "demote_cond",
 		                              { builder.makeBoolType() }, {}, &entry);
 
 		auto *true_block = demote_function_cond->newBlock(builder.getUniqueId());
@@ -862,8 +875,9 @@ spv::Id SPIRVModule::Impl::build_wave_read_first_lane_masked(SPIRVModule &module
 	ballot->addIdOperand(builder.makeUintConstant(spv::ScopeSubgroup));
 	ballot->addIdOperand(not_inst->getResultId());
 
+	spv::Id lsb_id = builder.getUniqueId();
 	auto lsb = std::make_unique<spv::Instruction>(
-		builder.getUniqueId(), builder.makeUintType(32), spv::OpGroupNonUniformBallotFindLSB);
+		lsb_id, builder.makeUintType(32), spv::OpGroupNonUniformBallotFindLSB);
 	lsb->addIdOperand(builder.makeUintConstant(spv::ScopeSubgroup));
 	lsb->addIdOperand(ballot->getResultId());
 
@@ -1031,7 +1045,8 @@ spv::Id SPIRVModule::Impl::build_wave_match(SPIRVModule &module, spv::Id type_id
 	std::unique_ptr<spv::Instruction> compare_reduce;
 	if (num_components > 1)
 	{
-		compare_reduce = std::make_unique<spv::Instruction>(builder.getUniqueId(), builder.makeBoolType(), spv::OpAll);
+		spv::Id compare_reduce_id = builder.getUniqueId();
+		compare_reduce = std::make_unique<spv::Instruction>(compare_reduce_id, builder.makeBoolType(), spv::OpAll);
 		compare_reduce->addIdOperand(compare_id);
 		compare_id = compare_reduce->getResultId();
 	}
@@ -1359,8 +1374,9 @@ spv::Id SPIRVModule::Impl::build_node_coalesce_payload_offset(
 	{
 		auto bitcast = std::make_unique<spv::Instruction>(
 		    builder.getUniqueId(), u32_array_ptr_type_id, spv::OpBitcast);
+		spv::Id chain_id = builder.getUniqueId();
 		auto chain = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(), builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
+		    chain_id, builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 		    spv::OpInBoundsAccessChain);
 		auto load = std::make_unique<spv::Instruction>(
 			builder.getUniqueId(), uint_type, spv::OpLoad);
@@ -1516,14 +1532,16 @@ spv::Id SPIRVModule::Impl::build_increment_node_count(SPIRVModule &, bool per_th
 	builder.addMemberDecoration(struct_type_id, 1, spv::DecorationOffset, 4);
 	builder.addMemberDecoration(struct_type_id, 2, spv::DecorationOffset, 8);
 
+	spv::Id cast_op_id = builder.getUniqueId();
 	auto cast_op = std::make_unique<spv::Instruction>(
-	    builder.getUniqueId(),
+	    cast_op_id,
 	    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, struct_type_id),
 	    spv::OpBitcast);
 	cast_op->addIdOperand(func->getParamId(0));
 
+	spv::Id chain_index_op_id = builder.getUniqueId();
 	auto chain_index_op = std::make_unique<spv::Instruction>(
-	    builder.getUniqueId(),
+	    chain_index_op_id,
 	    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 	    spv::OpInBoundsAccessChain);
 	chain_index_op->addIdOperand(cast_op->getResultId());
@@ -1697,21 +1715,24 @@ spv::Id SPIRVModule::Impl::build_allocate_node_records(SPIRVModule &, bool per_t
 		builder.addMemberDecoration(struct_type_id, 1, spv::DecorationOffset, 4);
 		builder.addMemberDecoration(struct_type_id, 2, spv::DecorationOffset, 8);
 
+		spv::Id cast_op_id = builder.getUniqueId();
 		auto cast_op = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(),
+		    cast_op_id,
 		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, struct_type_id),
 		    spv::OpBitcast);
 		cast_op->addIdOperand(func->getParamId(0));
 
+		spv::Id chain_payload_total_op_id = builder.getUniqueId();
 		auto chain_payload_total_op = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(),
+		    chain_payload_total_op_id,
 		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 		    spv::OpInBoundsAccessChain);
 		chain_payload_total_op->addIdOperand(cast_op->getResultId());
 		chain_payload_total_op->addIdOperand(builder.makeUintConstant(0));
 
+		spv::Id chain_fused_total_op_id = builder.getUniqueId();
 		auto chain_fused_total_op = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(),
+		    chain_fused_total_op_id,
 		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 		    spv::OpInBoundsAccessChain);
 		chain_fused_total_op->addIdOperand(cast_op->getResultId());
@@ -1725,8 +1746,9 @@ spv::Id SPIRVModule::Impl::build_allocate_node_records(SPIRVModule &, bool per_t
 
 		spv::Id node_index = func->getParamId(1);
 
+		spv::Id chain_node_total_op_id = builder.getUniqueId();
 		auto chain_node_total_op = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(),
+		    chain_node_total_op_id,
 		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 		    spv::OpInBoundsAccessChain);
 		chain_node_total_op->addIdOperand(cast_op->getResultId());
@@ -1768,8 +1790,9 @@ spv::Id SPIRVModule::Impl::build_allocate_node_records(SPIRVModule &, bool per_t
 		payload_add_atomic_op_plus_1->addIdOperand(payload_add_atomic_op->getResultId());
 		payload_add_atomic_op_plus_1->addIdOperand(builder.makeUintConstant(1));
 
+		spv::Id chain_payload_op_id = builder.getUniqueId();
 		auto chain_payload_op = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(),
+		    chain_payload_op_id,
 		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 		    spv::OpInBoundsAccessChain);
 		chain_payload_op->addIdOperand(cast_op->getResultId());
@@ -1782,8 +1805,9 @@ spv::Id SPIRVModule::Impl::build_allocate_node_records(SPIRVModule &, bool per_t
 		store_payload_inst->addImmediateOperand(spv::MemoryAccessAlignedMask);
 		store_payload_inst->addImmediateOperand(8);
 
+		spv::Id chain_payload_op_plus_1_id = builder.getUniqueId();
 		auto chain_payload_op_plus_1 = std::make_unique<spv::Instruction>(
-		    builder.getUniqueId(),
+		    chain_payload_op_plus_1_id,
 		    builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 		    spv::OpInBoundsAccessChain);
 		chain_payload_op_plus_1->addIdOperand(cast_op->getResultId());
@@ -1943,8 +1967,9 @@ spv::Id SPIRVModule::Impl::build_finish_cross_group_sharing(SPIRVModule &module)
 
 	builder.setBuildPoint(body_block);
 	{
+		spv::Id cast_op_id = builder.getUniqueId();
 		auto cast_op = std::make_unique<spv::Instruction>(
-			builder.getUniqueId(),
+			cast_op_id,
 			builder.makePointer(spv::StorageClassPhysicalStorageBuffer, uint_type),
 			spv::OpBitcast);
 		cast_op->addIdOperand(func->getParamId(0));
@@ -2087,7 +2112,8 @@ spv::Id SPIRVModule::Impl::build_robust_physical_cbv_load(SPIRVModule &module, s
 	auto *merge_block = func->newBlock(builder.getUniqueId());
 
 	builder.setBuildPoint(entry);
-	auto compare = std::make_unique<spv::Instruction>(builder.getUniqueId(), builder.makeBoolType(), spv::OpULessThan);
+	spv::Id compare_result_id = builder.getUniqueId();
+	auto compare = std::make_unique<spv::Instruction>(compare_result_id, builder.makeBoolType(), spv::OpULessThan);
 	compare->addIdOperand(index_id);
 	compare->addIdOperand(builder.makeUintConstant(64 * 1024 / alignment));
 	spv::Id compare_id = compare->getResultId();
@@ -2100,8 +2126,9 @@ spv::Id SPIRVModule::Impl::build_robust_physical_cbv_load(SPIRVModule &module, s
 		builder.setBuildPoint(body_block);
 		auto bitcast_op = std::make_unique<spv::Instruction>(
 				builder.getUniqueId(), ptr_type_id, spv::OpBitcast);
+		spv::Id chain_op_id = builder.getUniqueId();
 		auto chain_op = std::make_unique<spv::Instruction>(
-				builder.getUniqueId(),
+				chain_op_id,
 				builder.makePointer(spv::StorageClassPhysicalStorageBuffer, type_id),
 				spv::OpInBoundsAccessChain);
 		auto load_op = std::make_unique<spv::Instruction>(
@@ -3515,8 +3542,9 @@ void SPIRVModule::Impl::add_instrumented_instruction(spv::Op op, spv::Block *bb,
 	if (!instruction_instrumentation.should_report_instrumentation_id &&
 		(op != spv::OpAssumeTrueKHR || !instruction_instrumentation.info.shader_abort))
 	{
+		spv::Id bool_type_id = builder.makeBoolType();
 		instruction_instrumentation.should_report_instrumentation_id = create_variable_with_initializer(
-			spv::StorageClassPrivate, builder.makeBoolType(),
+			spv::StorageClassPrivate, bool_type_id,
 			builder.makeBoolConstant(true), "ShouldReportInstrumentation");
 
 		spv::Id u32_type = builder.makeUintType(32);
@@ -3566,7 +3594,8 @@ void SPIRVModule::Impl::add_instrumented_instruction(spv::Op op, spv::Block *bb,
 	if (!call_id || !*call_id)
 		return;
 
-	auto call = std::make_unique<spv::Instruction>(builder.getUniqueId(), builder.makeVoidType(), spv::OpFunctionCall);
+	spv::Id call_result_id = builder.getUniqueId();
+	auto call = std::make_unique<spv::Instruction>(call_result_id, builder.makeVoidType(), spv::OpFunctionCall);
 	call->addIdOperand(*call_id);
 	call->addIdOperand(id);
 	call->addIdOperand(builder.makeUintConstant(++instruction_instrumentation.instruction_count));

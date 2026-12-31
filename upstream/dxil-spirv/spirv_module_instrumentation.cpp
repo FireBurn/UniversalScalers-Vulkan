@@ -1021,8 +1021,9 @@ spv::Id build_nan_inf_instrument_call_function(
 		spv::Id value_id = func->getParamId(0);
 		if (builder.getScalarTypeWidth(type_id) != 32)
 		{
+			spv::Id conv_id = builder.getUniqueId();
 			auto conv = std::make_unique<spv::Instruction>(
-			    builder.getUniqueId(), builder.makeFloatType(32), spv::OpFConvert);
+			    conv_id, builder.makeFloatType(32), spv::OpFConvert);
 			conv->addIdOperand(value_id);
 			value_id = conv->getResultId();
 			first_nan_inf_path->addInstruction(std::move(conv));

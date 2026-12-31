@@ -650,10 +650,12 @@ static spv::Id emit_fp8_to_fp16_coopmat(Converter::Impl &impl, spv::Id v, spv::C
 {
 	auto &builder = impl.builder();
 	spv::Id rows_cols = builder.makeUintConstant(16);
+	spv::Id u8_scalar_type = builder.makeUintType(8);
 	spv::Id u8_type = builder.makeCooperativeMatrixType(
-		builder.makeUintType(8), rows_cols, rows_cols, builder.makeUintConstant(use));
+		u8_scalar_type, rows_cols, rows_cols, builder.makeUintConstant(use));
+	spv::Id f16_scalar_type = builder.makeFloatType(16);
 	spv::Id f16_type = builder.makeCooperativeMatrixType(
-		builder.makeFloatType(16), rows_cols, rows_cols, builder.makeUintConstant(use));
+		f16_scalar_type, rows_cols, rows_cols, builder.makeUintConstant(use));
 
 	spv::Id aux_types[2] = { u8_type, f16_type };
 	spv::Id call_id = impl.spirv_module.get_helper_call_id(HelperCall::CoopMatFP8toFP16, aux_types, 2);
@@ -677,10 +679,12 @@ static spv::Id emit_fp16_to_fp8_coopmat(Converter::Impl &impl, spv::Id v, spv::C
 {
 	auto &builder = impl.builder();
 	spv::Id rows_cols = builder.makeUintConstant(16);
+	spv::Id u8_scalar_type = builder.makeUintType(8);
 	spv::Id u8_type = builder.makeCooperativeMatrixType(
-	    builder.makeUintType(8), rows_cols, rows_cols, builder.makeUintConstant(use));
+	    u8_scalar_type, rows_cols, rows_cols, builder.makeUintConstant(use));
+	spv::Id f16_scalar_type = builder.makeFloatType(16);
 	spv::Id f16_type = builder.makeCooperativeMatrixType(
-	    builder.makeFloatType(16), rows_cols, rows_cols, builder.makeUintConstant(use));
+	    f16_scalar_type, rows_cols, rows_cols, builder.makeUintConstant(use));
 
 	spv::Id aux_types[2] = { u8_type, f16_type };
 	spv::Id call_id = impl.spirv_module.get_helper_call_id(HelperCall::CoopMatFP16toFP8, aux_types, 2);

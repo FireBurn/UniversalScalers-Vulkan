@@ -31,7 +31,7 @@
 - SGSR 2 follows `SnapdragonGameStudios/snapdragon-gsr` commit `d926f07` (2-pass compute), with two changes noted in `shaders/sgsr2/sgsr2_upscale.comp`: the overshoot margin shrinks where few samples land, and the kernel width has an upper limit.
 
 ## Shader converter (`upstream/dxil-spirv`, `src/setup/dxil.cpp`)
-- The library part of `HansKristian-Work/dxil-spirv` commit `7ce4a2d2aa`, with `doitsujin/dxbc-spirv` `ffb2ce3d07`, unmodified. MIT and BSD; see `LICENSES.txt` there, which has to go with the game.
+- The library part of `HansKristian-Work/dxil-spirv` commit `7ce4a2d2aa`, with `doitsujin/dxbc-spirv` `ffb2ce3d07`. One change: calls whose arguments create several ids create them in separate statements, as GCC and Clang evaluate arguments in different orders and the shaders must be the same from both. MIT and BSD; see `LICENSES.txt` there, which has to go with the game.
 - `CMakeLists.txt` and `usvk_dxil_names.h` there are ours. The latter renames its functions, as a game may hold another copy.
 
 ## Zstandard (`upstream/zstd-1.6.0`)

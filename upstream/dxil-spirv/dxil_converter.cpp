@@ -1174,7 +1174,8 @@ void Converter::Impl::emit_non_semantic_signal_quirk(ShaderQuirk quirk)
 	auto &b = spirv_module.get_builder();
 	b.addExtension("SPV_KHR_non_semantic_info");
 	spv::Id ext = b.import("NonSemantic.dxil-spirv.quirks");
-	auto inst = std::make_unique<spv::Instruction>(b.getUniqueId(), b.makeVoidType(), spv::OpExtInst);
+	spv::Id inst_id = b.getUniqueId();
+	auto inst = std::make_unique<spv::Instruction>(inst_id, b.makeVoidType(), spv::OpExtInst);
 	inst->addIdOperand(ext);
 	inst->addImmediateOperand(int(quirk));
 	b.addExternal(std::move(inst));
@@ -1185,7 +1186,8 @@ void Converter::Impl::emit_non_semantic_all_resources_bound()
 	auto &b = spirv_module.get_builder();
 	b.addExtension("SPV_KHR_non_semantic_info");
 	spv::Id ext = b.import("NonSemantic.dxil-spirv.all_resources_bound");
-	auto inst = std::make_unique<spv::Instruction>(b.getUniqueId(), b.makeVoidType(), spv::OpExtInst);
+	spv::Id inst_id = b.getUniqueId();
+	auto inst = std::make_unique<spv::Instruction>(inst_id, b.makeVoidType(), spv::OpExtInst);
 	inst->addIdOperand(ext);
 	inst->addImmediateOperand(1);
 	b.addExternal(std::move(inst));
@@ -1203,8 +1205,9 @@ void Converter::Impl::emit_non_semantic_debug_info(const NonSemanticDebugInfo &i
 	for (size_t i = 0; i < info.size; i += 64 * 1024)
 	{
 		size_t to_dump = std::min<size_t>(info.size - i, 64 * 1024);
+		spv::Id inst_id = b.getUniqueId();
 		auto inst = std::make_unique<spv::Instruction>(
-		    b.getUniqueId(), b.makeVoidType(), spv::OpExtInst);
+		    inst_id, b.makeVoidType(), spv::OpExtInst);
 		inst->addIdOperand(ext);
 		inst->addImmediateOperand(1);
 		inst->addIdOperand(b.addString(info.tag));
@@ -1264,7 +1267,8 @@ void Converter::Impl::emit_root_parameter_index_from_push_index(const char *tag,
 	auto &b = spirv_module.get_builder();
 	b.addExtension("SPV_KHR_non_semantic_info");
 	spv::Id ext = b.import("NonSemantic.dxil-spirv.signature");
-	auto inst = std::make_unique<spv::Instruction>(b.getUniqueId(), b.makeVoidType(), spv::OpExtInst);
+	spv::Id inst_id = b.getUniqueId();
+	auto inst = std::make_unique<spv::Instruction>(inst_id, b.makeVoidType(), spv::OpExtInst);
 	inst->addIdOperand(ext);
 	inst->addImmediateOperand(0);
 	inst->addIdOperand(b.addString(tag));
@@ -4881,8 +4885,8 @@ bool Converter::Impl::emit_patch_variables()
 
 	if (num_broken_user_rows)
 	{
-		spv::Id type_id = builder.makeArrayType(builder.makeVectorType(builder.makeUintType(32), 4),
-		                                        builder.makeUintConstant(num_broken_user_rows), 0);
+		spv::Id row_type_id = builder.makeVectorType(builder.makeUintType(32), 4);
+		spv::Id type_id = builder.makeArrayType(row_type_id, builder.makeUintConstant(num_broken_user_rows), 0);
 		execution_mode_meta.patch_lowering_array_var_id =
 			create_variable_with_initializer(spv::StorageClassPrivate, type_id,
 			                                 builder.makeNullConstant(type_id),
@@ -4902,9 +4906,9 @@ bool Converter::Impl::emit_other_variables()
 
 		if (index_dim)
 		{
+			spv::Id index_type_id = get_type_id(DXIL::ComponentType::U32, 1, index_dim);
 			spv::Id type_id = builder.makeArrayType(
-				get_type_id(DXIL::ComponentType::U32, 1, index_dim),
-				builder.makeUintConstant(execution_mode_meta.stage_output_num_primitive, false), 0);
+				index_type_id, builder.makeUintConstant(execution_mode_meta.stage_output_num_primitive, false), 0);
 			primitive_index_array_id = create_variable(spv::StorageClassOutput, type_id, "indices");
 
 			spv::BuiltIn builtin_id =
@@ -9488,7 +9492,8 @@ Operation *Converter::Impl::allocate(spv::Op op, const llvm::Value *value)
 {
 	// Constant expressions cannot have an associated opcode ID to them.
 	assert(!llvm::isa<llvm::ConstantExpr>(value));
-	return spirv_module.allocate_op(op, get_id_for_value(value), get_type_id(value->getType()));
+	spv::Id id = get_id_for_value(value);
+	return spirv_module.allocate_op(op, id, get_type_id(value->getType()));
 }
 
 Operation *Converter::Impl::allocate(spv::Op op, const llvm::Value *value, spv::Id type_id)

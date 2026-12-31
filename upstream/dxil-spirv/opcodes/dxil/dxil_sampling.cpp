@@ -925,7 +925,10 @@ bool emit_texture_load_instruction(Converter::Impl &impl, const llvm::CallInst *
 
 	spv::Id coord_id;
 	if (num_coords == 0) // SubpassInput
-		coord_id = impl.build_splat_constant_vector(builder.makeUintType(32), builder.makeUintConstant(0), 2);
+	{
+		spv::Id u32_type = builder.makeUintType(32);
+		coord_id = impl.build_splat_constant_vector(u32_type, builder.makeUintConstant(0), 2);
+	}
 	else
 		coord_id = impl.build_vector(builder.makeUintType(32), coord, num_coords_full);
 

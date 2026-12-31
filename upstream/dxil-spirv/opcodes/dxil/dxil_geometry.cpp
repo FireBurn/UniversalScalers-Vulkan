@@ -420,8 +420,9 @@ bool emit_view_masking(Converter::Impl &impl)
 		spv::Id pos_id = impl.spirv_module.get_builtin_shader_output(spv::BuiltInPosition);
 		auto *write_degen = impl.allocate(spv::OpStore);
 		write_degen->add_id(pos_id);
+		spv::Id f32_type = builder.makeFloatType(32);
 		write_degen->add_id(impl.build_splat_constant_vector(
-		    builder.makeFloatType(32), builder.makeFloatConstant(-1.0f), 4));
+		    f32_type, builder.makeFloatConstant(-1.0f), 4));
 		impl.add(write_degen);
 	}
 

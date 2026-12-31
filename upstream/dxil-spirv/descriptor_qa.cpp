@@ -217,7 +217,8 @@ static spv::Id build_live_check(spv::Builder &builder, spv::Id status_id, spv::I
 	mask->addIdOperand(status_id);
 	mask->addIdOperand(shift_up->getResultId());
 
-	auto cond = std::make_unique<spv::Instruction>(builder.getUniqueId(), builder.makeBoolType(), spv::OpINotEqual);
+	spv::Id cond_id = builder.getUniqueId();
+	auto cond = std::make_unique<spv::Instruction>(cond_id, builder.makeBoolType(), spv::OpINotEqual);
 	cond->addIdOperand(mask->getResultId());
 	cond->addIdOperand(builder.makeUintConstant(0));
 	spv::Id res = cond->getResultId();
@@ -298,7 +299,8 @@ static void build_descriptor_qa_fault_report(SPIRVModule &module, spv::Id &func_
 	increment->addIdOperand(builder.makeUintConstant(0));
 	increment->addIdOperand(builder.makeUintConstant(1));
 
-	auto check = std::make_unique<spv::Instruction>(builder.getUniqueId(), builder.makeBoolType(), spv::OpIEqual);
+	spv::Id check_result_id = builder.getUniqueId();
+	auto check = std::make_unique<spv::Instruction>(check_result_id, builder.makeBoolType(), spv::OpIEqual);
 	check->addIdOperand(increment->getResultId());
 	check->addIdOperand(builder.makeUintConstant(0));
 	spv::Id check_id = check->getResultId();

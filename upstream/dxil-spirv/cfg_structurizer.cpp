@@ -344,7 +344,8 @@ spv::Id CFGStructurizer::build_conditional_for_switch_block(
 	{
 		if (c.node == target)
 		{
-			auto *iseq = module.allocate_op(spv::OpIEqual, module.allocate_id(), module.get_builder().makeBoolType());
+			spv::Id iseq_id = module.allocate_id();
+			auto *iseq = module.allocate_op(spv::OpIEqual, iseq_id, module.get_builder().makeBoolType());
 			iseq->add_id(cond_id);
 
 			// TODO: Are all switch statements 32-bit?
@@ -353,7 +354,8 @@ spv::Id CFGStructurizer::build_conditional_for_switch_block(
 
 			if (cond)
 			{
-				auto *or_op = module.allocate_op(spv::OpLogicalOr, module.allocate_id(), module.get_builder().makeBoolType());
+				spv::Id or_op_id = module.allocate_id();
+				auto *or_op = module.allocate_op(spv::OpLogicalOr, or_op_id, module.get_builder().makeBoolType());
 				or_op->add_id(cond);
 				or_op->add_id(iseq->id);
 				node->ir.operations.push_back(or_op);
@@ -1603,8 +1605,9 @@ void CFGStructurizer::analyze_levels_skippability(CFGNode *node,
 			{
 				level.input_node->ir.terminator.type = Terminator::Type::Switch;
 
+				spv::Id load_op_id = module.allocate_id();
 				auto *load_op = module.allocate_op(
-					spv::OpLoad, module.allocate_id(), module.get_builder().makeIntType(32));
+					spv::OpLoad, load_op_id, module.get_builder().makeIntType(32));
 				load_op->flags |= Operation::SSALoadStore;
 				load_op->add_id(level.path_selector_id);
 				level.input_node->ir.operations.push_back(load_op);
@@ -1627,8 +1630,9 @@ void CFGStructurizer::analyze_levels_skippability(CFGNode *node,
 			{
 				level.input_node->ir.terminator.type = Terminator::Type::Condition;
 
+				spv::Id load_op_id = module.allocate_id();
 				auto *load_op = module.allocate_op(
-					spv::OpLoad, module.allocate_id(), module.get_builder().makeBoolType());
+					spv::OpLoad, load_op_id, module.get_builder().makeBoolType());
 				load_op->flags |= Operation::SSALoadStore;
 				load_op->add_id(level.path_selector_id);
 				level.input_node->ir.operations.push_back(load_op);
@@ -2164,7 +2168,8 @@ CFGNode *CFGStructurizer::route_conditional_break(CFGNode *node, spv::Id var_id,
 {
 	assert(var_id != 0);
 
-	auto *load_op = module.allocate_op(spv::OpLoad, module.allocate_id(), module.get_builder().makeBoolType());
+	spv::Id load_op_id = module.allocate_id();
+	auto *load_op = module.allocate_op(spv::OpLoad, load_op_id, module.get_builder().makeBoolType());
 	load_op->flags |= Operation::SSALoadStore;
 	load_op->add_id(var_id);
 	node->ir.operations.push_back(load_op);
@@ -2454,7 +2459,8 @@ void CFGStructurizer::enter_succ(CFGNode *node, CFGNode *true_path, CFGNode *fal
 			auto true_value = std::find(level.paths.begin(), level.paths.end(), true_path) - level.paths.begin();
 			auto false_value = std::find(level.paths.begin(), level.paths.end(), false_path) - level.paths.begin();
 
-			auto *sel = module.allocate_op(spv::OpSelect, module.allocate_id(), builder.makeIntType(32));
+			spv::Id sel_id = module.allocate_id();
+			auto *sel = module.allocate_op(spv::OpSelect, sel_id, builder.makeIntType(32));
 			sel->add_id(cond);
 			sel->add_id(builder.makeIntConstant(true_value));
 			sel->add_id(builder.makeIntConstant(false_value));
@@ -2474,7 +2480,8 @@ void CFGStructurizer::enter_succ(CFGNode *node, CFGNode *true_path, CFGNode *fal
 			if (true_value == 0)
 			{
 				// Flip the condition.
-				auto *flip = module.allocate_op(spv::OpLogicalNot, module.allocate_id(), builder.makeBoolType());
+				spv::Id flip_id = module.allocate_id();
+				auto *flip = module.allocate_op(spv::OpLogicalNot, flip_id, builder.makeBoolType());
 				flip->add_id(cond);
 				node->ir.operations.push_back(flip);
 
