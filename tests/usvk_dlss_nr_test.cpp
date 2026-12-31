@@ -698,8 +698,12 @@ int main() {
             VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             si.commandBufferCount = 1;
             si.pCommandBuffers = &cmd;
-            vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
-            vkQueueWaitIdle(queue);
+            const VkResult submitted = vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE);
+            const VkResult finished = vkQueueWaitIdle(queue);
+            if (submitted != VK_SUCCESS || finished != VK_SUCCESS) {
+                std::fprintf(stderr, "frame %d: vkQueueSubmit %d, vkQueueWaitIdle %d\n", frameIdx, submitted, finished);
+                return 1;
+            }
         }
 
         // Verify output pixels
@@ -724,9 +728,13 @@ int main() {
             reference = outLinear;
         }
 
-        double refError = 0.0;
+        double refError = 0.0, refSum = 0.0;
         for (uint32_t i = 0; i < W * H * 4u; ++i)
-            if (i % 4u != 3u) refError = std::max(refError, std::fabs(double(outLinear[i]) - double(reference[i])));
+            if (i % 4u != 3u) {
+                const double error = double(outLinear[i]) - double(reference[i]);
+                refError = std::max(refError, std::fabs(error));
+                refSum += error * error;
+            }
 
         uint32_t nonFinite = 0;
         double sumSqDiff = 0.0;
@@ -747,14 +755,16 @@ int main() {
         }
         const double rmsDiff = std::sqrt(sumSqDiff / double(W * H * 3u));
         const int extWarnings = gExtFp8CoopMatWarnings.load();
+        // The network magnifies the rounding of the HDR input, a few pixels much more than the rest.
+        const double refRms = std::sqrt(refSum / (double(reference.size()) * 0.75));
         if (extWarnings > 0) {
-            std::printf("DLSS 5 NR GPU result (%s): refError=%.5f nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d extCoopMatWarn=%d\n",
-                        tc.name, refError, nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load(), extWarnings);
+            std::printf("DLSS 5 NR GPU result (%s): refError=%.5f refRms=%.5f nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d extCoopMatWarn=%d\n",
+                        tc.name, refError, refRms, nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load(), extWarnings);
         } else {
-            std::printf("DLSS 5 NR GPU result (%s): refError=%.5f nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d\n",
-                        tc.name, refError, nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load());
+            std::printf("DLSS 5 NR GPU result (%s): refError=%.5f refRms=%.5f nonFinite=%u min=%.4f max=%.4f rmsDiff=%.5f gpuMs=%.2f valErrors=%d\n",
+                        tc.name, refError, refRms, nonFinite, minVal, maxVal, rmsDiff, usvkNrGetLastGpuMs(nrCtx), gValidationErrors.load());
         }
-        ok = ok && nonFinite == 0u && rmsDiff >= 0.002 && maxVal > minVal && refError < 0.02;
+        ok = ok && nonFinite == 0u && rmsDiff >= 0.002 && maxVal > minVal && refError < 0.04 && refRms < 0.005;
         for (TestImage *im : {&imgIn, &imgOut}) {
             vkDestroyImageView(device, im->view, nullptr);
             vkDestroyImage(device, im->image, nullptr);

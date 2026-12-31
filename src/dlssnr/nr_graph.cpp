@@ -4362,7 +4362,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     // fetches 16 FP8 weights at once. Original files and K order stay intact.
     if (weight_layout != 0) {
         size_t packed_count=0;
-        std::set<uint32_t> binary_packed_attn;
+        std::set<uint32_t> packed_attn;
         std::set<uint32_t> kswapped; size_t kswap_count=0;
         auto pack_matrix=[&](uint32_t offset,size_t N,size_t K,bool plain_tiles=false) {
             const size_t bytes=N*K;
@@ -4383,15 +4383,12 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         // Layout 2 extends layout 1 with the three grouped FFWD matrices.
         const bool pack_ffwd = weight_layout >= 2;
         for(const auto& pd:disp) {
-            // The default Linux ACO attention reads N-pair QKV weights. Native
-            // Windows attention retains the original layout, including when
-            // selected as a diagnostic shell in an otherwise ACO graph.
-            if (!nr::binary::directory().empty() && pd.kern=="attn" &&
-                !nr::binary::native_shell("g_attn.spv")) {
+            // The attention shaders are built with NR_ATTN_WPAIR.
+            if (pd.kern=="attn") {
                 PushAttn p{};
                 if(pd.push.size()<sizeof p)throw std::runtime_error("binary attention push mismatch");
                 std::memcpy(&p,pd.push.data(),sizeof p);
-                if(binary_packed_attn.insert(p.w_off).second)pack_matrix(p.w_off,1536,512);
+                if(packed_attn.insert(p.w_off).second)pack_matrix(p.w_off,1536,512);
                 continue;
             }
             if(pack_ffwd && (pd.kern=="ffwd3" || pd.kern=="ffwd3w")) {
