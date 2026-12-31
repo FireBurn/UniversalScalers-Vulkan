@@ -1629,10 +1629,13 @@ pub struct UsVkFrameGenPacer {
     pub costTime: f64,
     pub contentTime: f64,
     pub nextShown: f64,
+    pub stepTime: f64,
+    pub doubtTime: f64,
     pub frameCount: u32,
     pub shown: u32,
     pub settling: u32,
-    pub reserved: [u32; 17usize],
+    pub shownBefore: u32,
+    pub reserved: [u32; 12usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -1652,14 +1655,20 @@ const _: () = {
         [::std::mem::offset_of!(UsVkFrameGenPacer, contentTime) - 40usize];
     ["Offset of field: UsVkFrameGenPacer::nextShown"]
         [::std::mem::offset_of!(UsVkFrameGenPacer, nextShown) - 48usize];
+    ["Offset of field: UsVkFrameGenPacer::stepTime"]
+        [::std::mem::offset_of!(UsVkFrameGenPacer, stepTime) - 56usize];
+    ["Offset of field: UsVkFrameGenPacer::doubtTime"]
+        [::std::mem::offset_of!(UsVkFrameGenPacer, doubtTime) - 64usize];
     ["Offset of field: UsVkFrameGenPacer::frameCount"]
-        [::std::mem::offset_of!(UsVkFrameGenPacer, frameCount) - 56usize];
+        [::std::mem::offset_of!(UsVkFrameGenPacer, frameCount) - 72usize];
     ["Offset of field: UsVkFrameGenPacer::shown"]
-        [::std::mem::offset_of!(UsVkFrameGenPacer, shown) - 60usize];
+        [::std::mem::offset_of!(UsVkFrameGenPacer, shown) - 76usize];
     ["Offset of field: UsVkFrameGenPacer::settling"]
-        [::std::mem::offset_of!(UsVkFrameGenPacer, settling) - 64usize];
+        [::std::mem::offset_of!(UsVkFrameGenPacer, settling) - 80usize];
+    ["Offset of field: UsVkFrameGenPacer::shownBefore"]
+        [::std::mem::offset_of!(UsVkFrameGenPacer, shownBefore) - 84usize];
     ["Offset of field: UsVkFrameGenPacer::reserved"]
-        [::std::mem::offset_of!(UsVkFrameGenPacer, reserved) - 68usize];
+        [::std::mem::offset_of!(UsVkFrameGenPacer, reserved) - 88usize];
 };
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]

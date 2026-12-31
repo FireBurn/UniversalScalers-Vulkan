@@ -308,10 +308,13 @@ typedef struct UsVkFrameGenPacer {
     double costTime;    /* what generating adds to that */
     double contentTime; /* when the last rendered frame was due */
     double nextShown;   /* the moment in the game that the next shown frame is of */
+    double stepTime;    /* what a frame took before the number shown last changed */
+    double doubtTime;   /* how fast costTime is doubted */
     uint32_t frameCount;
     uint32_t shown;
     uint32_t settling;  /* frames until costTime is known again */
-    uint32_t reserved[17];
+    uint32_t shownBefore;
+    uint32_t reserved[12];
 } UsVkFrameGenPacer;
 
 typedef struct UsVkFrameGenPacingInfo {

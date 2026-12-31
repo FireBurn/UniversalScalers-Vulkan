@@ -370,7 +370,8 @@ bool usvkFrameGenPace(UsVkFrameGenPacer *p, const UsVkFrameGenPacingInfo *info, 
     const double since = info->frameTimeMilliseconds > 0.0f ? info->frameTimeMilliseconds * 1e-3 : info->now - p->lastTime;
     if (!p->frameCount || info->reset || !(since > 0.0) || !(since < 0.25)) {
         memset(p, 0, sizeof(*p));
-        p->frameCount = p->shown = 1u;
+        p->frameCount = p->shown = p->shownBefore = 1u;
+        p->doubtTime = 15.0;
         p->lastTime = p->contentTime = info->now;
         show(&out, info->now, 1.0, false);
         *outPacing = out;
@@ -386,8 +387,16 @@ bool usvkFrameGenPace(UsVkFrameGenPacer *p, const UsVkFrameGenPacingInfo *info, 
 
     /* Generating takes GPU time from the game. Taken for a slower game, that would call for generating yet more. */
     const double busy = fmax(p->frameTime - p->heldTime, 1e-5);
-    if (p->settling && !--p->settling && p->shown > 1u)
-        p->costTime = fmax(busy - p->ownTime, 0.0);
+    if (p->settling) {
+        if (!--p->settling && p->shown > 1u)
+            p->costTime = fmax(p->shownBefore > 1u
+                ? (busy - p->stepTime) / ((double)p->shown - p->shownBefore) * (p->shown - 1u)
+                : busy - p->ownTime, 0.0);
+    } else {
+        /* The game may have slowed down by itself while that was measured. Less and less cost is assumed, until one more
+         * frame is tried, which measures it again. */
+        p->costTime -= p->costTime * fmin(p->frameTime / p->doubtTime, 1.0);
+    }
     if (!p->settling)
         p->ownTime = fmax(busy - p->costTime, 1e-5);
 
@@ -410,6 +419,10 @@ bool usvkFrameGenPace(UsVkFrameGenPacer *p, const UsVkFrameGenPacingInfo *info, 
             (!(target > 0.0) || fps < target * (active ? 0.98 : 0.94));
         const uint32_t shown = !wanted ? 1u : target > 0.0 ? 2u : choose_count(p, info->displayHz, most);
         if (shown != p->shown) {
+            if (shown < p->shown && p->shownBefore > 1u && p->shownBefore < p->shown)
+                p->doubtTime = fmin(p->doubtTime * 2.0, 600.0);
+            p->shownBefore = p->shown;
+            p->stepTime = busy;
             p->settling = 24u;
             p->nextShown = 0.0;
             if (shown == 1u)

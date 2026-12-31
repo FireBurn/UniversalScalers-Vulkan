@@ -40,7 +40,10 @@ typedef struct {
     unsigned changes; /* how often the number of frames changed after the start */
 } Played;
 
-/* Four seconds of a game that alone takes 1 / fps for a frame, give or take `uneven` of that, and `cost` ms more for each
+static double firstFps;       /* what the game does for its first moments, if not 0 */
+static double seconds = 4.0;  /* of which the last two count */
+
+/* A game that alone takes 1 / fps for a frame, give or take `uneven` of that, and `cost` ms more for each
  * generated one. The display holds it up if it shows more than displayHz. */
 static Played play(double fps, float displayHz, uint32_t multiplier, float target, float minFps, double cost, double uneven)
 {
@@ -50,8 +53,9 @@ static Played play(double fps, float displayHz, uint32_t multiplier, float targe
     double now = 100.0, free = 0.0, held = 0.0, last = 0.0, gaps = 0.0, times[4096];
     unsigned shown = 0u, frames = 0u;
     uint32_t before = 0u;
-    for (unsigned i = 0u; now < 104.0; ++i) {
-        const double work = (1.0 + uneven * ((int)(i * 7u % 5u) - 2) * 0.5) / fps + out.generatedCount * cost * 1e-3;
+    for (unsigned i = 0u; now < 100.0 + seconds; ++i) {
+        const double is = firstFps > 0.0 && now < 100.3 ? firstFps : fps;
+        const double work = (1.0 + uneven * ((int)(i * 7u % 5u) - 2) * 0.5) / is + out.generatedCount * cost * 1e-3;
         now += work + held;
         UsVkFrameGenPacingInfo info = {0};
         info.now = now;
@@ -66,7 +70,7 @@ static Played play(double fps, float displayHz, uint32_t multiplier, float targe
             CHECK(out.frames[f].phase > 0.0f && out.frames[f].phase <= 1.0f);
             CHECK(out.frames[f].generated || out.frames[f].phase == 1.0f);
             CHECK(!f || out.frames[f].presentTime > out.frames[f - 1u].presentTime);
-            if (now > 102.0 && shown < 4096u)
+            if (now > 98.0 + seconds && shown < 4096u)
                 times[shown++] = out.frames[f].presentTime;
         }
         held = 0.0;
@@ -76,7 +80,7 @@ static Played play(double fps, float displayHz, uint32_t multiplier, float targe
                 free = fmax(free, out.frames[f].presentTime) + refresh;
             held = fmax(free - out.frames[out.frameCount - 1u].presentTime - 3.0 * refresh, 0.0);
         }
-        if (now > 102.0) {
+        if (now > 98.0 + seconds) {
             ++frames;
             r.mostGenerated = out.generatedCount > r.mostGenerated ? out.generatedCount : r.mostGenerated;
             r.changes += before && before != out.frameCount;
@@ -84,7 +88,7 @@ static Played play(double fps, float displayHz, uint32_t multiplier, float targe
         before = out.frameCount;
         last = now;
     }
-    r.gameFps = frames / (last - 102.0);
+    r.gameFps = frames / (last - 98.0 - seconds);
     r.shownFps = (shown - 1u) / (times[shown - 1u] - times[0]);
     gaps = 1.0 / r.shownFps;
     for (unsigned i = 1u; i < shown; ++i)
@@ -100,6 +104,7 @@ static void test_pacing(void)
     UsVkFrameGenPacingInfo info = {0};
     UsVkFrameGenPacing out;
     Played r;
+    unsigned doubted = 0u;
     CHECK(!usvkFrameGenPace(NULL, &info, &out) && !usvkFrameGenPace(&pacer, NULL, &out) && !usvkFrameGenPace(&pacer, &info, NULL));
     const double t = usvkFrameGenGetTime();
     CHECK(usvkFrameGenGetTime() >= t);
@@ -127,6 +132,21 @@ static void test_pacing(void)
     /* What generating costs is not taken for a slower game that has room for more. */
     r = play(65.0, 144.0f, 6u, 0.0f, 0.0f, 3.0, 0.0);
     CHECK(r.mostGenerated == 1u && !r.changes);
+
+    /* A game that slows down just as generating starts makes that look costly. It does not stay so. */
+    firstFps = 65.0;
+    seconds = 40.0;
+    r = play(40.0, 144.0f, 6u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(NEAR(r.shownFps, 120.0) && NEAR(r.gameFps, 40.0));
+    firstFps = 0.0;
+    /* A real cost is found again each time that it is doubted, and doubted ever less. */
+    for (seconds = 4.0; seconds < 200.0; seconds += 2.0) {
+        r = play(52.0, 144.0f, 6u, 0.0f, 0.0f, 3.0, 0.0);
+        doubted += r.mostGenerated != 1u;
+        CHECK(r.mostGenerated <= 2u);
+    }
+    CHECK(doubted <= 8u);
+    seconds = 4.0;
 
     /* Uneven arrivals are shown evenly. */
     r = play(48.0, 144.0f, 3u, 0.0f, 0.0f, 0.0, 0.0);
