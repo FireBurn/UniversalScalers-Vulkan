@@ -215,7 +215,7 @@ static void run_cpu_checks(void)
     caps.supportsFsr4Mlfg = true;
     assets.hasFsr4MlfgAssets = false;
     CHECK(!usvkCheckFrameGenSupport(&caps, &assets, USVK_SCALER_FSR4, &why));
-    CHECK(why != NULL && strstr(why, "fsr4_mlfg_shaders") != NULL);
+    CHECK(why != NULL && strstr(why, "downloaded") != NULL);
 
     assets.hasFsr4MlfgAssets = true;
     why = "stale";
@@ -237,14 +237,14 @@ static void run_cpu_checks(void)
     CHECK(!usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR3, USVK_FRAMEGEN_CHOICE_DLSS, &backend, &why));
     caps.supportsDlssFrameGen = true;
     CHECK(!usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR3, USVK_FRAMEGEN_CHOICE_DLSS, &backend, &why));
-    CHECK(strstr(why, "dlssg_models") != NULL);
+    CHECK(strstr(why, "downloaded") != NULL);
     assets.hasDlssFrameGenAssets = true;
     CHECK(usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_DLSS, USVK_FRAMEGEN_CHOICE_AUTO, &backend, NULL));
     CHECK(backend == USVK_FRAMEGEN_BACKEND_DLSS);
     CHECK(usvkFrameGenMaxMultiplier(backend) == 6u);
     caps.supportsXessFrameGen = true;
     CHECK(!usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_FSR3, USVK_FRAMEGEN_CHOICE_XESS, &backend, &why));
-    CHECK(strstr(why, "xefg_models") != NULL);
+    CHECK(strstr(why, "downloaded") != NULL);
     assets.hasXessFrameGenAssets = true;
     CHECK(usvkSelectFrameGenBackend(&caps, &assets, USVK_SCALER_XESS, USVK_FRAMEGEN_CHOICE_AUTO, &backend, NULL));
     CHECK(backend == USVK_FRAMEGEN_BACKEND_XESS);

@@ -48,6 +48,9 @@ static const char *dlss_nr_missing(const UsVkGpuCapabilities *caps)
     return "Needs 8/16-bit storage and the Vulkan memory model";
 }
 
+/* Said last, when nothing else is in the way. */
+static const char filesMissing[] = "Its files have not been downloaded yet";
+
 static void recompute_derived_flags(UsVkGpuCapabilities *caps)
 {
     if (!caps)
@@ -636,7 +639,7 @@ bool usvkCheckFsr4VariantSupport(
         ok = found;
         if (!ok)
             reason = assets && !assets->fsr4VariantMask
-                ? "No extracted FSR 4.1.2 shaders installed"
+                ? filesMissing
                 : "Needs FP16 + DP4a + Int16 GPU support";
     } else if (variant == USVK_FSR4_VARIANT_412_FP8) {
         if (!caps->supportsFloat8 || !caps->supportsFloat8CooperativeMatrix)
@@ -651,7 +654,7 @@ bool usvkCheckFsr4VariantSupport(
         else if (!caps->supportsFsr4Fp8)
             reason = "Needs FP16 + INT8 + Int16 + storage formats";
         else if (assets && !assets->hasFsr4Fp8)
-            reason = "Missing 4.1.2 FP8 shader files";
+            reason = filesMissing;
         else
             ok = true;
     } else if (variant == USVK_FSR4_VARIANT_412_RDNA3) {
@@ -664,7 +667,7 @@ bool usvkCheckFsr4VariantSupport(
         else if (!caps->supportsFsr4Rdna3)
             reason = "Needs FP16 + INT8 + DP4a + Int16";
         else if (assets && !assets->hasFsr4Rdna3)
-            reason = "Missing 4.1.2 i8 shader files";
+            reason = filesMissing;
         else
             ok = true;
     } else if (variant == USVK_FSR4_VARIANT_412_LITE) {
@@ -675,7 +678,7 @@ bool usvkCheckFsr4VariantSupport(
         else if (!caps->supportsFsr4Lite)
             reason = "Needs FP16 + DP4a + Int16";
         else if (assets && !assets->hasFsr4Lite)
-            reason = "Missing 4.1.2 Lite shader files";
+            reason = filesMissing;
         else
             ok = true;
     } else if (variant == USVK_FSR4_VARIANT_412_NAVI2) {
@@ -684,7 +687,7 @@ bool usvkCheckFsr4VariantSupport(
         else if (!caps->supportsFsr4Navi2)
             reason = "Needs FP16 + DP4a + Int16";
         else if (assets && !assets->hasFsr4Navi2)
-            reason = "Missing 4.1.2 Navi2 shader files";
+            reason = filesMissing;
         else
             ok = true;
     } else {
@@ -750,7 +753,7 @@ bool usvkCheckXessVariantSupport(
         if (!caps || !caps->supportsXessDp4a)
             reason = "Needs FP16 + INT8 + DP4a";
         else if (assets && !assets->hasXessQuality1)
-            reason = "Missing xess/xess-quality-1.xessvk model";
+            reason = filesMissing;
         else
             ok = true;
     } else {
@@ -812,7 +815,7 @@ bool usvkCheckDlssBackendSupport(
         if (caps && !caps->supportsDlss4)
             reason = dlss4_missing(caps);
         else if (assets && !assets->hasDlssWeightsK)
-            reason = "Missing dlss4_models/k (convert your nvngx_dlss.dll)";
+            reason = filesMissing;
         else
             ok = true;
         break;
@@ -821,9 +824,7 @@ bool usvkCheckDlssBackendSupport(
         if (caps && !caps->supportsDlss4)
             reason = dlss4_missing(caps);
         else if (assets && !(backend == USVK_DLSS_BACKEND_DLSS45_M ? assets->hasDlssWeightsM : assets->hasDlssWeightsL))
-            reason = backend == USVK_DLSS_BACKEND_DLSS45_M
-                ? "Missing dlss4_models/m (convert your nvngx_dlss.dll)"
-                : "Missing dlss4_models/l (convert your nvngx_dlss.dll)";
+            reason = filesMissing;
         else
             ok = true;
         break;
@@ -909,12 +910,12 @@ void usvkEvaluateDlssNrOptions(
             caps && caps->supportsDlssNrWave32 && hasFull,
             caps && caps->supportsDlssNrWave32 && hasFull,
             !caps || !caps->supportsDlssNrWave32 ? dlss_nr_missing(caps) :
-            (!hasFull ? "Missing dlss_models/CC_SILVER_AARDWOLD.bin" : ""));
+            (!hasFull ? filesMissing : ""));
         set_choice(&modes[USVK_NR_SMALL_FP8],
             caps && caps->supportsDlssNrCoopMatFp8 && hasCompact,
             false,
             !caps || !caps->supportsDlssNrCoopMatFp8 ? "Needs FP8 Cooperative Matrix (RDNA4)" :
-            (!hasCompact ? "Missing dlss_models/CC_SMALL_FP8.bin" : ""));
+            (!hasCompact ? filesMissing : ""));
         for (uint32_t i = 0; i < USVK_NR_MODE_COUNT && i < modeCount; ++i)
             outModeAvail[i] = modes[i];
     }
@@ -994,7 +995,7 @@ bool usvkCheckScalerSupport(
             reason = dlss_nr_missing(caps);
         } else if (assets && !assets->hasNrFullModel) {
             ok = false;
-            reason = "Missing dlss_models/CC_SILVER_AARDWOLD.bin";
+            reason = filesMissing;
         }
         break;
     default:
@@ -1025,12 +1026,12 @@ bool usvkCheckFrameGenBackendSupport(
         if (!caps->supportsDlssFrameGen)
             reason = "Needs FP16, 16-bit storage and 64-bit buffer atomics";
         else if (assets && !assets->hasDlssFrameGenAssets)
-            reason = "Missing dlssg_models/lite/ assets";
+            reason = filesMissing;
     } else if (backend == USVK_FRAMEGEN_BACKEND_XESS) {
         if (!caps->supportsXessFrameGen)
             reason = "Needs INT8 dot products and writes to images of any format";
         else if (assets && !assets->hasXessFrameGenAssets)
-            reason = "Missing xefg_models/ assets";
+            reason = filesMissing;
     } else if (backend == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
         if (caps->supportsFloat8CooperativeMatrix && caps->vendorId != USVK_VENDOR_AMD)
             reason = "Needs FP8 matrices in AMD's 16x16x16 layout";
@@ -1044,7 +1045,7 @@ bool usvkCheckFrameGenBackendSupport(
         else if (!caps->supportsFsr4Mlfg)
             reason = "GPU does not support FSR 4.0.2 ML Frame Generation";
         else if (assets && !assets->hasFsr4MlfgAssets)
-            reason = "Missing fsr4_mlfg_shaders/ assets (run usvk-setup fetch)";
+            reason = filesMissing;
     } else {
         reason = "Unknown frame generation backend";
     }
