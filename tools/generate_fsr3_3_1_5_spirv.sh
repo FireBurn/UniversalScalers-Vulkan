@@ -64,6 +64,19 @@ fi
 output_dir=$(mktemp -d)
 trap 'rm -rf -- "$output_dir"' EXIT
 
+# The application's output may be RGBA16F or B10G11R11, so its storage image
+# must not name a format. AMD's source stays as it is: change a copy.
+mkdir -p "$output_dir/sdk/upscalers/fsr3"
+cp -r -- "$sdk_dir/upscalers/fsr3/include" "$output_dir/sdk/upscalers/fsr3/"
+ln -s -- "$sdk_dir/api" "$output_dir/sdk/api"
+fsr_include="$output_dir/sdk/upscalers/fsr3/include/gpu"
+callbacks="$fsr_include/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h"
+sed -i 's/image_format("rgba16f")\(\]\] RWTexture2D<FfxFloat32x4> rw_upscaled_output\)/image_format("unknown")\1/' "$callbacks"
+grep -q 'image_format("unknown").*rw_upscaled_output' "$callbacks" || {
+    printf 'could not change the format of rw_upscaled_output\n' >&2
+    exit 1
+}
+
 common_args=(
     -spirv
     -fspv-target-env=vulkan1.2
