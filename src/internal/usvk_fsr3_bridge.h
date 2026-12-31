@@ -58,6 +58,9 @@ typedef struct FfxVkFsr3_3_1_5UpscalerCreateInfo {
     VkBool32 autoExposure;
     VkBool32 depthInverted;
     VkBool32 depthInfinite;
+    /* Optional: gets the reason if creation fails. */
+    char* errorText;
+    uint32_t errorTextSize;
 } FfxVkFsr3_3_1_5UpscalerCreateInfo;
 
 typedef struct FfxVkFsr3_3_1_5UpscalerDispatchInfo {
@@ -161,6 +164,10 @@ VkImage ffxVkFsr3_3_1_5BridgeGetNativeImage(
 FfxVkFsr3_3_1_5Resource ffxVkFsr3_3_1_5BridgeImportImage(
     FfxVkFsr3_3_1_5Bridge* bridge,
     const FfxVkFsr3_3_1_5ImportedImageDescription* description);
+
+/* Why the last import or callback failed, or "". It keeps the first reason until cleared. */
+const char* ffxVkFsr3_3_1_5BridgeGetError(const FfxVkFsr3_3_1_5Bridge* bridge);
+void ffxVkFsr3_3_1_5BridgeClearError(FfxVkFsr3_3_1_5Bridge* bridge);
 
 void ffxVkFsr3_3_1_5BridgeReleaseImportedImage(
     FfxVkFsr3_3_1_5Bridge* bridge, FfxVkFsr3_3_1_5Resource resource);

@@ -142,7 +142,7 @@ Once, and again when the size changes or `usvkSettingsNeedNewUpscaler(&old, &set
 Each frame:
 
 1. With `USVK_TRAIT_JITTER`, `usvkUpscalerGetJitterOffset(frame, usvkUpscalerGetJitterPhaseCount(...), &x, &y)` gives the camera jitter to render with.
-2. `usvkUpscalerDispatch(context, &desc)`, with `desc.settings`, records the work. Set `reset` after a camera cut. After tone mapping in HDR, `whiteLevel` is the color of SDR white.
+2. `usvkUpscalerDispatch(context, &desc)`, with `desc.settings`, records the work. Set `reset` after a camera cut. After tone mapping in HDR, `whiteLevel` is the color of SDR white. If it fails, `desc.errorText` (optional) has the reason.
 3. `usvkUpscalerRetireFrame(context, frame)` once the GPU has finished that frame.
 
 At the end, `usvkUpscalerDestroy(context)`.

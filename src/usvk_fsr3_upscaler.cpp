@@ -8,6 +8,7 @@
 #include "ffx_interface.h"
 #include "ffx_fsr3upscaler.h"
 
+#include <cstdio>
 #include <new>
 #include <cstring>
 
@@ -163,6 +164,14 @@ extern "C" FfxVkFsr3_3_1_5Result ffxVkFsr3_3_1_5UpscalerContextCreate(
         description.flags |= FFX_FSR3UPSCALER_ENABLE_DEPTH_INFINITE;
     const FfxErrorCode result = ffxFsr3UpscalerContextCreate(&owned->context, &description);
     if (result != FFX_OK) {
+        if (createInfo->errorText && createInfo->errorTextSize) {
+            const char* why = ffxVkFsr3_3_1_5BridgeGetError(owned->bridge);
+            if (why[0])
+                std::snprintf(createInfo->errorText, createInfo->errorTextSize, "FSR 3: %s", why);
+            else
+                std::snprintf(createInfo->errorText, createInfo->errorTextSize, "FSR 3: AMD's code returned 0x%08x",
+                              static_cast<unsigned>(result));
+        }
         ffxVkFsr3_3_1_5DestroyBridge(owned->bridge);
         delete owned;
         return result_from_ffx(result);

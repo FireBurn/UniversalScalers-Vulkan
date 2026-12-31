@@ -171,6 +171,9 @@ static void run_cpu_checks(void)
     CHECK(drs < 0.75f && drs >= 0.5f);
 }
 
+/* Of the color and output images. */
+static VkFormat g_color_format = VK_FORMAT_R16G16B16A16_SFLOAT;
+
 static void test_scaler_gpu(
     const char *label,
     VkInstance instance,
@@ -192,13 +195,13 @@ static void test_scaler_gpu(
     const VkPhysicalDeviceMemoryProperties *mp)
 {
     TestImg color, depth, mv, output;
-    if (!make_img(dev, mp, rw, rh, VK_FORMAT_R16G16B16A16_SFLOAT,
+    if (!make_img(dev, mp, rw, rh, g_color_format,
                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &color) ||
         !make_img(dev, mp, rw, rh, VK_FORMAT_R32_SFLOAT,
                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &depth) ||
         !make_img(dev, mp, rw, rh, VK_FORMAT_R16G16_SFLOAT,
                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &mv) ||
-        !make_img(dev, mp, dw, dh, VK_FORMAT_R16G16B16A16_SFLOAT,
+        !make_img(dev, mp, dw, dh, g_color_format,
                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &output)) {
         CHECK(0);
         return;
@@ -231,7 +234,8 @@ static void test_scaler_gpu(
 
     void *mapped = NULL;
     vkMapMemory(dev, stageMem, 0u, (VkDeviceSize)rw * rh * 8u, 0u, &mapped);
-    uint16_t *pix = (uint16_t *)mapped;
+    const bool packed = g_color_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    uint16_t *const pix = packed ? malloc((size_t)rw * rh * 8u) : (uint16_t *)mapped;
     for (uint32_t y = 0u; y < rh; ++y) {
         for (uint32_t x = 0u; x < rw; ++x) {
             size_t idx = ((size_t)y * rw + x) * 4u;
@@ -240,9 +244,14 @@ static void test_scaler_gpu(
             pix[idx + 1] = f32_to_f16(0.45f * chk + 0.1f);
             pix[idx + 2] = f32_to_f16(0.6f);
             pix[idx + 3] = f32_to_f16(1.0f);
+            if (packed) /* the same floats with fewer bits */
+                ((uint32_t *)mapped)[(size_t)y * rw + x] = (uint32_t)(pix[idx] >> 4) |
+                    (uint32_t)(pix[idx + 1] >> 4) << 11 | (uint32_t)(pix[idx + 2] >> 5) << 22;
         }
     }
     vkUnmapMemory(dev, stageMem);
+    if (packed)
+        free(pix);
 
     UsVkUpscalerCreateInfo uci;
     memset(&uci, 0, sizeof(uci));
@@ -257,7 +266,7 @@ static void test_scaler_gpu(
     uci.quality = USVK_QUALITY_QUALITY;
     uci.maxRenderExtent = (UsVkExtent2D){ rw, rh };
     uci.maxOutputExtent = (UsVkExtent2D){ dw, dh };
-    uci.colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    uci.colorFormat = g_color_format;
     uci.flags = USVK_UPSCALER_FLAG_HDR_INPUT | USVK_UPSCALER_FLAG_ENABLE_SHARPENING;
     uci.fsr4Variant = fsr4Variant;
     uci.xessVariant = xessVariant;
@@ -344,10 +353,10 @@ static void test_scaler_gpu(
         UsVkUpscalerDispatchDesc dd;
         memset(&dd, 0, sizeof(dd));
         dd.commandBuffer = cmd;
-        dd.color = (UsVkImage){ color.image, color.view, VK_FORMAT_R16G16B16A16_SFLOAT, USVK_FORMAT_R16G16B16A16_FLOAT, {rw, rh}, 1u, USVK_IMAGE_LAYOUT_GENERAL };
+        dd.color = (UsVkImage){ color.image, color.view, g_color_format, usvkVkFormatToSurfaceFormat(g_color_format), {rw, rh}, 1u, USVK_IMAGE_LAYOUT_GENERAL };
         dd.depth = (UsVkImage){ depth.image, depth.view, VK_FORMAT_R32_SFLOAT, USVK_FORMAT_R32_FLOAT, {rw, rh}, 1u, USVK_IMAGE_LAYOUT_GENERAL };
         dd.motionVectors = (UsVkImage){ mv.image, mv.view, VK_FORMAT_R16G16_SFLOAT, USVK_FORMAT_R16G16_FLOAT, {rw, rh}, 1u, USVK_IMAGE_LAYOUT_GENERAL };
-        dd.output = (UsVkImage){ output.image, output.view, VK_FORMAT_R16G16B16A16_SFLOAT, USVK_FORMAT_R16G16B16A16_FLOAT, {dw, dh}, 1u, USVK_IMAGE_LAYOUT_GENERAL };
+        dd.output = (UsVkImage){ output.image, output.view, g_color_format, usvkVkFormatToSurfaceFormat(g_color_format), {dw, dh}, 1u, USVK_IMAGE_LAYOUT_GENERAL };
         dd.renderSize = (UsVkExtent2D){ rw, rh };
         dd.outputSize = (UsVkExtent2D){ dw, dh };
         dd.cameraNear = 1.0f;
@@ -360,7 +369,20 @@ static void test_scaler_gpu(
         dd.frameIndex = frame + 1u;
         dd.frameSlot = frame % 3u;
 
-        CHECK(usvkUpscalerDispatch(ctx, &dd) == USVK_OK);
+        char why[160] = "unset";
+        dd.errorText = why;
+        dd.errorTextSize = sizeof(why);
+        CHECK(usvkUpscalerDispatch(ctx, &dd) == USVK_OK && !why[0]);
+        if (scaler == USVK_SCALER_FSR3 && frame == 1u) {
+            UsVkUpscalerDispatchDesc bad = dd;
+            bad.depth.image = VK_NULL_HANDLE;
+            CHECK(usvkUpscalerDispatch(ctx, &bad) == USVK_ERROR_INVALID_ARGUMENT && strstr(why, "depth"));
+            bad = dd;
+            bad.color.vkFormat = VK_FORMAT_BC7_UNORM_BLOCK;
+            CHECK(usvkUpscalerDispatch(ctx, &bad) == USVK_ERROR_INVALID_ARGUMENT && strstr(why, "color") && strstr(why, "145"));
+            bad.errorText = NULL;
+            CHECK(usvkUpscalerDispatch(ctx, &bad) == USVK_ERROR_INVALID_ARGUMENT);
+        }
 
         if (frame == 2u) {
             VkImageMemoryBarrier toSrc = {
@@ -399,7 +421,10 @@ static void test_scaler_gpu(
     float minV = 1e9f, maxV = -1e9f;
     for (uint32_t i = 0u; i < dw * dh; ++i) {
         for (int c = 0; c < 3; ++c) {
-            float v = f16_to_f32(outPix[i * 4u + (uint32_t)c]);
+            float v = packed
+                ? f16_to_f32((uint16_t)(c == 2 ? (((const uint32_t *)mapped)[i] >> 22) << 5
+                                               : ((((const uint32_t *)mapped)[i] >> (11 * c)) & 0x7ffu) << 4))
+                : f16_to_f32(outPix[i * 4u + (uint32_t)c]);
             if (!isfinite(v)) {
                 ++nonFinite;
             } else {
@@ -592,6 +617,11 @@ int main(void)
     test_scaler_gpu("FSR 3.1.6", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
                     USVK_SCALER_FSR3, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_AUTO, USVK_DLSS_BACKEND_AUTO,
                     128u, 72u, 192u, 108u, &mp);
+    g_color_format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    test_scaler_gpu("FSR 3.1.6 11-11-10", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
+                    USVK_SCALER_FSR3, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_AUTO, USVK_DLSS_BACKEND_AUTO,
+                    128u, 72u, 192u, 108u, &mp);
+    g_color_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     test_scaler_gpu("XeSS Spatial", instance, phys, dev, queue, family, pool, &effCaps, loaderPtr,
                     USVK_SCALER_XESS, USVK_FSR4_VARIANT_AUTO, USVK_XESS_VARIANT_SPATIAL, USVK_DLSS_BACKEND_AUTO,
                     128u, 72u, 192u, 108u, &mp);

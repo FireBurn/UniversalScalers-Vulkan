@@ -319,6 +319,8 @@ impl Upscaler {
             frameSlot: frame.slot,
             whiteLevel: 0.0,
             settings: std::ptr::null(),
+            errorText: std::ptr::null_mut(),
+            errorTextSize: 0,
             reserved: Default::default(),
         };
         Error::check(sys::usvkUpscalerDispatch(self.context, &desc))

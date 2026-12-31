@@ -286,7 +286,17 @@ static void destroy_fsr3_backend(Fsr3BackendState *fsr3)
     memset(fsr3, 0, sizeof(*fsr3));
 }
 
-static UsVkResult init_fsr3_backend(const UsVkUpscalerCreateInfo *info, Fsr3BackendState *out)
+static UsVkResult fsr3_result(FfxVkFsr3_3_1_5Result result)
+{
+    switch (result) {
+    case FFX_VK_FSR3_3_1_5_OK: return USVK_OK;
+    case FFX_VK_FSR3_3_1_5_ERROR_INVALID_ARGUMENT: return USVK_ERROR_INVALID_ARGUMENT;
+    case FFX_VK_FSR3_3_1_5_ERROR_OUT_OF_MEMORY: return USVK_ERROR_OUT_OF_MEMORY;
+    default: return USVK_ERROR_VULKAN;
+    }
+}
+
+static UsVkResult init_fsr3_backend(const UsVkUpscalerCreateInfo *info, Fsr3BackendState *out, char *why, size_t whySize)
 {
     memset(out, 0, sizeof(*out));
     out->device = info->device;
@@ -304,8 +314,12 @@ static UsVkResult init_fsr3_backend(const UsVkUpscalerCreateInfo *info, Fsr3Back
     ci.depthInverted = (info->flags & USVK_UPSCALER_FLAG_INVERTED_DEPTH) ? VK_TRUE : VK_FALSE;
     ci.depthInfinite = (info->flags & USVK_UPSCALER_FLAG_INFINITE_DEPTH) ? VK_TRUE : VK_FALSE;
 
-    if (ffxVkFsr3_3_1_5UpscalerContextCreate(&ci, &out->ctx) != FFX_VK_FSR3_3_1_5_OK || !out->ctx)
-        return USVK_ERROR_VULKAN;
+    ci.errorText = why;
+    ci.errorTextSize = (uint32_t)whySize;
+
+    const UsVkResult created = fsr3_result(ffxVkFsr3_3_1_5UpscalerContextCreate(&ci, &out->ctx));
+    if (created != USVK_OK)
+        return created;
 
     out->bridge = ffxVkFsr3_3_1_5UpscalerContextGetBridge(out->ctx);
     FfxVkFsr3_3_1_5SharedResourceDescriptions shared;
@@ -318,6 +332,8 @@ static UsVkResult init_fsr3_backend(const UsVkUpscalerCreateInfo *info, Fsr3Back
     if (create_fsr3_shared_image(info->physicalDevice, info->device, out->bridge, &shared.dilatedDepth, &out->dilatedDepth) != USVK_OK ||
         create_fsr3_shared_image(info->physicalDevice, info->device, out->bridge, &shared.dilatedMotionVectors, &out->dilatedMotion) != USVK_OK ||
         create_fsr3_shared_image(info->physicalDevice, info->device, out->bridge, &shared.reconstructedPrevNearestDepth, &out->prevNearestDepth) != USVK_OK) {
+        const char *reason = ffxVkFsr3_3_1_5BridgeGetError(out->bridge);
+        snprintf(why, whySize, "FSR 3: %s", reason[0] ? reason : "could not allocate its images");
         destroy_fsr3_backend(out);
         return USVK_ERROR_OUT_OF_MEMORY;
     }
@@ -364,8 +380,10 @@ static FfxVkFsr3_3_1_5Resource import_fsr3_image(
     return r;
 }
 
-static UsVkResult dispatch_fsr3_backend(Fsr3BackendState *fsr3, const UsVkUpscalerCreateInfo *info, const UsVkUpscalerDispatchDesc *d)
+static UsVkResult dispatch_fsr3_backend(Fsr3BackendState *fsr3, const UsVkUpscalerCreateInfo *info,
+    const UsVkUpscalerDispatchDesc *d, char *why, size_t whySize)
 {
+    ffxVkFsr3_3_1_5BridgeClearError(fsr3->bridge);
     if (!fsr3->sharedLayoutsInitialized) {
         VkImageMemoryBarrier b[3];
         const VkImage imgs[3] = { fsr3->dilatedDepth.image, fsr3->dilatedMotion.image, fsr3->prevNearestDepth.image };
@@ -419,9 +437,20 @@ static UsVkResult dispatch_fsr3_backend(Fsr3BackendState *fsr3, const UsVkUpscal
     memset(&dsp, 0, sizeof(dsp));
     dsp.commandBuffer = d->commandBuffer;
     dsp.frameId = d->frameIndex;
-    dsp.color = import_fsr3_image(fsr3->bridge, &d->color, false, rw, rh, slot);
-    dsp.depth = import_fsr3_image(fsr3->bridge, &d->depth, false, rw, rh, slot);
-    dsp.motionVectors = import_fsr3_image(fsr3->bridge, &d->motionVectors, false, rw, rh, slot);
+    const struct { const char *name; const UsVkImage *image; FfxVkFsr3_3_1_5Resource *resource; bool output; } needed[4] = {
+        { "color", &d->color, &dsp.color, false },
+        { "depth", &d->depth, &dsp.depth, false },
+        { "motion vectors", &d->motionVectors, &dsp.motionVectors, false },
+        { "output", &d->output, &dsp.output, true }
+    };
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        *needed[i].resource = import_fsr3_image(fsr3->bridge, needed[i].image, needed[i].output,
+            needed[i].output ? dw : rw, needed[i].output ? dh : rh, slot);
+        if (!needed[i].resource->resource) {
+            snprintf(why, whySize, "%s: %s", needed[i].name, ffxVkFsr3_3_1_5BridgeGetError(fsr3->bridge));
+            return USVK_ERROR_INVALID_ARGUMENT;
+        }
+    }
     dsp.exposure = import_fsr3_image(fsr3->bridge, &d->exposure, false, 1u, 1u, slot);
     if (info->useReactiveMask)
         dsp.reactive = import_fsr3_image(fsr3->bridge, &d->reactiveMask, false, rw, rh, slot);
@@ -429,7 +458,6 @@ static UsVkResult dispatch_fsr3_backend(Fsr3BackendState *fsr3, const UsVkUpscal
     dsp.dilatedDepth = fsr3->dilatedDepth.resource;
     dsp.dilatedMotionVectors = fsr3->dilatedMotion.resource;
     dsp.reconstructedPrevNearestDepth = fsr3->prevNearestDepth.resource;
-    dsp.output = import_fsr3_image(fsr3->bridge, &d->output, true, dw, dh, slot);
 
     dsp.jitterOffsetX = d->jitterOffset.x;
     dsp.jitterOffsetY = d->jitterOffset.y;
@@ -449,8 +477,11 @@ static UsVkResult dispatch_fsr3_backend(Fsr3BackendState *fsr3, const UsVkUpscal
     dsp.cameraVerticalFovRadians = d->cameraFovVerticalRadians > 0.0f ? d->cameraFovVerticalRadians : 1.0f;
     dsp.viewSpaceToMeters = d->viewSpaceToMeters > 0.0f ? d->viewSpaceToMeters : 1.0f;
 
-    FfxVkFsr3_3_1_5Result res = ffxVkFsr3_3_1_5UpscalerContextRecordDispatch(fsr3->ctx, &dsp);
-    return res == FFX_VK_FSR3_3_1_5_OK ? USVK_OK : USVK_ERROR_VULKAN;
+    ffxVkFsr3_3_1_5BridgeClearError(fsr3->bridge);
+    const UsVkResult result = fsr3_result(ffxVkFsr3_3_1_5UpscalerContextRecordDispatch(fsr3->ctx, &dsp));
+    if (result != USVK_OK)
+        snprintf(why, whySize, "%s", ffxVkFsr3_3_1_5BridgeGetError(fsr3->bridge));
+    return result;
 }
 
 static void destroy_xess_backend(VkDevice dev, XessBackendState *xess, const UsVkAssetLoader *loader)
@@ -1004,14 +1035,14 @@ UsVkResult usvkUpscalerCreate(
 
     switch (target) {
     case USVK_SCALER_FSR3:
-        r = init_fsr3_backend(info, &ctx->fsr3);
+        r = init_fsr3_backend(info, &ctx->fsr3, ctx->reason, sizeof(ctx->reason));
         if (r == USVK_OK && !ctx->reason[0])
             snprintf(ctx->reason, sizeof(ctx->reason), "AMD FSR 3.1.6 native Vulkan active");
         break;
     case USVK_SCALER_FSR4:
         r = init_fsr4_backend(ctx, info);
         if (r != USVK_OK && info->scaler == USVK_SCALER_AUTO) {
-            r = init_fsr3_backend(info, &ctx->fsr3);
+            r = init_fsr3_backend(info, &ctx->fsr3, ctx->reason, sizeof(ctx->reason));
             if (r == USVK_OK) {
                 ctx->activeScaler = USVK_SCALER_FSR3;
                 ctx->dispatchBackend = USVK_SCALER_FSR3;
@@ -1055,7 +1086,7 @@ UsVkResult usvkUpscalerCreate(
             ctx->usedFallback = true;
         }
         if (backend == USVK_DLSS_BACKEND_FSR3_EMULATED) {
-            r = init_fsr3_backend(info, &ctx->fsr3);
+            r = init_fsr3_backend(info, &ctx->fsr3, ctx->reason, sizeof(ctx->reason));
             if (r == USVK_OK) {
                 ctx->dispatchBackend = USVK_SCALER_FSR3;
                 snprintf(ctx->reason, sizeof(ctx->reason), "DLSS via FSR 3.1.6 emulation");
@@ -1166,21 +1197,31 @@ UsVkResult usvkUpscalerCreate(
     return USVK_OK;
 }
 
-UsVkResult usvkUpscalerDispatch(
-    UsVkUpscalerContext *ctx,
-    const UsVkUpscalerDispatchDesc *d)
+static const char *missing_input(const UsVkUpscalerContext *ctx, const UsVkUpscalerDispatchDesc *d)
 {
-    if (!ctx || !d || !d->commandBuffer ||
-        !d->renderSize.width || !d->renderSize.height ||
-        !d->outputSize.width || !d->outputSize.height ||
-        !d->color.image || !d->color.view ||
-        !d->output.image || !d->output.view)
-        return USVK_ERROR_INVALID_ARGUMENT;
-
     const uint32_t traits = get_traits(ctx);
-    if (((traits & (USVK_TRAIT_DEVICE_DEPTH | USVK_TRAIT_VIEW_DEPTH)) && (!d->depth.image || !d->depth.view)) ||
-        ((traits & USVK_TRAIT_MOTION_VECTORS) && (!d->motionVectors.image || !d->motionVectors.view)))
+    if (!d->commandBuffer)
+        return "there is no command buffer";
+    if (!d->renderSize.width || !d->renderSize.height || !d->outputSize.width || !d->outputSize.height)
+        return "renderSize or outputSize is zero";
+    if (!d->color.image || !d->color.view)
+        return "there is no color image or view";
+    if (!d->output.image || !d->output.view)
+        return "there is no output image or view";
+    if ((traits & (USVK_TRAIT_DEVICE_DEPTH | USVK_TRAIT_VIEW_DEPTH)) && (!d->depth.image || !d->depth.view))
+        return "this scaler needs a depth image and view";
+    if ((traits & USVK_TRAIT_MOTION_VECTORS) && (!d->motionVectors.image || !d->motionVectors.view))
+        return "this scaler needs a motion vector image and view";
+    return NULL;
+}
+
+static UsVkResult dispatch_upscaler(UsVkUpscalerContext *ctx, const UsVkUpscalerDispatchDesc *d, char *why, size_t whySize)
+{
+    const char *missing = missing_input(ctx, d);
+    if (missing) {
+        snprintf(why, whySize, "%s", missing);
         return USVK_ERROR_INVALID_ARGUMENT;
+    }
 
     UsVkUpscalerDispatchDesc withSettings;
     if (d->settings) {
@@ -1200,7 +1241,7 @@ UsVkResult usvkUpscalerDispatch(
 
     switch (ctx->dispatchBackend) {
     case USVK_SCALER_FSR3:
-        return dispatch_fsr3_backend(&ctx->fsr3, &ctx->info, d);
+        return dispatch_fsr3_backend(&ctx->fsr3, &ctx->info, d, why, whySize);
     case USVK_SCALER_FSR4: {
         UsVkFsr4DispatchDesc fd;
         memset(&fd, 0, sizeof(fd));
@@ -1316,6 +1357,26 @@ UsVkResult usvkUpscalerDispatch(
     default:
         return USVK_ERROR_UNSUPPORTED;
     }
+}
+
+UsVkResult usvkUpscalerDispatch(
+    UsVkUpscalerContext *ctx,
+    const UsVkUpscalerDispatchDesc *d)
+{
+    char why[160] = "";
+    if (!d)
+        return USVK_ERROR_INVALID_ARGUMENT;
+    if (!ctx)
+        snprintf(why, sizeof(why), "there is no upscaler");
+    const UsVkResult result = ctx ? dispatch_upscaler(ctx, d, why, sizeof(why)) : USVK_ERROR_INVALID_ARGUMENT;
+    if (d->errorText && d->errorTextSize) {
+        if (result == USVK_OK)
+            d->errorText[0] = '\0';
+        else
+            snprintf(d->errorText, d->errorTextSize, "%s (%s)", why[0] ? why : "the scaler could not record its work",
+                     usvkResultToString(result));
+    }
+    return result;
 }
 
 UsVkResult usvkUpscalerRetireFrame(

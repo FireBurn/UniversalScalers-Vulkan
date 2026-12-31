@@ -18,6 +18,8 @@
 #include "ffx_interface.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -84,6 +86,7 @@ struct FfxVkFsr3_3_1_5Bridge {
     std::vector<FfxGpuJobDescription> jobs;
     std::vector<int32_t> registeredImportedResources;
     uint64_t activeFrameId = 0u;
+    char error[160] = "";
 
     FfxVkFsr3_3_1_5Bridge(VkPhysicalDevice inPhysicalDevice,
                            VkDevice inDevice,
@@ -97,6 +100,17 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeDestroyResource(
     FfxInterface* backend, FfxResourceInternal resource, FfxUInt32 effectContextId);
 
 namespace {
+
+/* Keeps the first reason, which is the most precise. */
+static void set_error(FfxVkFsr3_3_1_5Bridge* bridge, const char* format, ...)
+{
+    if (!bridge || bridge->error[0])
+        return;
+    va_list arguments;
+    va_start(arguments, format);
+    std::vsnprintf(bridge->error, sizeof(bridge->error), format, arguments);
+    va_end(arguments);
+}
 
 struct BridgePipeline {
     FfxVkFsr3_3_1_5Pipeline pipeline{};
@@ -235,16 +249,20 @@ static bool create_image_views(FfxVkFsr3_3_1_5Bridge* bridge, BridgeResource* re
     viewInfo.subresourceRange.layerCount = resource->description.depth ? resource->description.depth : 1u;
     if (viewInfo.format == VK_FORMAT_UNDEFINED ||
         vkCreateImageView(bridge->device, &viewInfo, bridge->allocationCallbacks,
-                          &resource->srvView) != VK_SUCCESS)
+                          &resource->srvView) != VK_SUCCESS) {
+        set_error(bridge, "could not create a view of format %d", static_cast<int>(viewInfo.format));
         return false;
+    }
     if (resource->description.usage & FFX_API_RESOURCE_USAGE_UAV) {
         resource->uavViews.resize(resource->description.mipCount, VK_NULL_HANDLE);
         for (uint32_t mip = 0; mip < resource->description.mipCount; ++mip) {
             viewInfo.subresourceRange.baseMipLevel = mip;
             viewInfo.subresourceRange.levelCount = 1u;
             if (vkCreateImageView(bridge->device, &viewInfo, bridge->allocationCallbacks,
-                                  &resource->uavViews[mip]) != VK_SUCCESS)
+                                  &resource->uavViews[mip]) != VK_SUCCESS) {
+                set_error(bridge, "could not create a storage view of format %d", static_cast<int>(viewInfo.format));
                 return false;
+            }
         }
     }
     return true;
@@ -661,6 +679,17 @@ extern "C" void ffxVkFsr3_3_1_5DestroyBridge(FfxVkFsr3_3_1_5Bridge* bridge)
     delete bridge;
 }
 
+extern "C" const char* ffxVkFsr3_3_1_5BridgeGetError(const FfxVkFsr3_3_1_5Bridge* bridge)
+{
+    return bridge ? bridge->error : "";
+}
+
+extern "C" void ffxVkFsr3_3_1_5BridgeClearError(FfxVkFsr3_3_1_5Bridge* bridge)
+{
+    if (bridge)
+        bridge->error[0] = '\0';
+}
+
 extern "C" VkImage ffxVkFsr3_3_1_5BridgeGetNativeImage(
     FfxVkFsr3_3_1_5Bridge* bridge, const void* resourceToken)
 {
@@ -674,15 +703,34 @@ extern "C" FfxVkFsr3_3_1_5Resource ffxVkFsr3_3_1_5BridgeImportImage(
     const FfxVkFsr3_3_1_5ImportedImageDescription* description)
 {
     FfxVkFsr3_3_1_5Resource result{};
-    if (!bridge || !description || description->image == VK_NULL_HANDLE ||
-        description->width == 0u || description->height == 0u ||
-        description->mipCount == 0u || description->arrayLayers == 0u ||
-        description->layout == VK_IMAGE_LAYOUT_UNDEFINED ||
-        (description->usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0u)
+    if (!bridge || !description)
         return result;
+    if (description->image == VK_NULL_HANDLE || description->width == 0u || description->height == 0u ||
+        description->mipCount == 0u || description->arrayLayers == 0u) {
+        set_error(bridge, "the image is missing or has no size");
+        return result;
+    }
+    if (description->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
+        set_error(bridge, "the image layout is undefined");
+        return result;
+    }
+    if ((description->usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0u) {
+        set_error(bridge, "the image lacks SAMPLED usage");
+        return result;
+    }
     const FfxApiSurfaceFormat format = from_vk_format(description->format);
-    if (format == FFX_API_SURFACE_FORMAT_UNKNOWN)
+    if (format == FFX_API_SURFACE_FORMAT_UNKNOWN) {
+        set_error(bridge, "FSR 3 cannot use images of VkFormat %d", static_cast<int>(description->format));
         return result;
+    }
+    if ((description->usage & VK_IMAGE_USAGE_STORAGE_BIT) && bridge->physicalDevice != VK_NULL_HANDLE) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(bridge->physicalDevice, description->format, &properties);
+        if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) {
+            set_error(bridge, "this device cannot write to images of VkFormat %d", static_cast<int>(description->format));
+            return result;
+        }
+    }
     std::unique_ptr<BridgeResource> resource(new (std::nothrow) BridgeResource);
     if (!resource)
         return result;
@@ -892,6 +940,7 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeStageConstantBufferData(
         vkAllocateMemory(bridge->device, &allocationInfo, bridge->allocationCallbacks,
                          &constantBuffer->memory) != VK_SUCCESS ||
         vkBindBufferMemory(bridge->device, constantBuffer->buffer, constantBuffer->memory, 0u) != VK_SUCCESS) {
+        set_error(bridge, "could not allocate memory for shader constants");
         destroy_constant_buffer(bridge, constantBuffer.get());
         return static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
     }
@@ -1024,15 +1073,19 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeCreateResource(
         bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         if (vkCreateBuffer(bridge->device, &bufferInfo, bridge->allocationCallbacks,
-                           &resource->buffer) != VK_SUCCESS)
+                           &resource->buffer) != VK_SUCCESS) {
+            set_error(bridge, "could not create a buffer of %u bytes", resource->description.width);
             return static_cast<FfxErrorCode>(FFX_ERROR_BACKEND_API_ERROR);
+        }
         vkGetBufferMemoryRequirements(bridge->device, resource->buffer, &requirements);
     } else if (resource->description.type == FFX_API_RESOURCE_TYPE_TEXTURE2D) {
         const VkFormat format = to_vk_format(resource->description.format);
         VkImageCreateInfo imageInfo{};
         imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        if (format == VK_FORMAT_UNDEFINED)
+        if (format == VK_FORMAT_UNDEFINED) {
+            set_error(bridge, "one of its own images has unknown format %u", resource->description.format);
             return static_cast<FfxErrorCode>(FFX_ERROR_INVALID_ARGUMENT);
+        }
         imageInfo.imageType = VK_IMAGE_TYPE_2D;
         imageInfo.format = format;
         imageInfo.extent = {resource->description.width, resource->description.height, 1u};
@@ -1048,8 +1101,11 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeCreateResource(
             imageInfo.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         if (vkCreateImage(bridge->device, &imageInfo, bridge->allocationCallbacks,
-                          &resource->image) != VK_SUCCESS)
+                          &resource->image) != VK_SUCCESS) {
+            set_error(bridge, "could not create a %ux%u image of VkFormat %d", resource->description.width,
+                      resource->description.height, static_cast<int>(format));
             return static_cast<FfxErrorCode>(FFX_ERROR_BACKEND_API_ERROR);
+        }
         vkGetImageMemoryRequirements(bridge->device, resource->image, &requirements);
     } else {
         return static_cast<FfxErrorCode>(FFX_ERROR_INVALID_ARGUMENT);
@@ -1062,6 +1118,8 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeCreateResource(
     if (allocationInfo.memoryTypeIndex == UINT32_MAX ||
         vkAllocateMemory(bridge->device, &allocationInfo, bridge->allocationCallbacks,
                          &resource->memory) != VK_SUCCESS) {
+        set_error(bridge, "could not allocate %llu bytes of memory",
+                  static_cast<unsigned long long>(requirements.size));
         destroy_resource(bridge, resource.get());
         return static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
     }
@@ -1418,8 +1476,10 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeExecuteGpuJobs(
              * write establishes contents; preserve layout/state tracking. */
             break;
         case FFX_GPU_JOB_COMPUTE:
-            if (!record_compute_job(bridge, commandBuffer, job.computeJobDescriptor))
+            if (!record_compute_job(bridge, commandBuffer, job.computeJobDescriptor)) {
+                set_error(bridge, "could not bind the resources of a pass");
                 return static_cast<FfxErrorCode>(FFX_ERROR_BACKEND_API_ERROR);
+            }
             break;
         default:
             return static_cast<FfxErrorCode>(FFX_ERROR_INVALID_ARGUMENT);
@@ -1480,6 +1540,7 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeCreatePipeline(
     const FfxErrorCode result = from_portable(
         ffxVkFsr3_3_1_5CreatePipeline(&createInfo, &owned->pipeline));
     if (result != FFX_OK) {
+        set_error(bridge, "the driver did not compile one of its shaders");
         delete owned;
         return result;
     }

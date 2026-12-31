@@ -3098,7 +3098,9 @@ pub struct UsVkUpscalerDispatchDesc {
     pub frameSlot: u32,
     pub whiteLevel: f32,
     pub settings: *const UsVkSettings,
-    pub reserved: [u32; 13usize],
+    pub errorText: *mut ::std::os::raw::c_char,
+    pub errorTextSize: u32,
+    pub reserved: [u32; 10usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -3154,8 +3156,12 @@ const _: () = {
         [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, whiteLevel) - 364usize];
     ["Offset of field: UsVkUpscalerDispatchDesc::settings"]
         [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, settings) - 368usize];
+    ["Offset of field: UsVkUpscalerDispatchDesc::errorText"]
+        [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, errorText) - 376usize];
+    ["Offset of field: UsVkUpscalerDispatchDesc::errorTextSize"]
+        [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, errorTextSize) - 384usize];
     ["Offset of field: UsVkUpscalerDispatchDesc::reserved"]
-        [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, reserved) - 376usize];
+        [::std::mem::offset_of!(UsVkUpscalerDispatchDesc, reserved) - 388usize];
 };
 impl Default for UsVkUpscalerDispatchDesc {
     fn default() -> Self {

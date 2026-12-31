@@ -111,7 +111,10 @@ typedef struct UsVkUpscalerDispatchDesc {
     float whiteLevel;
     /* Optional: replaces sharpness, and has the other values that can change from frame to frame. */
     const UsVkSettings *settings;
-    uint32_t reserved[13];
+    /* Optional: gets the reason if the dispatch fails, and is empty if it does not. */
+    char *errorText;
+    uint32_t errorTextSize;
+    uint32_t reserved[10];
 } UsVkUpscalerDispatchDesc;
 
 typedef struct UsVkUpscalerStatus {

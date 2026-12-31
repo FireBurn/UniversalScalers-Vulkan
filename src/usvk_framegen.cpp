@@ -545,7 +545,8 @@ static UsVkResult create_context(
                                                 &context->reconstructedPreviousDepth))
         result = static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
     if (result != FFX_OK) {
-        usvkFrameGenSetError(createInfo, failureStage);
+        const char* why = ffxVkFsr3_3_1_5BridgeGetError(context->bridge);
+        usvkFrameGenSetError(createInfo, why[0] ? why : failureStage);
         usvkFrameGenDestroy(context);
         return result_from_ffx(result);
     }
@@ -642,12 +643,12 @@ static UsVkResult begin_flow(UsVkFrameGenContext* context, const UsVkFrameGenPre
     };
     context->color = import(info->color);
     if (!context->color.resource)
-        return USVK_ERROR_OUT_OF_MEMORY;
+        return USVK_ERROR_INVALID_ARGUMENT;
     if (outDepth) {
         *outDepth = import(info->depth);
         *outMotion = import(info->motionVectors);
         if (!outDepth->resource || !outMotion->resource)
-            return USVK_ERROR_OUT_OF_MEMORY;
+            return USVK_ERROR_INVALID_ARGUMENT;
     }
     FfxOpticalflowDispatchDescription flow{};
     flow.commandList = reinterpret_cast<FfxCommandList>(info->commandBuffer);
@@ -1002,7 +1003,7 @@ static bool create_flow_motion(UsVkFrameGenContext* context)
         !usvk::createSetLayout(device, 1u, 1u, &context->flowSetLayout) ||
         !usvk::createPipelineLayout(device, context->flowSetLayout, 2u * sizeof(float), &context->flowLayout))
         return false;
-    context->flowPipeline = usvk::createPipeline(device, kFramegenFlowMotionSpirv, sizeof(kFramegenFlowMotionSpirv), context->flowLayout, false);
+    context->flowPipeline = usvk::createPipeline(device, kFramegenFlowMotionSpirv, sizeof(kFramegenFlowMotionSpirv), context->flowLayout, 0u);
     VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     set.descriptorPool = context->flowPool;
     set.descriptorSetCount = 1u;
