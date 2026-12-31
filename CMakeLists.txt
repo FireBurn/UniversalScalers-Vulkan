@@ -92,6 +92,7 @@ set(USVK_CORE_SOURCES
     src/usvk_mlfg.c
     src/usvk_mlfg_schedule.c
     src/usvk_framegen_policy.c
+    src/usvk_framegen_presenter.cpp
     src/usvk_fsr3_bundle.c
     src/usvk_fsr3_catalog.c
     src/usvk_fsr3_descriptor.c
@@ -492,6 +493,7 @@ if(USVK_BUILD_TESTS)
     target_compile_definitions(usvk_framegen_smoke_motion_test PRIVATE FSR316_SMOKE_Q2RTX_MOTION=1)
     usvk_add_cpp_test(usvk_framegen_smoke_scrgb_test tests/usvk_framegen_smoke_test.cpp SERIAL)
     target_compile_definitions(usvk_framegen_smoke_scrgb_test PRIVATE FSR316_SMOKE_SCRGB=1)
+    usvk_add_cpp_test(usvk_framegen_presenter_test tests/usvk_framegen_presenter_test.cpp SERIAL)
 
     usvk_add_c_test(usvk_sgsr2_test tests/usvk_sgsr2_test.c INTERNAL)
     set_tests_properties(usvk_sgsr2_test PROPERTIES RUN_SERIAL TRUE SKIP_RETURN_CODE 77)

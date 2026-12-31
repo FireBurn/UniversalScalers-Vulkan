@@ -77,6 +77,7 @@ const UsVkScalerDescriptor *usvkScalerGetDescriptor(UsVkScalerId id)
     enum { kFrameGenOptions =
         (1u << USVK_OPTION_FRAME_GEN) |
         (1u << USVK_OPTION_FRAME_GEN_BACKEND) |
+        (1u << USVK_OPTION_FRAME_GEN_TARGET) |
         (1u << USVK_OPTION_FRAME_GEN_MULTIPLIER) |
         (1u << USVK_OPTION_FRAME_GEN_MIN_FPS) };
     enum { kAutoOptions =
@@ -269,7 +270,18 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         { "DLSS (Any GPU)", USVK_FRAMEGEN_CHOICE_DLSS, "dlss" },
         { "XeSS (Any GPU)", USVK_FRAMEGEN_CHOICE_XESS, "xess" }
     };
+    static const UsVkChoiceItem kFgTargets[] = {
+        { "None (Use The Multiplier)", USVK_FRAMEGEN_TARGET_NONE, "none" },
+        { "Match The Display", USVK_FRAMEGEN_TARGET_DISPLAY, "display" },
+        { "60 FPS", 60, "60" },
+        { "90 FPS", 90, "90" },
+        { "120 FPS", 120, "120" },
+        { "144 FPS", 144, "144" },
+        { "165 FPS", 165, "165" },
+        { "240 FPS", 240, "240" }
+    };
     static const UsVkChoiceItem kFgMultipliers[] = {
+        { "Auto (As The Display Allows)", 0, "auto" },
         { "2x (1 gen)", 2, "2" },
         { "3x (2 gen)", 3, "3" },
         { "4x (3 gen)", 4, "4" },
@@ -346,7 +358,7 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         {
             USVK_OPTION_FRAME_GEN_MULTIPLIER, "frame_gen_multiplier", "multi-frame multiplier",
             "Frames shown per rendered frame. Every method goes up to 6x.",
-            USVK_OPTION_TYPE_ENUM, 2.0f, 2.0f, 6.0f, 1.0f, kFgMultipliers,
+            USVK_OPTION_TYPE_ENUM, 2.0f, 0.0f, 6.0f, 1.0f, kFgMultipliers,
             sizeof(kFgMultipliers) / sizeof(kFgMultipliers[0])
         },
         {
@@ -396,6 +408,12 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
             USVK_OPTION_TYPE_ENUM, (float)USVK_NR_AUTO, (float)USVK_NR_AUTO,
             (float)USVK_NR_SMALL_FP8, 1.0f, kDlss5Models,
             sizeof(kDlss5Models) / sizeof(kDlss5Models[0])
+        },
+        {
+            USVK_OPTION_FRAME_GEN_TARGET, "frame_gen_target", "frame gen target",
+            "Generate only as many frames as it takes to reach this rate, and none above it.",
+            USVK_OPTION_TYPE_ENUM, (float)USVK_FRAMEGEN_TARGET_NONE, 0.0f, 240.0f, 1.0f, kFgTargets,
+            sizeof(kFgTargets) / sizeof(kFgTargets[0])
         }
     };
 
@@ -730,7 +748,8 @@ int usvkScalerGetMenuOption(UsVkScalerId id, uint32_t row)
     static const UsVkScalerOptionId kOrder[] = {
         USVK_OPTION_QUALITY, USVK_OPTION_SHARPNESS, USVK_OPTION_FSR4_VARIANT, USVK_OPTION_XESS_VARIANT,
         USVK_OPTION_DLSS_BACKEND, USVK_OPTION_DLSS_PRESET, USVK_OPTION_REACTIVE_MASK, USVK_OPTION_FRAME_GEN,
-        USVK_OPTION_FRAME_GEN_BACKEND, USVK_OPTION_FRAME_GEN_MULTIPLIER, USVK_OPTION_FRAME_GEN_MIN_FPS,
+        USVK_OPTION_FRAME_GEN_BACKEND, USVK_OPTION_FRAME_GEN_TARGET, USVK_OPTION_FRAME_GEN_MULTIPLIER,
+        USVK_OPTION_FRAME_GEN_MIN_FPS,
         USVK_OPTION_DLSS5_MODEL, USVK_OPTION_DLSS5_SCALE, USVK_OPTION_DLSS5_INTENSITY, USVK_OPTION_DLSS5_STYLE,
         USVK_OPTION_DLSS5_TEMPORAL, USVK_OPTION_DLSS5_TIER
     };
@@ -803,8 +822,11 @@ bool usvkSettingsShowOption(const UsVkSettings *settings, UsVkScalerOptionId opt
 {
     if (!settings || !usvkScalerOptionVisible(settings->scaler, option))
         return false;
+    if (option == USVK_OPTION_FRAME_GEN_MULTIPLIER &&
+        settings->values[USVK_OPTION_FRAME_GEN_TARGET] != (float)USVK_FRAMEGEN_TARGET_NONE)
+        return false;
     if (option == USVK_OPTION_FRAME_GEN_BACKEND || option == USVK_OPTION_FRAME_GEN_MULTIPLIER ||
-        option == USVK_OPTION_FRAME_GEN_MIN_FPS)
+        option == USVK_OPTION_FRAME_GEN_MIN_FPS || option == USVK_OPTION_FRAME_GEN_TARGET)
         return settings->values[USVK_OPTION_FRAME_GEN] != 0.0f;
     return true;
 }
@@ -820,6 +842,7 @@ bool usvkSettingsNeedNewUpscaler(const UsVkSettings *from, const UsVkSettings *t
         case USVK_OPTION_FRAME_GEN_BACKEND:
         case USVK_OPTION_FRAME_GEN_MULTIPLIER:
         case USVK_OPTION_FRAME_GEN_MIN_FPS:
+        case USVK_OPTION_FRAME_GEN_TARGET:
         case USVK_OPTION_DLSS5_INTENSITY:
         case USVK_OPTION_DLSS5_STYLE:
             continue;
@@ -829,4 +852,83 @@ bool usvkSettingsNeedNewUpscaler(const UsVkSettings *from, const UsVkSettings *t
         }
     }
     return false;
+}
+
+bool usvkSettingsGetFrameGen(const UsVkSettings *settings, float displayHz, UsVkFrameGenSettings *outFrameGen)
+{
+    UsVkFrameGenSettings result;
+    memset(&result, 0, sizeof(result));
+    result.multiplier = 1u;
+    if (settings && usvkScalerHasOption(settings->scaler, USVK_OPTION_FRAME_GEN) &&
+        settings->values[USVK_OPTION_FRAME_GEN] != 0.0f) {
+        const float most = usvkScalerOptionGetDescriptor(USVK_OPTION_FRAME_GEN_MULTIPLIER)->maximum;
+        const float target = settings->values[USVK_OPTION_FRAME_GEN_TARGET];
+        float multiplier = settings->values[USVK_OPTION_FRAME_GEN_MULTIPLIER];
+        result.enabled = true;
+        result.minFps = fmaxf(settings->values[USVK_OPTION_FRAME_GEN_MIN_FPS], 0.0f);
+        result.targetFps = target == (float)USVK_FRAMEGEN_TARGET_DISPLAY ? displayHz : target;
+        if (!(result.targetFps > 0.0f) || !isfinite(result.targetFps))
+            result.targetFps = 0.0f;
+        if (result.targetFps > 0.0f)
+            multiplier = result.minFps > 0.0f ? ceilf(result.targetFps / result.minFps - 0.01f) : most;
+        else if (multiplier == 0.0f && displayHz > 0.0f)
+            multiplier = most;
+        result.multiplier = (uint32_t)fminf(fmaxf(multiplier, 2.0f), most);
+    }
+    if (outFrameGen)
+        *outFrameGen = result;
+    return result.enabled;
+}
+
+static size_t append(char *text, size_t size, size_t used, const char *key, const char *value)
+{
+    const size_t room = used < size ? size - used : 0u;
+    return used + (size_t)snprintf(room ? text + used : NULL, room, "%s%s=%s", used ? ";" : "", key, value);
+}
+
+uint32_t usvkSettingsToString(const UsVkSettings *settings, char *outText, uint32_t textSize)
+{
+    if (!outText)
+        textSize = 0u;
+    if (textSize)
+        outText[0] = '\0';
+    if (!settings)
+        return 0u;
+    size_t used = append(outText, textSize, 0u, "scaler", usvkScalerGetKey(settings->scaler));
+    for (int i = 0; i < USVK_OPTION_COUNT; ++i) {
+        char value[64];
+        usvkSettingsGetText(settings, (UsVkScalerOptionId)i, value, sizeof(value));
+        used = append(outText, textSize, used, usvkScalerOptionGetDescriptor((UsVkScalerOptionId)i)->key, value);
+    }
+    return (uint32_t)used;
+}
+
+/* Finds `key` in "a=1;b=2" and copies what it is. */
+static bool find_value(const char *text, const char *key, char *out, size_t size)
+{
+    const size_t length = strlen(key);
+    while (text && *text) {
+        const char *const end = strchr(text, ';');
+        const size_t whole = end ? (size_t)(end - text) : strlen(text);
+        if (whole > length && text[length] == '=' && !strncmp(text, key, length)) {
+            const size_t count = whole - length - 1u < size - 1u ? whole - length - 1u : size - 1u;
+            memcpy(out, text + length + 1u, count);
+            out[count] = '\0';
+            return true;
+        }
+        text = end ? end + 1 : NULL;
+    }
+    return false;
+}
+
+void usvkSettingsFromString(UsVkSettings *settings, const char *text)
+{
+    char value[64];
+    if (!settings)
+        return;
+    if (find_value(text, "scaler", value, sizeof(value)))
+        usvkSettingsInit(settings, value);
+    for (int i = 0; i < USVK_OPTION_COUNT; ++i)
+        if (find_value(text, usvkScalerOptionGetDescriptor((UsVkScalerOptionId)i)->key, value, sizeof(value)))
+            usvkSettingsSet(settings, (UsVkScalerOptionId)i, value);
 }

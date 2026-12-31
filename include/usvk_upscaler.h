@@ -19,6 +19,9 @@ extern "C" {
 
 typedef struct UsVkUpscalerContext UsVkUpscalerContext;
 
+/* The largest useful UsVkUpscalerCreateInfo::frameSlots. Frame generators take 4 frames in flight, always. */
+#define USVK_MAX_FRAME_SLOTS 8u
+
 enum {
     USVK_UPSCALER_FLAG_HDR_INPUT = 1u << 0,
     USVK_UPSCALER_FLAG_INVERTED_DEPTH = 1u << 1,
@@ -60,6 +63,8 @@ typedef struct UsVkUpscalerCreateInfo {
     UsVkDlssBackend dlssBackend;
     UsVkDlssPreset dlssPreset;
     bool useReactiveMask;
+    /* How many frames you may have in flight at once. 0 is 3, and more than USVK_MAX_FRAME_SLOTS counts as that. Some
+     * scalers take memory for each, so ask for no more than you use. */
     uint32_t frameSlots;
 
     /* Optional VFS/disk asset loader for FSR 4.1.2, XeSS U-Net, and the DLSS 4 model. */
@@ -121,6 +126,19 @@ typedef struct UsVkUpscalerStatus {
     uint32_t traits; /* USVK_TRAIT_... */
     uint32_t reserved[15];
 } UsVkUpscalerStatus;
+
+/* What to tell the library about a picture made for a surface format. */
+typedef struct UsVkColorDescription {
+    bool hdr;
+    bool linear;            /* what a shader reads is linear, as from any sRGB format */
+    uint32_t upscalerFlags; /* add to UsVkUpscalerCreateInfo::flags, for a scaler after tone mapping */
+    uint32_t frameGenFlags; /* add to UsVkFrameGenCreateInfo::flags */
+    UsVkFrameGenTransferFunction transferFunction;
+    float maxLuminance;     /* for frame generation, if the display does not say */
+    uint32_t reserved[10];
+} UsVkColorDescription;
+
+void usvkDescribeColor(VkFormat format, VkColorSpaceKHR colorSpace, UsVkColorDescription *outDescription);
 
 bool usvkUpscalerGetExactRenderExtent(
     UsVkScalerId scaler,

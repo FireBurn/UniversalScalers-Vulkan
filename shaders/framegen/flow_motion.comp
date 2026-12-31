@@ -1,0 +1,33 @@
+#version 460
+// Copyright (C) 2026 Q2RTX contributors
+// SPDX-License-Identifier: MIT
+//
+// Turns FSR 3's optical flow into motion vectors, for hosts that have only the picture. Each block takes the vector of
+// its neighbourhood that is nearest to the others, which drops the stray ones.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform isampler2D flow;
+layout(binding = 1, rg16f) uniform writeonly image2D motion;
+layout(push_constant) uniform Constants { vec2 scale; } c;
+
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy), last = textureSize(flow, 0) - 1;
+    if (any(greaterThan(p, last)))
+        return;
+    vec2 v[9];
+    for (int i = 0; i < 9; ++i)
+        v[i] = vec2(texelFetch(flow, clamp(p + ivec2(i % 3, i / 3) - 1, ivec2(0), last), 0).xy);
+    vec2 best = v[4];
+    float least = 1e30;
+    for (int i = 0; i < 9; ++i) {
+        float sum = i == 4 ? -0.5 : 0.0; // of equals, its own
+        for (int j = 0; j < 9; ++j)
+            sum += distance(v[i], v[j]);
+        if (sum < least) {
+            least = sum;
+            best = v[i];
+        }
+    }
+    imageStore(motion, p, vec4(best * c.scale, 0.0, 0.0));
+}

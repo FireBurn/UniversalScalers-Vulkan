@@ -1008,6 +1008,31 @@ FFX_API FfxErrorCode ffxFrameInterpolationPrepare(FfxFrameInterpolationContext* 
     return FFX_OK;
 }
 
+// Takes the place of what the dispatch did for a new frame, so that a frame nothing is generated from still becomes the
+// previous one.
+FfxErrorCode usvkFrameInterpolationStoreSource(FfxFrameInterpolationContext* context, FfxCommandList commandList,
+    const FfxApiResource* source, uint64_t frameID, bool reset)
+{
+    FfxFrameInterpolationContext_Private* contextPrivate = (FfxFrameInterpolationContext_Private*)(context);
+    FfxInterface* backend = &contextPrivate->contextDescription.backendInterface;
+
+    contextPrivate->constants.Reset = reset || contextPrivate->dispatchCount == 0 || frameID != contextPrivate->previousFrameID + 1;
+    contextPrivate->previousFrameID = frameID;
+    contextPrivate->dispatchCount++;
+    std::swap(contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE],
+              contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5]);
+    std::swap(contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE],
+              contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5]);
+
+    FfxGpuJobDescription copyJob = {FFX_GPU_JOB_COPY};
+    FFX_VALIDATE(backend->fpRegisterResource(backend, source, contextPrivate->effectContextId, &copyJob.copyJobDescriptor.src));
+    copyJob.copyJobDescriptor.dst = contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5];
+    backend->fpScheduleGpuJob(backend, &copyJob);
+    const FfxErrorCode result = backend->fpExecuteGpuJobs(backend, commandList, contextPrivate->effectContextId);
+    backend->fpUnregisterResources(backend, commandList, contextPrivate->effectContextId);
+    return result;
+}
+
 FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext* context, const FfxFrameInterpolationDispatchDescription* params)
 {
     FfxFrameInterpolationContext_Private*         contextPrivate = (FfxFrameInterpolationContext_Private*)(context);
@@ -1026,20 +1051,6 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
         FFX_VALIDATE(fsr3FrameInterpolationDebugCheckDispatch(contextPrivate, params));
     }
 
-    const bool bReset = (contextPrivate->dispatchCount == 0) || params->reset;
-    const bool bFrameID_Decreased   = params->frameID < contextPrivate->previousFrameID;
-    const bool bFrameID_Skipped     = (params->frameID - contextPrivate->previousFrameID) > 1;
-    const bool bDisjointFrameID     = bFrameID_Decreased || bFrameID_Skipped;
-    const bool bNewFrame            = (contextPrivate->dispatchCount == 0) || params->frameID != contextPrivate->previousFrameID;
-    contextPrivate->previousFrameID = params->frameID;
-    contextPrivate->dispatchCount++;
-    if (bNewFrame)
-    {
-        std::swap(contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE],
-                  contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5]);
-        std::swap(contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_PREVIOUS_INTERPOLATION_SOURCE],
-                  contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5]);
-    }
     contextPrivate->constants._pad1 = (params->interpolationPhase > 0.0f && params->interpolationPhase < 1.0f) ? params->interpolationPhase : 0.5f;
 
     contextPrivate->constants.renderSize[0]         = params->renderSize.width;
@@ -1051,7 +1062,7 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
     contextPrivate->constants.upscalerTargetSize[0] = params->interpolationRect.width;
     contextPrivate->constants.upscalerTargetSize[1] = params->interpolationRect.height;
     contextPrivate->constants.Mode                  = 0;
-    contextPrivate->constants.Reset                 = bNewFrame ? (bReset || bDisjointFrameID) : (contextPrivate->constants.Reset || params->reset);
+    contextPrivate->constants.Reset                 = contextPrivate->constants.Reset || params->reset;
     contextPrivate->constants.deltaTime             = params->frameTimeDelta;
     contextPrivate->constants.HUDLessAttachedFactor = params->currentBackBuffer_HUDLess.resource ? 1 : 0;
 
@@ -1298,21 +1309,6 @@ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext*
         {
             scheduleDispatchGameVectorFieldInpaintingPyramid();
             scheduleDispatch(contextPrivate, &contextPrivate->pipelineDebugView, displayDispatchSizeX, displayDispatchSizeY);
-        }
-
-        // store current buffer
-        if (bNewFrame)
-        {
-            FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
-            FfxResourceInternal  copySources[_countof(copyJobs)] = { contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE] };
-            FfxResourceInternal destSources[_countof(copyJobs)] = { contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RESERVED_5] };
-
-            for (int i = 0; i < _countof(copyJobs); ++i)
-            {
-                copyJobs[i].copyJobDescriptor.src = copySources[i];
-                copyJobs[i].copyJobDescriptor.dst = destSources[i];
-                contextPrivate->contextDescription.backendInterface.fpScheduleGpuJob(&contextPrivate->contextDescription.backendInterface, &copyJobs[i]);
-            }
         }
 
         // declare internal resources needed

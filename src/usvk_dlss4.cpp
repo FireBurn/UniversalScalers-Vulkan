@@ -241,7 +241,7 @@ UsVkResult createContext(
     UsVkDlss4Layer layers[kLayers];
     usvkDlss4GetLayers(c->output, 0, layers);
     c->tokens = {layers[0].width, layers[0].height};
-    c->slots = std::max(info->frameSlots, 2u) + 1u;
+    c->slots = std::clamp(info->frameSlots, 2u, USVK_MAX_FRAME_SLOTS) + 1u;
 
     const bool matrices = supportsLayerMatrices(info->instance, info->physicalDevice, caps);
     const bool inverted = (info->flags & USVK_UPSCALER_FLAG_INVERTED_DEPTH) != 0u;

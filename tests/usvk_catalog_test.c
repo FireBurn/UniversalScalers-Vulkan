@@ -162,5 +162,39 @@ int main(void)
         CHECK(usvkSettingsNeedNewUpscaler(&b, &a));
     }
 
+    {
+        UsVkSettings a, b;
+        UsVkFrameGenSettings fg;
+        char text[1024], small[8];
+        usvkSettingsInit(&a, "fsr4");
+        CHECK(!usvkSettingsGetFrameGen(&a, 60.0f, &fg) && !fg.enabled);
+        CHECK(!usvkSettingsShowOption(&a, USVK_OPTION_FRAME_GEN_TARGET));
+        usvkSettingsSet(&a, USVK_OPTION_FRAME_GEN, "1");
+        CHECK(usvkSettingsGetFrameGen(&a, 60.0f, &fg) && fg.enabled && fg.multiplier == 2u && fg.targetFps == 0.0f);
+        CHECK(usvkSettingsShowOption(&a, USVK_OPTION_FRAME_GEN_MULTIPLIER));
+        usvkSettingsSet(&a, USVK_OPTION_FRAME_GEN_MULTIPLIER, "auto");
+        CHECK(usvkSettingsGetFrameGen(&a, 144.0f, &fg) && fg.multiplier == 6u);
+        CHECK(usvkSettingsGetFrameGen(&a, 0.0f, &fg) && fg.multiplier == 2u);
+        usvkSettingsSet(&a, USVK_OPTION_FRAME_GEN_TARGET, "display");
+        CHECK(usvkSettingsGetFrameGen(&a, 144.0f, &fg) && fg.targetFps == 144.0f && fg.multiplier >= 2u);
+        CHECK(!usvkSettingsShowOption(&a, USVK_OPTION_FRAME_GEN_MULTIPLIER));
+        usvkSettingsSet(&a, USVK_OPTION_FRAME_GEN_TARGET, "120");
+        CHECK(usvkSettingsGetFrameGen(&a, 0.0f, &fg) && fg.targetFps == 120.0f);
+
+        const uint32_t length = usvkSettingsToString(&a, text, sizeof(text));
+        CHECK(length == strlen(text) && length < sizeof(text));
+        CHECK(usvkSettingsToString(&a, small, sizeof(small)) == length && strlen(small) == sizeof(small) - 1u);
+        usvkSettingsInit(&b, "dlss");
+        usvkSettingsFromString(&b, text);
+        CHECK(b.scaler == a.scaler && memcmp(a.values, b.values, sizeof(a.values)) == 0);
+        /* What a version does not know, and text without a scaler. */
+        usvkSettingsFromString(&b, "frame_gen_target=60;from_the_future=3;;=;nonsense");
+        CHECK(b.scaler == a.scaler && b.values[USVK_OPTION_FRAME_GEN_TARGET] == 60.0f && b.values[USVK_OPTION_FRAME_GEN] == 1.0f);
+        usvkSettingsFromString(&b, "sharpness=0.5;scaler=xess");
+        CHECK(b.scaler == USVK_SCALER_XESS);
+        usvkSettingsFromString(&b, "");
+        CHECK(b.scaler == USVK_SCALER_XESS);
+    }
+
     return failures == 0 ? 0 : 1;
 }

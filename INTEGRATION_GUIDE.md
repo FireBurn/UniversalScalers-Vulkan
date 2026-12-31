@@ -92,13 +92,35 @@ for (uint32_t i = 0; i < usvkScalerOptionGetCount(); ++i)
 
 Saved text that makes no sense becomes something that does. `usvkSettingsGetText` gives the text to save.
 
+To keep everything in one string instead, `usvkSettingsToString` writes `scaler=fsr4;quality=balanced;…` and `usvkSettingsFromString` reads it back. It only changes what the text names, so call `usvkSettingsInit` first.
+
 For the menu:
 
 - `usvkScalerGetMenuScaler(row)`: the scalers, from row 0 until it returns -1. `usvkScalerGetDescriptor` has their labels and descriptions.
 - `usvkScalerGetMenuOption(id, row)`: the options of a scaler, from row 0 until it returns -1. `usvkScalerOptionGetDescriptor` says whether an option is a switch, a list or a range, and what is in it.
 - `usvkSettingsShowOption(&settings, option)`: whether to show it now.
-- `usvkCheckScalerSupport` and `usvkEvaluateOption`: what works on this card, to grey out the rest.
-- `usvkDescribeScaler` and `usvkDescribeUnavailable`: a line of text for the player.
+- `usvkCheckScalerSupport` for a scaler and `usvkEvaluateOption` for the choices of an option: what works on this card and with these files, to grey out the rest.
+- `usvkDescribeScaler` and `usvkDescribeUnavailable`: a line of text for the player. They do not say which row to grey out.
+
+```c
+int id;
+for (uint32_t row = 0; (id = usvkScalerGetMenuScaler(row)) >= 0; ++row) {
+    const char *why = "";
+    bool works = usvkCheckScalerSupport(&caps, &installed, id, &why);
+    add_row(usvkScalerGetDescriptor(id)->label, works, why);        /* grey if it does not, with why as a tooltip */
+}
+for (uint32_t row = 0; (id = usvkScalerGetMenuOption(settings.scaler, row)) >= 0; ++row) {
+    const UsVkOptionDescriptor *option = usvkScalerOptionGetDescriptor(id);
+    UsVkChoiceAvailability state[USVK_MAX_OPTIONS];
+    uint32_t count = usvkEvaluateOption(&caps, &installed, id, state, USVK_MAX_OPTIONS);
+    if (!usvkSettingsShowOption(&settings, id))
+        continue;
+    for (uint32_t c = 0; c < count && c < USVK_MAX_OPTIONS; ++c)    /* none for a range */
+        add_choice(option->label, option->choices[c].label, state[c].available, state[c].reason);
+}
+```
+
+`usvkWriteReport` writes all of that as text, for a log or a bug report.
 
 Use the counts from these functions, not the `_COUNT` values in the headers. A newer library may have more.
 
@@ -131,8 +153,48 @@ At the end, `usvkUpscalerDestroy(context)`.
 
 1. `usvkFrameGenCreate(&createInfo, &context)`, with a swapchain of at least `usvkFrameGenRequiredImageCountMulti` images. If your color is linear, set `USVK_FRAMEGEN_FLAG_LINEAR_COLOR`.
 2. Each frame, `usvkFrameGenPrepare` with depth, motion vectors and camera, then `usvkFrameGenDispatch` once per frame to generate. `interpolationPhase` is its place between the previous frame (0) and this one (1). Give it the picture without the interface, and draw the interface on each frame afterwards.
-3. Present the generated frames, then the real one. `usvkFrameGenAcquireImages` and `usvkFrameGenBuildMultiPresentPlan` help. After a reset show only the real frame: `usvkFrameGenShouldPresentGenerated` tells you.
+3. Present the generated frames, then the real one. After a reset show only the real frame: `usvkFrameGenShouldPresentGenerated` tells you.
 4. `usvkFrameGenRetireFrame` once the GPU has finished, and `usvkFrameGenDestroy` at the end.
+
+If a create call fails, `errorText` has the reason. `usvkFrameGenAcceptsFormat` says which color formats work: 8-bit RGBA and BGRA, also as sRGB, both 10-bit orders and RGBA16F. Its comment has the image usage they need. For a swapchain's format and color space, `usvkDescribeColor` gives the flags, the transfer function and the luminance to pass on. `frameSlots` has no use above `USVK_MAX_FRAME_SLOTS`.
+
+### How many, and when
+
+`usvkSettingsGetFrameGen` gives what the player chose, and `usvkFrameGenPace` turns that into the frames to show for each rendered one:
+
+```c
+UsVkFrameGenSettings chosen;
+usvkSettingsGetFrameGen(&settings, displayHz, &chosen);
+
+UsVkFrameGenPacingInfo info = { .now = usvkFrameGenGetTime(), .heldMilliseconds = held, .displayHz = displayHz,
+    .multiplier = chosen.multiplier, .targetFps = chosen.targetFps, .minFps = chosen.minFps, .reset = reset };
+UsVkFrameGenPacing pacing;
+usvkFrameGenPace(&pacer, &info, &pacing);          /* pacer: a UsVkFrameGenPacer you keep, zeroed at first */
+for (uint32_t i = 0; i < pacing.frameCount; ++i)
+    if (pacing.frames[i].generated)
+        dispatch(pacing.frames[i].phase);          /* and show each at its presentTime */
+```
+
+- Never more frames than the display has refreshes for. Pass a `displayHz` of 0 for no limit. The present mode makes no difference to that.
+- With a multiplier, every rendered frame is shown. *Auto* generates as many between them as fit: 60 on a 60 Hz display from 30, and none from 40.
+- With a target, rendered frames are topped up to that rate: 60 from 40. They are then not always shown themselves.
+- `heldMilliseconds` is how long presenting held the game up. Without it, a game that is slowed down by too many frames looks like one that needs more.
+- Call `usvkFrameGenPrepare` for every rendered frame, also when none is generated. The next one needs it.
+
+### Presenting
+
+`usvkFrameGenPresenterCreate` takes your swapchain, and `usvkFrameGenPresenterPresent` then acquires, copies, draws your interface through `recordOverlay`, submits, waits until each frame is due and presents it. Call it from a thread of its own, as it waits. It also returns how long it was held up, for `heldMilliseconds`: with such a thread, use the game's wait for it instead.
+
+To do it yourself, `usvkFrameGenAcquireImages` and `usvkFrameGenBuildMultiPresentPlan` help.
+
+### Only the finished picture
+
+An emulator or a layer may have no depth, motion vectors or camera. Set `USVK_FRAMEGEN_FLAG_COLOR_ONLY`:
+
+- `usvkFrameGenPrepare` needs only `commandBuffer`, `frameIndex`, `frameTimeMilliseconds`, `reset`, `transferFunction` and `color`. `usvkFrameGenDispatch` needs the same, with `output` and `interpolationPhase`.
+- `color` can be another image each time, such as one of the swapchain. Take it out of `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR` first.
+- The library finds the motion in the pictures. That is never as good as real motion vectors, and the first frames after a reset are the worst. XeSS and FSR 4 do best at it, and FSR 3 is the fastest. `usvkSelectFrameGen` does not know about this, so for *Auto* you may want to try XeSS first.
+- The interface is part of the picture, and moves with what is behind it.
 
 ## 7. Ship the game
 

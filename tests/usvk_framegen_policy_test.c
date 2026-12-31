@@ -1,6 +1,8 @@
 #include "usvk_framegen.h"
 
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static int failures;
 
@@ -31,8 +33,150 @@ static VkResult acquire_sequence(void *user_data, VkSemaphore semaphore,
     } \
 } while (0)
 
+typedef struct {
+    double shownFps, gameFps;
+    double worstGap; /* furthest that a gap between shown frames is from the average, in averages */
+    uint32_t mostGenerated;
+    unsigned changes; /* how often the number of frames changed after the start */
+} Played;
+
+/* Four seconds of a game that alone takes 1 / fps for a frame, give or take `uneven` of that, and `cost` ms more for each
+ * generated one. The display holds it up if it shows more than displayHz. */
+static Played play(double fps, float displayHz, uint32_t multiplier, float target, float minFps, double cost, double uneven)
+{
+    UsVkFrameGenPacer pacer = {0};
+    UsVkFrameGenPacing out = {0};
+    Played r = {0};
+    double now = 100.0, free = 0.0, held = 0.0, last = 0.0, gaps = 0.0, times[4096];
+    unsigned shown = 0u, frames = 0u;
+    uint32_t before = 0u;
+    for (unsigned i = 0u; now < 104.0; ++i) {
+        const double work = (1.0 + uneven * ((int)(i * 7u % 5u) - 2) * 0.5) / fps + out.generatedCount * cost * 1e-3;
+        now += work + held;
+        UsVkFrameGenPacingInfo info = {0};
+        info.now = now;
+        info.heldMilliseconds = (float)(held * 1e3);
+        info.displayHz = displayHz;
+        info.multiplier = multiplier;
+        info.targetFps = target;
+        info.minFps = minFps;
+        CHECK(usvkFrameGenPace(&pacer, &info, &out));
+        CHECK(out.frameCount >= 1u && out.frameCount <= USVK_FRAMEGEN_MAX_SLOTS);
+        for (uint32_t f = 0u; f < out.frameCount; ++f) {
+            CHECK(out.frames[f].phase > 0.0f && out.frames[f].phase <= 1.0f);
+            CHECK(out.frames[f].generated || out.frames[f].phase == 1.0f);
+            CHECK(!f || out.frames[f].presentTime > out.frames[f - 1u].presentTime);
+            if (now > 102.0 && shown < 4096u)
+                times[shown++] = out.frames[f].presentTime;
+        }
+        held = 0.0;
+        if (displayHz > 0.0f) { /* room for three waiting frames */
+            const double refresh = 1.0 / displayHz;
+            for (uint32_t f = 0u; f < out.frameCount; ++f)
+                free = fmax(free, out.frames[f].presentTime) + refresh;
+            held = fmax(free - out.frames[out.frameCount - 1u].presentTime - 3.0 * refresh, 0.0);
+        }
+        if (now > 102.0) {
+            ++frames;
+            r.mostGenerated = out.generatedCount > r.mostGenerated ? out.generatedCount : r.mostGenerated;
+            r.changes += before && before != out.frameCount;
+        }
+        before = out.frameCount;
+        last = now;
+    }
+    r.gameFps = frames / (last - 102.0);
+    r.shownFps = (shown - 1u) / (times[shown - 1u] - times[0]);
+    gaps = 1.0 / r.shownFps;
+    for (unsigned i = 1u; i < shown; ++i)
+        r.worstGap = fmax(r.worstGap, fabs(times[i] - times[i - 1u] - gaps) / gaps);
+    return r;
+}
+
+#define NEAR(a, b) (fabs((a) - (b)) < 0.03 * (b))
+
+static void test_pacing(void)
+{
+    UsVkFrameGenPacer pacer = {0};
+    UsVkFrameGenPacingInfo info = {0};
+    UsVkFrameGenPacing out;
+    Played r;
+    CHECK(!usvkFrameGenPace(NULL, &info, &out) && !usvkFrameGenPace(&pacer, NULL, &out) && !usvkFrameGenPace(&pacer, &info, NULL));
+    const double t = usvkFrameGenGetTime();
+    CHECK(usvkFrameGenGetTime() >= t);
+    /* The first frame has nothing before it. */
+    info.now = 1.0;
+    info.multiplier = 4u;
+    CHECK(usvkFrameGenPace(&pacer, &info, &out) && out.frameCount == 1u && !out.generatedCount);
+
+    /* A multiplier is the most: what the display has no refresh for is not generated. */
+    r = play(30.0, 0.0f, 2u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(NEAR(r.shownFps, 60.0) && r.worstGap < 0.02);
+    r = play(30.0, 144.0f, 4u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(NEAR(r.shownFps, 120.0) && NEAR(r.gameFps, 30.0));
+    r = play(30.0, 60.0f, 6u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(NEAR(r.shownFps, 60.0) && NEAR(r.gameFps, 30.0) && !r.changes);
+    r = play(40.0, 60.0f, 6u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(!r.mostGenerated && NEAR(r.gameFps, 40.0));
+    r = play(60.0, 60.0f, 2u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(!r.mostGenerated && NEAR(r.gameFps, 60.0));
+    r = play(300.0, 60.0f, 2u, 0.0f, 0.0f, 0.0, 0.0); /* held to 60 by the display, and that is no reason to generate */
+    CHECK(!r.mostGenerated);
+    r = play(50.0, 144.0f, 1u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(!r.mostGenerated);
+
+    /* What generating costs is not taken for a slower game that has room for more. */
+    r = play(65.0, 144.0f, 6u, 0.0f, 0.0f, 3.0, 0.0);
+    CHECK(r.mostGenerated == 1u && !r.changes);
+
+    /* Uneven arrivals are shown evenly. */
+    r = play(48.0, 144.0f, 3u, 0.0f, 0.0f, 0.0, 0.0);
+    CHECK(NEAR(r.shownFps, 144.0) && !r.changes);
+    r = play(44.0, 144.0f, 3u, 0.0f, 0.0f, 0.0, 0.3);
+    CHECK(NEAR(r.shownFps, 132.0) && r.worstGap < 0.35);
+
+    /* A target is met whatever the game does, with an even beat. */
+    r = play(40.0, 60.0f, 6u, 60.0f, 0.0f, 0.0, 0.0);
+    CHECK(NEAR(r.shownFps, 60.0) && NEAR(r.gameFps, 40.0) && r.worstGap < 0.1);
+    r = play(45.0, 144.0f, 6u, 120.0f, 0.0f, 0.0, 0.1);
+    CHECK(NEAR(r.shownFps, 120.0) && r.worstGap < 0.35);
+    r = play(50.0, 60.0f, 6u, 144.0f, 0.0f, 0.0, 0.0); /* no more than the display shows */
+    CHECK(NEAR(r.shownFps, 60.0));
+    r = play(70.0, 144.0f, 6u, 60.0f, 0.0f, 0.0, 0.0);
+    CHECK(!r.mostGenerated && NEAR(r.shownFps, 70.0));
+
+    /* Too slow to generate from. */
+    r = play(25.0, 144.0f, 2u, 0.0f, 30.0f, 0.0, 0.0);
+    CHECK(!r.mostGenerated);
+    r = play(35.0, 144.0f, 2u, 0.0f, 30.0f, 0.0, 0.0);
+    CHECK(r.mostGenerated == 1u && !r.changes);
+}
+
+static void test_formats(void)
+{
+    const VkFormat good[] = { VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,
+        VK_FORMAT_B8G8R8A8_SRGB, VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2R10G10B10_UNORM_PACK32,
+        VK_FORMAT_R16G16B16A16_SFLOAT };
+    for (int b = 0; b < USVK_FRAMEGEN_BACKEND_COUNT; ++b) {
+        for (unsigned i = 0; i < sizeof(good) / sizeof(good[0]); ++i)
+            CHECK(usvkFrameGenAcceptsFormat((UsVkFrameGenBackend)b, good[i]));
+        CHECK(!usvkFrameGenAcceptsFormat((UsVkFrameGenBackend)b, VK_FORMAT_R5G6B5_UNORM_PACK16));
+        CHECK(!usvkFrameGenAcceptsFormat((UsVkFrameGenBackend)b, VK_FORMAT_UNDEFINED));
+    }
+    CHECK(!usvkFrameGenAcceptsFormat(USVK_FRAMEGEN_BACKEND_COUNT, VK_FORMAT_R8G8B8A8_UNORM));
+
+    /* Failure says why. */
+    char why[96] = "old";
+    UsVkFrameGenContext *context = NULL;
+    UsVkFrameGenCreateInfo info = {0};
+    info.errorText = why;
+    info.errorTextSize = sizeof(why);
+    CHECK(usvkFrameGenCreate(&info, &context) != USVK_OK && !context && why[0] && strcmp(why, "old"));
+}
+
 int main(void)
 {
+    test_pacing();
+    test_formats();
     const VkPresentModeKHR immediate[] = { VK_PRESENT_MODE_FIFO_KHR,
                                            VK_PRESENT_MODE_IMMEDIATE_KHR };
     const VkPresentModeKHR mailbox[] = { VK_PRESENT_MODE_FIFO_KHR,

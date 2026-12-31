@@ -518,7 +518,7 @@ static UsVkResult init_xess_backend(
                 rci.physicalDevice = info->physicalDevice;
                 rci.device = info->device;
                 rci.extent = replayExtent;
-                rci.frameSlots = info->frameSlots ? (info->frameSlots > 8u ? 8u : info->frameSlots) : 3u;
+                rci.frameSlots = info->frameSlots ? (info->frameSlots > USVK_MAX_FRAME_SLOTS ? USVK_MAX_FRAME_SLOTS : info->frameSlots) : 3u;
                 rci.model = &model;
                 if (ffxVkXeSSRecoveredCreate(&rci, &ctx->xess.recovered, ctx->reason, sizeof(ctx->reason)) == VK_SUCCESS) {
                     ctx->xess.usingRecovered = true;
@@ -1409,4 +1409,28 @@ void usvkUpscalerDestroy(UsVkUpscalerContext *ctx)
     usvkAsrDestroy(ctx->asr);
     usvkNrDestroy(ctx->nr);
     free(ctx);
+}
+
+void usvkDescribeColor(VkFormat format, VkColorSpaceKHR colorSpace, UsVkColorDescription *out)
+{
+    if (!out)
+        return;
+    memset(out, 0, sizeof(*out));
+    switch (colorSpace) {
+    case VK_COLOR_SPACE_HDR10_ST2084_EXT:
+        out->hdr = true;
+        out->transferFunction = USVK_FRAMEGEN_TRANSFER_PQ;
+        break;
+    case VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT:
+        out->hdr = out->linear = true;
+        out->transferFunction = USVK_FRAMEGEN_TRANSFER_SCRGB;
+        break;
+    default:
+        out->linear = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
+        out->transferFunction = USVK_FRAMEGEN_TRANSFER_SRGB;
+        break;
+    }
+    out->upscalerFlags = out->linear ? (out->hdr ? USVK_UPSCALER_FLAG_HDR_INPUT : 0u) : USVK_UPSCALER_FLAG_ENCODED_COLOR;
+    out->frameGenFlags = out->hdr && out->linear ? USVK_FRAMEGEN_FLAG_LINEAR_COLOR : 0u;
+    out->maxLuminance = out->hdr ? 1000.0f : 1.0f;
 }

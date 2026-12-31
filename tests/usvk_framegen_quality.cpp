@@ -7,10 +7,12 @@
  *
  * usvk_framegen_quality fsr3|fsr4|dlss|xess ASSET_DIR [--device NAME] [--size WxH] [--render WxH]
  *     [--frames N] [--generated N] [--linear 0|1] [--dump PREFIX] [--min-gain DB] [--replay DIR]
- *     [--save DIR] [--inverted 0|1]
+ *     [--save DIR] [--inverted 0|1] [--color-only 0|1] [--format rgba8|bgra8|rgba8-srgb|bgra8-srgb|rgb10|bgr10|rgba16f]
+ *     [--skip N]
  *
  * --replay reads frameN-{color.rgba8,motion.rg32f,depth.r32f,expected.rgba8} instead of
  * rendering the scene, and compares with the expected frames. --save writes such a set.
+ * --skip generates nothing from the first N frames, only prepares them.
  */
 
 #include "usvk_framegen.h"
@@ -69,6 +71,40 @@ std::vector<uint8_t> render(double frame, uint32_t width, uint32_t height)
     return out;
 }
 
+struct Format {
+    const char *name;
+    VkFormat format;
+    int red, blue, bits; /* 16: half floats */
+};
+
+const Format kFormats[] = {
+    {"rgba8", VK_FORMAT_R8G8B8A8_UNORM, 0, 2, 8}, {"bgra8", VK_FORMAT_B8G8R8A8_UNORM, 2, 0, 8},
+    {"rgba8-srgb", VK_FORMAT_R8G8B8A8_SRGB, 0, 2, 8}, {"bgra8-srgb", VK_FORMAT_B8G8R8A8_SRGB, 2, 0, 8},
+    {"rgb10", VK_FORMAT_A2B10G10R10_UNORM_PACK32, 0, 2, 10}, {"bgr10", VK_FORMAT_A2R10G10B10_UNORM_PACK32, 2, 0, 10},
+    {"rgba16f", VK_FORMAT_R16G16B16A16_SFLOAT, 0, 2, 16}};
+
+/* The value of a channel, 0 to 1, in a picture of the format, and back. */
+void put(void *data, size_t pixel, int channel, const Format &f, float value)
+{
+    const int place = channel == 0 ? f.red : channel == 2 ? f.blue : channel;
+    if (f.bits == 16)
+        static_cast<uint16_t *>(data)[pixel * 4 + size_t(channel)] = toHalf(value);
+    else if (f.bits == 8)
+        static_cast<uint8_t *>(data)[pixel * 4 + size_t(place)] = uint8_t(std::lround(value * 255.0f));
+    else if (channel == 3)
+        static_cast<uint32_t *>(data)[pixel] |= 3u << 30;
+    else
+        static_cast<uint32_t *>(data)[pixel] |= uint32_t(std::lround(value * 1023.0f)) << (10 * place);
+}
+
+float get(const void *data, size_t pixel, int channel, const Format &f)
+{
+    const int place = channel == 0 ? f.red : channel == 2 ? f.blue : channel;
+    return f.bits == 16 ? fromHalf(static_cast<const uint16_t *>(data)[pixel * 4 + size_t(channel)])
+        : f.bits == 8 ? float(static_cast<const uint8_t *>(data)[pixel * 4 + size_t(place)]) / 255.0f
+        : float(static_cast<const uint32_t *>(data)[pixel] >> (10 * place) & 1023u) / 1023.0f;
+}
+
 double psnr8(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b)
 {
     double error = 0.0;
@@ -113,10 +149,10 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "usage: %s fsr3|fsr4|dlss|xess ASSET_DIR [options]\n", argv[0]);
         return 2;
     }
-    std::string deviceName, dump, replay, save;
+    std::string deviceName, dump, replay, save, formatName;
     uint32_t w = 1280, h = 720, rw = 640, rh = 360;
-    int frames = 8, generated = 1;
-    bool linear = true, inverted = false;
+    int frames = 8, generated = 1, skip = 0;
+    bool linear = true, inverted = false, colorOnly = false;
     double minGain = -1000.0;
     for (int i = 3; i + 1 < argc; i += 2) {
         const std::string option = argv[i], value = argv[i + 1];
@@ -131,13 +167,26 @@ int main(int argc, char **argv)
         else if (option == "--replay") replay = value;
         else if (option == "--inverted") inverted = std::atoi(argv[i + 1]) != 0;
         else if (option == "--save") save = value;
+        else if (option == "--color-only") colorOnly = value != "0";
+        else if (option == "--format") formatName = value;
+        else if (option == "--skip") skip = std::atoi(argv[i + 1]);
         else { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
     }
     const std::string name = argv[1];
     const UsVkFrameGenBackend backend = name == "dlss" ? USVK_FRAMEGEN_BACKEND_DLSS
         : name == "xess" ? USVK_FRAMEGEN_BACKEND_XESS
         : name == "fsr4" ? USVK_FRAMEGEN_BACKEND_FSR4_ML : USVK_FRAMEGEN_BACKEND_FSR3;
-    if (!replay.empty())
+    if (formatName.empty())
+        formatName = replay.empty() ? "rgba16f" : "rgba8"; /* captured pictures are 8-bit, and the network notices */
+    const Format *const chosen = std::find_if(std::begin(kFormats), std::end(kFormats),
+        [&](const Format &f) { return formatName == f.name; });
+    if (chosen == std::end(kFormats)) {
+        std::fprintf(stderr, "unknown format %s\n", formatName.c_str());
+        return 2;
+    }
+    const Format &layout = *chosen;
+    const VkFormat format = layout.format;
+    if (layout.bits != 16)
         linear = false;
     if (!openDevice(deviceName))
         return 77;
@@ -152,36 +201,43 @@ int main(int argc, char **argv)
         return 77;
     }
 
-    const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    const bool bytes8 = !replay.empty(); /* captured pictures are 8-bit, and the network notices */
-    const VkFormat format = bytes8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+    const VkImageUsageFlags inputUsage = usage;
+    if (layout.format == VK_FORMAT_R8G8B8A8_SRGB || layout.format == VK_FORMAT_B8G8R8A8_SRGB)
+        usage &= ~VkImageUsageFlags(VK_IMAGE_USAGE_STORAGE_BIT);
+    char why[256] = "";
     UsVkFrameGenCreateInfo create{};
     create.physicalDevice = physicalDevice;
     create.device = device;
     create.instance = instance;
     create.getInstanceProcAddr = testInstanceProcAddr();
     create.getDeviceProcAddr = testDeviceProcAddr(instance);
-    create.maxRenderWidth = rw;
-    create.maxRenderHeight = rh;
+    if (!colorOnly) {
+        create.maxRenderWidth = rw;
+        create.maxRenderHeight = rh;
+    }
+    create.errorText = why;
+    create.errorTextSize = sizeof(why);
     create.displayWidth = w;
     create.displayHeight = h;
     create.colorFormat = format;
-    create.flags = (linear ? USVK_FRAMEGEN_FLAG_LINEAR_COLOR : 0u) | (inverted ? USVK_FRAMEGEN_FLAG_DEPTH_INVERTED : 0u);
+    create.flags = (linear ? USVK_FRAMEGEN_FLAG_LINEAR_COLOR : 0u) | (inverted ? USVK_FRAMEGEN_FLAG_DEPTH_INVERTED : 0u) |
+        (colorOnly ? USVK_FRAMEGEN_FLAG_COLOR_ONLY : 0u);
     create.backend = backend;
     create.assetLoader = &loader;
     UsVkFrameGenContext *context = nullptr;
     const UsVkResult created = usvkFrameGenCreate(&create, &context);
     if (created != USVK_OK) {
-        std::printf("%s frame generation on %s: create failed (%s)\n", argv[1], props.deviceName, usvkResultToString(created));
+        std::printf("%s frame generation on %s: create failed (%s)\n", argv[1], props.deviceName, why);
         return 1;
     }
 
-    const GpuImage colour = makeImage(w, h, format), depth = makeImage(rw, rh, VK_FORMAT_R32_SFLOAT);
+    const GpuImage colour = makeImage(w, h, format, usage), depth = makeImage(rw, rh, VK_FORMAT_R32_SFLOAT);
     const GpuImage motion = makeImage(rw, rh, VK_FORMAT_R32G32_SFLOAT);
     std::vector<GpuImage> outputs;
     for (int i = 0; i < generated; ++i)
-        outputs.push_back(makeImage(w, h, format));
+        outputs.push_back(makeImage(w, h, format, usage));
     const VkDeviceSize pixels = VkDeviceSize(w) * h, renderPixels = VkDeviceSize(rw) * rh;
     const VkDeviceSize motionOffset = pixels * 8u * VkDeviceSize(generated + 1), depthOffset = motionOffset + renderPixels * 8u;
     VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -267,9 +323,10 @@ int main(int argc, char **argv)
         for (int i = 0; i < 256; ++i)
             table[i] = toHalf(linear ? decode(float(i) / 255.0f) : float(i) / 255.0f);
         uint16_t *colourData = reinterpret_cast<uint16_t *>(mapped);
+        std::memset(mapped, 0, size_t(pixels) * 4u);
         for (size_t i = 0; i < picture.size(); ++i)
-            if (bytes8)
-                mapped[i] = picture[i];
+            if (layout.bits != 16)
+                put(mapped, i / 4, int(i % 4), layout, float(picture[i]) / 255.0f);
             else
                 colourData[i] = i % 4 == 3 ? toHalf(1.0f) : table[picture[i]];
 
@@ -313,22 +370,24 @@ int main(int argc, char **argv)
         prepare.frameIndex = uint64_t(frame) + 1u;
         prepare.reset = frame == 0;
         prepare.color = {colour.image, format, w, h, VK_IMAGE_LAYOUT_GENERAL, usage};
-        prepare.depth = {depth.image, VK_FORMAT_R32_SFLOAT, rw, rh, VK_IMAGE_LAYOUT_GENERAL, usage};
-        prepare.motionVectors = {motion.image, VK_FORMAT_R32G32_SFLOAT, rw, rh, VK_IMAGE_LAYOUT_GENERAL, usage};
-        prepare.renderWidth = rw;
-        prepare.renderHeight = rh;
-        prepare.motionVectorScaleX = prepare.motionVectorScaleY = 1.0f;
+        if (!colorOnly) {
+            prepare.depth = {depth.image, VK_FORMAT_R32_SFLOAT, rw, rh, VK_IMAGE_LAYOUT_GENERAL, inputUsage};
+            prepare.motionVectors = {motion.image, VK_FORMAT_R32G32_SFLOAT, rw, rh, VK_IMAGE_LAYOUT_GENERAL, inputUsage};
+            prepare.renderWidth = rw;
+            prepare.renderHeight = rh;
+            prepare.motionVectorScaleX = prepare.motionVectorScaleY = 1.0f;
+            prepare.cameraNear = kNear;
+            prepare.cameraFar = kFar;
+            prepare.viewSpaceToMeters = 1.0f;
+            prepare.cameraVerticalFovRadians = kFov;
+            const Camera camera = cameraBetween(frame);
+            const Vec up{0, 1, 0}, right = camera.toWorld({1, 0, 0}), forward = camera.toWorld({0, 0, 1});
+            std::memcpy(prepare.cameraPosition, &camera.position, 12);
+            std::memcpy(prepare.cameraUp, &up, 12);
+            std::memcpy(prepare.cameraRight, &right, 12);
+            std::memcpy(prepare.cameraForward, &forward, 12);
+        }
         prepare.frameTimeMilliseconds = 16.667f;
-        prepare.cameraNear = kNear;
-        prepare.cameraFar = kFar;
-        prepare.viewSpaceToMeters = 1.0f;
-        prepare.cameraVerticalFovRadians = kFov;
-        const Camera camera = cameraBetween(frame);
-        const Vec up{0, 1, 0}, right = camera.toWorld({1, 0, 0}), forward = camera.toWorld({0, 0, 1});
-        std::memcpy(prepare.cameraPosition, &camera.position, 12);
-        std::memcpy(prepare.cameraUp, &up, 12);
-        std::memcpy(prepare.cameraRight, &right, 12);
-        std::memcpy(prepare.cameraForward, &forward, 12);
         prepare.minLuminance = 0.0f;
         prepare.maxLuminance = 80.0f;
         prepare.transferFunction = linear ? USVK_FRAMEGEN_TRANSFER_SCRGB : USVK_FRAMEGEN_TRANSFER_SRGB;
@@ -336,22 +395,24 @@ int main(int argc, char **argv)
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, queries, 0);
         UsVkResult result = usvkFrameGenPrepare(context, &prepare);
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, queries, 1);
-        for (int i = 0; i < generated && result == USVK_OK; ++i) {
+        for (int i = 0; i < generated && result == USVK_OK && frame >= skip; ++i) {
             UsVkFrameGenDispatchDesc dispatch{};
             dispatch.commandBuffer = cmd;
             dispatch.frameIndex = prepare.frameIndex;
             dispatch.reset = frame == 0;
             dispatch.color = prepare.color;
             dispatch.output = {outputs[size_t(i)].image, format, w, h, VK_IMAGE_LAYOUT_GENERAL, usage};
-            dispatch.displayWidth = w;
-            dispatch.displayHeight = h;
             dispatch.frameTimeMilliseconds = prepare.frameTimeMilliseconds;
-            dispatch.cameraNear = kNear;
-            dispatch.cameraFar = kFar;
-            dispatch.viewSpaceToMeters = 1.0f;
-            dispatch.cameraVerticalFovRadians = kFov;
-            dispatch.interpolationWidth = w;
-            dispatch.interpolationHeight = h;
+            if (!colorOnly) {
+                dispatch.displayWidth = w;
+                dispatch.displayHeight = h;
+                dispatch.cameraNear = kNear;
+                dispatch.cameraFar = kFar;
+                dispatch.viewSpaceToMeters = 1.0f;
+                dispatch.cameraVerticalFovRadians = kFov;
+                dispatch.interpolationWidth = w;
+                dispatch.interpolationHeight = h;
+            }
             dispatch.minLuminance = prepare.minLuminance;
             dispatch.maxLuminance = prepare.maxLuminance;
             dispatch.transferFunction = prepare.transferFunction;
@@ -380,18 +441,18 @@ int main(int argc, char **argv)
         uint64_t ticks[3];
         check(vkGetQueryPoolResults(device, queries, 0, 3, sizeof(ticks), ticks, 8,
             VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT), "queries");
-        if (frame == 0)
+        if (frame == 0 || frame < skip)
             continue;
         prepareTimes.push_back(double(ticks[1] - ticks[0]) * props.limits.timestampPeriod * 1e-6);
         dispatchTimes.push_back(double(ticks[2] - ticks[1]) * props.limits.timestampPeriod * 1e-6 / generated);
 
         for (int i = 0; i < generated; ++i) {
-            const uint16_t *read = reinterpret_cast<const uint16_t *>(mapped + pixels * 8u * size_t(i + 1));
+            const uint8_t *read = mapped + pixels * 8u * size_t(i + 1);
             std::vector<uint8_t> image(pixels * 4u, 255);
             for (size_t p = 0; p < image.size(); ++p) {
                 if (p % 4 == 3)
                     continue;
-                const float value = bytes8 ? float(reinterpret_cast<const uint8_t *>(read)[p]) / 255.0f : fromHalf(read[p]);
+                const float value = get(read, p / 4, int(p % 4), layout);
                 broken += !std::isfinite(value);
                 const float shown = linear ? encode(value * 2.0f) : std::clamp(value, 0.0f, 1.0f);
                 image[p] = std::isfinite(value) ? uint8_t(std::lround(shown * 255.0f)) : 0;

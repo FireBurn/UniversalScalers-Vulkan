@@ -30,7 +30,12 @@ enum {
     USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS = 1u << 2,
     USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION = 1u << 3,
     /* Colour images hold linear light rather than display-encoded values. Used by the DLSS and XeSS backends. */
-    USVK_FRAMEGEN_FLAG_LINEAR_COLOR = 1u << 4
+    USVK_FRAMEGEN_FLAG_LINEAR_COLOR = 1u << 4,
+    /* There is only the finished picture. The library supplies its own in place of depth, motion vectors and
+     * camera, and ignores those fields. Prepare then needs commandBuffer, frameIndex, frameTimeMilliseconds, reset,
+     * transferFunction and color, and dispatch the same with output and interpolationPhase. A maxLuminance of 0 is 1, or
+     * 1000 for the HDR transfer functions. maxRenderWidth and maxRenderHeight are ignored too. */
+    USVK_FRAMEGEN_FLAG_COLOR_ONLY = 1u << 5
 };
 
 typedef enum UsVkFrameGenBackend {
@@ -57,6 +62,7 @@ typedef struct UsVkFrameGenCreateInfo {
     uint32_t maxRenderHeight;
     uint32_t displayWidth;
     uint32_t displayHeight;
+    /* That of color and output: see usvkFrameGenAcceptsFormat. */
     VkFormat colorFormat;
     uint32_t flags;
     UsVkFrameGenBackend backend;
@@ -66,7 +72,10 @@ typedef struct UsVkFrameGenCreateInfo {
     VkInstance instance;
     PFN_vkGetInstanceProcAddr getInstanceProcAddr;
     PFN_vkGetDeviceProcAddr getDeviceProcAddr;
-    uint32_t reserved[10];
+    /* Optional: gets the reason if creation fails. */
+    char *errorText;
+    uint32_t errorTextSize;
+    uint32_t reserved[7];
 } UsVkFrameGenCreateInfo;
 
 typedef struct UsVkFrameGenPrepareDesc {
@@ -124,10 +133,21 @@ typedef struct UsVkFrameGenDispatchDesc {
     uint32_t reserved[16];
 } UsVkFrameGenDispatchDesc;
 
+/* Whether a color format works: RGBA8 and BGRA8, also as sRGB, both 10-bit orders and RGBA16F do.
+ *
+ * Give color VK_IMAGE_USAGE_SAMPLED_BIT and VK_IMAGE_USAGE_TRANSFER_SRC_BIT, and output VK_IMAGE_USAGE_SAMPLED_BIT,
+ * VK_IMAGE_USAGE_STORAGE_BIT and VK_IMAGE_USAGE_TRANSFER_DST_BIT. For sRGB formats the transfer bits are enough: they are
+ * copied, and the stored values count as encoded, whatever the flags say. A 10-bit format that the device cannot write
+ * from a shader is converted, which needs a graphics queue. */
+bool usvkFrameGenAcceptsFormat(UsVkFrameGenBackend backend, VkFormat format);
+
 UsVkResult usvkFrameGenCreate(
     const UsVkFrameGenCreateInfo *info,
     UsVkFrameGenContext **outContext);
 
+/* Once per rendered frame, also when no frame is generated from it: the next one needs it. What later frames need is
+ * copied, so color can be any image each time, such as one of a swapchain, and is free again when the GPU has run the
+ * dispatches of this frame. It must not be in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR. */
 UsVkResult usvkFrameGenPrepare(
     UsVkFrameGenContext *context,
     const UsVkFrameGenPrepareDesc *desc);
@@ -276,6 +296,136 @@ bool usvkFrameGenBuildMultiPresentPlan(
     bool interpolationDispatched,
     bool reset,
     UsVkFrameGenMultiPresentPlan *outPlan);
+
+/* ── Pacing ──────────────────────────────────────────────────────────────── */
+
+/* What usvkFrameGenPace remembers from frame to frame. Set it to zero, and keep it. */
+typedef struct UsVkFrameGenPacer {
+    double lastTime;
+    double frameTime;   /* these four are in seconds, and smoothed */
+    double heldTime;
+    double ownTime;     /* what the game takes when nothing is generated */
+    double costTime;    /* what generating adds to that */
+    double contentTime; /* when the last rendered frame was due */
+    double nextShown;   /* the moment in the game that the next shown frame is of */
+    uint32_t frameCount;
+    uint32_t shown;
+    uint32_t settling;  /* frames until costTime is known again */
+    uint32_t reserved[17];
+} UsVkFrameGenPacer;
+
+typedef struct UsVkFrameGenPacingInfo {
+    /* When this rendered frame was ready, from usvkFrameGenGetTime. */
+    double now;
+    /* The time from the last rendered frame to this one. 0: as `now` has it. */
+    float frameTimeMilliseconds;
+    /* How much of that presenting held the game up: on the game's own thread, its waits to acquire and present; with a
+     * thread for presenting, the game's wait for that thread. Not the wait for the GPU. Without this, a game that
+     * too many frames slow down looks like a slow game with room for more. */
+    float heldMilliseconds;
+    /* The most frames a second worth showing, whatever the present mode: with FIFO more would hold the game up, and
+     * otherwise nobody would see them. 0: no limit. */
+    float displayHz;
+    /* From usvkSettingsGetFrameGen. A target tops up the game's frames to that many a second. */
+    uint32_t multiplier;
+    float targetFps;
+    float minFps;
+    bool reset;
+    uint32_t reserved[16];
+} UsVkFrameGenPacingInfo;
+
+typedef struct UsVkFrameGenPacedFrame {
+    double presentTime; /* on the clock of usvkFrameGenGetTime */
+    float phase;        /* for UsVkFrameGenDispatchDesc::interpolationPhase; 1 is the rendered frame */
+    bool generated;
+} UsVkFrameGenPacedFrame;
+
+typedef struct UsVkFrameGenPacing {
+    /* To show in this order. With a target, the rendered frame itself is not always one of them. */
+    UsVkFrameGenPacedFrame frames[USVK_FRAMEGEN_MAX_SLOTS];
+    uint32_t frameCount; /* at least 1 */
+    uint32_t generatedCount;
+    uint32_t reserved[8];
+} UsVkFrameGenPacing;
+
+/* Seconds, from a clock that never goes back. */
+double usvkFrameGenGetTime(void);
+
+/* Which frames to show for a rendered frame and when, so that no more are shown than the display has refreshes for.
+ * Call it once per rendered frame. False if a pointer is NULL. */
+bool usvkFrameGenPace(
+    UsVkFrameGenPacer *pacer,
+    const UsVkFrameGenPacingInfo *info,
+    UsVkFrameGenPacing *outPacing);
+
+/* ── Presenting ──────────────────────────────────────────────────────────── */
+
+typedef struct UsVkFrameGenPresenter UsVkFrameGenPresenter;
+
+typedef struct UsVkFrameGenPresenterCreateInfo {
+    VkPhysicalDevice physicalDevice;
+    VkDevice device;
+    /* As for UsVkFrameGenCreateInfo. */
+    VkInstance instance;
+    PFN_vkGetInstanceProcAddr getInstanceProcAddr;
+    PFN_vkGetDeviceProcAddr getDeviceProcAddr;
+    /* A graphics queue that can present. */
+    VkQueue queue;
+    uint32_t queueFamilyIndex;
+    /* Its images need VK_IMAGE_USAGE_TRANSFER_DST_BIT. */
+    VkSwapchainKHR swapchain;
+    VkFormat format;
+    uint32_t width;
+    uint32_t height;
+    /* Optional: called around each use of the queue. */
+    void (*lockQueue)(void *userData);
+    void (*unlockQueue)(void *userData);
+    void *userData;
+    /* Optional: gets the reason if creation fails. */
+    char *errorText;
+    uint32_t errorTextSize;
+    uint32_t reserved[16];
+} UsVkFrameGenPresenterCreateInfo;
+
+typedef struct UsVkFrameGenPresentFrame {
+    /* Copied to the swapchain, and scaled or converted if the size or format differs. Between a format and its sRGB twin
+     * the stored values stay as they are, unless it is scaled. Needs VK_IMAGE_USAGE_TRANSFER_SRC_BIT, and keeps its
+     * layout. */
+    UsVkFrameGenImage image;
+    double presentTime; /* 0: at once */
+} UsVkFrameGenPresentFrame;
+
+typedef struct UsVkFrameGenPresentDesc {
+    const UsVkFrameGenPresentFrame *frames;
+    uint32_t frameCount;
+    /* Optional: what the first copy waits for. */
+    uint32_t waitSemaphoreCount;
+    const VkSemaphore *waitSemaphores;
+    /* Optional: draws the interface on a frame, after the copy. The image is in
+     * VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL and must stay in it, and needs that usage. */
+    void (*recordOverlay)(void *userData, VkCommandBuffer commandBuffer, VkImage image, uint32_t imageIndex, uint32_t frame);
+    void *userData;
+    /* Optional: signalled when the GPU has read every image. Also if the call fails, as the semaphores are waited for,
+     * except when the device is lost. */
+    VkFence fence;
+    uint32_t reserved[16];
+} UsVkFrameGenPresentDesc;
+
+UsVkResult usvkFrameGenPresenterCreate(
+    const UsVkFrameGenPresenterCreateInfo *info,
+    UsVkFrameGenPresenter **outPresenter);
+
+/* Acquires, copies, submits and presents each frame, and waits until each is due. So call it from a thread that only
+ * presents, or leave presentTime at 0. Returns what Vulkan does: after VK_ERROR_OUT_OF_DATE_KHR, or when it suits after
+ * VK_SUBOPTIMAL_KHR, make a new swapchain and a new presenter. outHeldMilliseconds, optional, gets how long the calls
+ * to acquire and present took. */
+VkResult usvkFrameGenPresenterPresent(
+    UsVkFrameGenPresenter *presenter,
+    const UsVkFrameGenPresentDesc *desc,
+    float *outHeldMilliseconds);
+
+/* Waits for the queue. The swapchain must still be there. */
+void usvkFrameGenPresenterDestroy(UsVkFrameGenPresenter *presenter);
 
 #ifdef __cplusplus
 }

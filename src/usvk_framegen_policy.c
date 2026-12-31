@@ -6,6 +6,8 @@
 #include "usvk_framegen.h"
 
 #include <limits.h>
+#include <math.h>
+#include <string.h>
 
 VkPresentModeKHR usvkFrameGenSelectPresentModeEx(
     bool frameGenerationEnabled,
@@ -305,5 +307,124 @@ bool usvkFrameGenBuildMultiPresentPlan(
     outPlan->interpolationPhases[multiplier - 1u] = 1.0f;
     outPlan->slotCount = multiplier;
     outPlan->multiplier = multiplier;
+    return true;
+}
+
+static double smooth(double old, double now)
+{
+    return old + 0.2 * (now - old);
+}
+
+/* Frames to show per rendered frame, without a target. The limits lie apart so that it does not go back and forth. */
+static uint32_t choose_count(const UsVkFrameGenPacer *p, float displayHz, uint32_t most)
+{
+    if (!(displayHz > 0.0f))
+        return most;
+    const double fits = displayHz * p->ownTime;
+    uint32_t count = 1u;
+    while (count < most && fits >= count + 1u - (count + 1u <= p->shown ? 0.10 : 0.03))
+        ++count;
+    return count;
+}
+
+static void show(UsVkFrameGenPacing *out, double time, double phase, bool generated)
+{
+    UsVkFrameGenPacedFrame *const frame = &out->frames[out->frameCount++];
+    frame->presentTime = time;
+    frame->phase = generated ? (float)fmin(fmax(phase, 0.01), 0.99) : 1.0f;
+    frame->generated = generated;
+    out->generatedCount += generated ? 1u : 0u;
+}
+
+/* Shows the game at an even beat, so rendered frames only when they are on it. */
+static void top_up(UsVkFrameGenPacer *p, double before, double step, uint32_t most, UsVkFrameGenPacing *out)
+{
+    const double now = p->contentTime, interval = now - before;
+    if (step * most < interval)
+        step = interval / most;
+    const double near = 0.05 * step;
+    if (p->nextShown <= before || p->nextShown > now + step)
+        p->nextShown = before + step;
+    while (p->nextShown <= now + near && out->frameCount < most) {
+        /* Shown an interval late, which is what the first moments after the last rendered frame need. */
+        show(out, p->nextShown + interval, (p->nextShown - before) / interval, p->nextShown < now - near);
+        p->nextShown += step;
+    }
+    if (!out->frameCount) {
+        show(out, now + interval, 1.0, false);
+        p->nextShown = now + step;
+    }
+    /* A beat that nearly meets the rendered frames drifts onto them, where nothing has to be generated. */
+    const double ahead = p->nextShown - now, offset = ahead - step * round(ahead / step);
+    if (fabs(offset) < 0.2 * step)
+        p->nextShown -= 0.1 * offset;
+}
+
+bool usvkFrameGenPace(UsVkFrameGenPacer *p, const UsVkFrameGenPacingInfo *info, UsVkFrameGenPacing *outPacing)
+{
+    if (!p || !info || !outPacing)
+        return false;
+    UsVkFrameGenPacing out;
+    memset(&out, 0, sizeof(out));
+
+    const double since = info->frameTimeMilliseconds > 0.0f ? info->frameTimeMilliseconds * 1e-3 : info->now - p->lastTime;
+    if (!p->frameCount || info->reset || !(since > 0.0) || !(since < 0.25)) {
+        memset(p, 0, sizeof(*p));
+        p->frameCount = p->shown = 1u;
+        p->lastTime = p->contentTime = info->now;
+        show(&out, info->now, 1.0, false);
+        *outPacing = out;
+        return true;
+    }
+    p->lastTime = info->now;
+    const double held = info->heldMilliseconds > 0.0f ? fmin(info->heldMilliseconds * 1e-3, since) : 0.0;
+    const bool second = p->frameCount == 1u;
+    p->frameTime = second ? since : smooth(p->frameTime, since);
+    p->heldTime = second ? held : smooth(p->heldTime, held);
+    if (p->frameCount < UINT32_MAX)
+        p->frameCount++;
+
+    /* Generating takes GPU time from the game. Taken for a slower game, that would call for generating yet more. */
+    const double busy = fmax(p->frameTime - p->heldTime, 1e-5);
+    if (p->settling && !--p->settling && p->shown > 1u)
+        p->costTime = fmax(busy - p->ownTime, 0.0);
+    if (!p->settling)
+        p->ownTime = fmax(busy - p->costTime, 1e-5);
+
+    /* An even clock from uneven arrivals. */
+    const double before = p->contentTime, late = info->now - (before + p->frameTime);
+    p->contentTime = fabs(late) > 0.5 * p->frameTime ? info->now : before + p->frameTime + 0.1 * late;
+    const double interval = fmax(p->contentTime - before, 1e-5);
+
+    const bool active = p->shown > 1u;
+    const uint32_t most = info->multiplier && info->multiplier < USVK_FRAMEGEN_MAX_SLOTS
+        ? info->multiplier : USVK_FRAMEGEN_MAX_SLOTS;
+    const double fps = 1.0 / p->ownTime;
+    double target = info->targetFps > 0.0f ? info->targetFps : 0.0;
+    if (target > 0.0 && info->displayHz > 0.0f)
+        target = fmin(target, info->displayHz);
+    if (!p->settling) {
+        /* The first frames say too little about the game. */
+        const bool wanted = p->frameCount > 4u && (target > 0.0 || info->multiplier > 1u) &&
+            (!(info->minFps > 0.0f) || fps >= info->minFps * (active ? 1.0 : 1.05)) &&
+            (!(target > 0.0) || fps < target * (active ? 0.98 : 0.94));
+        const uint32_t shown = !wanted ? 1u : target > 0.0 ? 2u : choose_count(p, info->displayHz, most);
+        if (shown != p->shown) {
+            p->settling = 24u;
+            p->nextShown = 0.0;
+            if (shown == 1u)
+                p->costTime = 0.0;
+        }
+        p->shown = shown;
+    }
+
+    if (p->shown == 1u)
+        show(&out, info->now, 1.0, false);
+    else if (target > 0.0)
+        top_up(p, before, 1.0 / target, most, &out);
+    else
+        for (uint32_t i = 1u; i <= p->shown; ++i)
+            show(&out, p->contentTime + interval * (i - 1u) / p->shown, (double)i / p->shown, i < p->shown);
+    *outPacing = out;
     return true;
 }

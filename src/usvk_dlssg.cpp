@@ -8,6 +8,7 @@
  */
 
 #include "internal/usvk_dlssg.h"
+#include "internal/usvk_framegen_error.h"
 #include "internal/usvk_vk.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlssg_network_spv.h"
@@ -239,7 +240,7 @@ UsVkResult createContext(UsVkDlssgContext *c, const UsVkFrameGenCreateInfo *info
     c->invertedDepth = (info->flags & USVK_FRAMEGEN_FLAG_DEPTH_INVERTED) != 0u;
     c->linearColour = (info->flags & USVK_FRAMEGEN_FLAG_LINEAR_COLOR) != 0u;
     if (!usvkDlssgGetLayout(c->display.width, c->display.height, &c->layout)) {
-        *reason = "output must be larger than 1024 and at most 4096 pixels on its longer side";
+        *reason = "output must be larger than 1024 and at most 4096 pixels on its longer side, and at least 256 on the other";
         return USVK_ERROR_UNSUPPORTED;
     }
 
@@ -525,7 +526,7 @@ UsVkResult usvkDlssgCreate(const UsVkFrameGenCreateInfo *info, UsVkDlssgContext 
         result = USVK_ERROR_INTERNAL;
     }
     if (result != USVK_OK) {
-        std::fprintf(stderr, "DLSS Frame Generation: %s\n", reason.c_str());
+        usvkFrameGenSetError(info, reason.c_str());
         usvkDlssgDestroy(context);
         return result;
     }

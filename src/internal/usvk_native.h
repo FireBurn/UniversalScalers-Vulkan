@@ -59,7 +59,7 @@ void put2(uint8_t *block, uint32_t offset, T x, T y)
 
 bool createBuffer(Device *d, VkDeviceSize size, bool host, Buffer *out);
 bool createImage(Device *d, uint32_t width, uint32_t height, VkFormat format, Image *out,
-    uint32_t mips = 1, bool storage = true, uint32_t layers = 0); /* layers: 0 for a plain 2D image, else an array whose views may reinterpret it */
+    uint32_t mips = 1, bool storage = true, uint32_t layers = 0, VkImageUsageFlags usage = 0); /* layers: 0 for a plain 2D image, else an array whose views may reinterpret it */
 bool createSetLayout(VkDevice device, uint32_t textures, uint32_t surfaces, VkDescriptorSetLayout *out);
 bool createPipelineLayout(VkDevice device, VkDescriptorSetLayout set, uint32_t pushBytes, VkPipelineLayout *out);
 VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipelineLayout layout, bool wave32,

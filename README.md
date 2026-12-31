@@ -43,6 +43,8 @@ Each makes 1 to 5 frames per rendered one, and works with every upscaler.
 | DLSS | Fetched | Any card with FP16 and 16-bit storage |
 | XeSS 1.3 | Fetched | Any card with INT8 dot products |
 
+They want depth, motion vectors and the camera, but can also work from the finished picture alone, for emulators and layers. The library also has the settings, the pacing (a multiplier, as many as fit, or topping up to the display's rate) and the presenting.
+
 ### DLSS 5
 
 DLSS 5 neural rendering redraws the finished picture with NVIDIA's network. Its files are fetched like the others. It has a full network for every supported card and a smaller, lighter one for RDNA 4 only.

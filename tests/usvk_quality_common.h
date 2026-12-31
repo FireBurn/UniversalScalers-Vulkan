@@ -179,7 +179,8 @@ void check(VkResult result, const char *what)
     }
 }
 
-GpuImage makeImage(uint32_t width, uint32_t height, VkFormat format)
+GpuImage makeImage(uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT |
+    VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
 {
     GpuImage out{};
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -188,8 +189,7 @@ GpuImage makeImage(uint32_t width, uint32_t height, VkFormat format)
     info.extent = {width, height, 1};
     info.mipLevels = info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
-    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
-        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.usage = usage;
     check(vkCreateImage(device, &info, nullptr, &out.image), "image");
     VkMemoryRequirements req;
     vkGetImageMemoryRequirements(device, out.image, &req);

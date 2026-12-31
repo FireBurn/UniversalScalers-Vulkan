@@ -10,6 +10,9 @@
 #include "usvk_mlfg.h"
 #include "internal/usvk_fsr3_bridge.h"
 #include "internal/usvk_backend_common.h"
+#include "internal/usvk_framegen_error.h"
+#include "internal/usvk_native.h"
+#include "shaders/framegen_flow_motion_spv.h"
 
 #include "ffx_interface.h"
 #include "ffx_frameinterpolation.h"
@@ -52,6 +55,8 @@ extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeGetEffectGpuMemoryUsage(
     FfxInterface*, FfxUInt32, FfxApiEffectMemoryUsage*);
 extern "C" FfxErrorCode ffxVkFsr3_3_1_5BridgeStageConstantBufferData(
     FfxInterface*, void*, FfxUInt32, FfxConstantBuffer*);
+FfxErrorCode usvkFrameInterpolationStoreSource(FfxFrameInterpolationContext* context, FfxCommandList commandList,
+    const FfxApiResource* source, uint64_t frameID, bool reset);
 extern "C" FfxApiResource ffxVkFsr3_3_1_5BridgeResolveResource(
     FfxVkFsr3_3_1_5Bridge*, FfxVkFsr3_3_1_5Resource);
 
@@ -94,6 +99,8 @@ static FfxApiSurfaceFormat to_ffx_format(VkFormat format)
 {
     switch (format) {
     case VK_FORMAT_R8G8B8A8_UNORM: return FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    case VK_FORMAT_B8G8R8A8_UNORM: return FFX_API_SURFACE_FORMAT_B8G8R8A8_UNORM;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return FFX_API_SURFACE_FORMAT_R10G10B10A2_UNORM;
     case VK_FORMAT_R16G16B16A16_SFLOAT: return FFX_API_SURFACE_FORMAT_R16G16B16A16_FLOAT;
     default: return FFX_API_SURFACE_FORMAT_UNKNOWN;
     }
@@ -284,6 +291,94 @@ static void initialize_shared_image_layouts(
                          0u, nullptr, count, barriers);
 }
 
+/* Pictures the size of the display that stand in for the caller's, when the backend or the device can't use its format. */
+struct Stage {
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    bool blit = false; /* between formats that hold the channels differently */
+    usvk::Image color;
+    usvk::Image output;
+};
+
+constexpr VkImageUsageFlags kStageUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+static bool device_supports(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatFeatureFlags features)
+{
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(physicalDevice, format, &properties);
+    return (properties.optimalTilingFeatures & features) == features;
+}
+
+/* The format to generate in, and how to get there. False if there is no way. */
+static bool choose_format(VkPhysicalDevice physicalDevice, bool forFfx, VkFormat format, Stage* stage)
+{
+    const auto usable = [&](VkFormat f) {
+        return (!forFfx || to_ffx_format(f) != FFX_API_SURFACE_FORMAT_UNKNOWN) &&
+            device_supports(physicalDevice, f, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+    };
+    const bool srgb = format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_SRGB;
+    const bool bgra = format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_B8G8R8A8_UNORM;
+    if (srgb) {
+        /* A copy keeps the encoded values. Swapped red and blue come out in their places again. */
+        stage->format = bgra && usable(VK_FORMAT_B8G8R8A8_UNORM) ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+        return true;
+    }
+    if (usable(format))
+        return true;
+    stage->blit = true;
+    stage->format = !bgra && usable(VK_FORMAT_A2B10G10R10_UNORM_PACK32) ? VK_FORMAT_A2B10G10R10_UNORM_PACK32
+        : bgra ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
+    return device_supports(physicalDevice, format, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT) &&
+        device_supports(physicalDevice, stage->format, VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT);
+}
+
+static void copy_picture(VkCommandBuffer cmd, VkImage from, VkImageLayout fromLayout, VkImage to, VkImageLayout toLayout,
+    uint32_t width, uint32_t height, bool blit)
+{
+    VkImageMemoryBarrier barriers[2]{};
+    for (VkImageMemoryBarrier& barrier : barriers) {
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    }
+    barriers[0].image = from;
+    barriers[0].oldLayout = fromLayout;
+    barriers[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barriers[1].image = to;
+    barriers[1].oldLayout = toLayout;
+    barriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0u, 0u, nullptr, 0u, nullptr, 2u, barriers);
+    const VkImageSubresourceLayers layers{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    if (blit) {
+        const VkOffset3D corner{static_cast<int32_t>(width), static_cast<int32_t>(height), 1};
+        const VkImageBlit region{layers, {{}, corner}, layers, {{}, corner}};
+        vkCmdBlitImage(cmd, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1u, &region, VK_FILTER_NEAREST);
+    } else {
+        const VkImageCopy region{layers, {}, layers, {}, {width, height, 1u}};
+        vkCmdCopyImage(cmd, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            1u, &region);
+    }
+    for (VkImageMemoryBarrier& barrier : barriers) {
+        barrier.srcAccessMask = barrier.newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? VK_ACCESS_TRANSFER_WRITE_BIT : 0u;
+        barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        std::swap(barrier.oldLayout, barrier.newLayout);
+    }
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+        0u, 0u, nullptr, 0u, nullptr, 2u, barriers);
+}
+
+/* Callers that leave the layout out mean GENERAL. */
+static VkImageLayout layout_of(const UsVkFrameGenImage& image)
+{
+    return image.layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_GENERAL : image.layout;
+}
+
 } // namespace
 
 struct UsVkFrameGenContext {
@@ -304,10 +399,26 @@ struct UsVkFrameGenContext {
     FfxFrameInterpolationContext interpolation{};
     bool opticalFlowCreated = false;
     bool interpolationCreated = false;
+    bool colorOnly = false;
+    bool staged = false;
+    bool ownImagesReady = false;
+    VkFormat userFormat = VK_FORMAT_UNDEFINED;
+    VkImage userColorImage = VK_NULL_HANDLE;
+    usvk::Device own{};
+    Stage stage{};
+    usvk::Image flatDepth{};
+    usvk::Image flowMotion{}; /* what the optical flow found, or still */
+    VkImageView flowView = VK_NULL_HANDLE;
+    VkSampler flowSampler = VK_NULL_HANDLE;
+    VkDescriptorSetLayout flowSetLayout = VK_NULL_HANDLE;
+    VkPipelineLayout flowLayout = VK_NULL_HANDLE;
+    VkPipeline flowPipeline = VK_NULL_HANDLE;
+    VkDescriptorPool flowPool = VK_NULL_HANDLE;
+    VkDescriptorSet flowSet = VK_NULL_HANDLE;
     bool initialized = false;
     bool prepared = false;
-    bool dispatched = false;
     uint64_t frameId = 0u;
+    uint64_t importFrameId = 0u;
     uint32_t renderWidth = 0u;
     uint32_t renderHeight = 0u;
     VkFormat colorFormat = VK_FORMAT_UNDEFINED;
@@ -333,18 +444,35 @@ extern "C" const UsVkFunctions* usvkFrameGenGetFunctions(const UsVkFrameGenConte
     return context ? &context->functions : nullptr;
 }
 
-extern "C" UsVkResult
-usvkFrameGenCreate(
+static FfxErrorCode create_flow(UsVkFrameGenContext* context, const char** failureStage)
+{
+    context->bridge = ffxVkFsr3_3_1_5CreateBridgeWithPhysicalDevice(context->physicalDevice, context->device, nullptr);
+    if (!context->bridge)
+        return static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
+    initialize_backend(&context->backend, context->bridge);
+    FfxOpticalflowContextDescription description{};
+    description.backendInterface = context->backend;
+    description.resolution = {context->displayWidth, context->displayHeight};
+    FfxErrorCode result = ffxOpticalflowContextCreate(&context->opticalFlow, &description);
+    context->opticalFlowCreated = result == FFX_OK;
+    FfxOpticalflowSharedResourceDescriptions shared{};
+    if (result == FFX_OK)
+        result = ffxOpticalflowGetSharedResourceDescriptions(&context->opticalFlow, &shared);
+    if (result != FFX_OK)
+        return result;
+    if (make_shared_image(context->physicalDevice, context->device, context->bridge,
+                          shared.opticalFlowVector.resourceDescription, &context->opticalFlowVector) &&
+        make_shared_image(context->physicalDevice, context->device, context->bridge,
+                          shared.opticalFlowSCD.resourceDescription, &context->opticalFlowScd))
+        return FFX_OK;
+    *failureStage = "could not allocate its images";
+    return static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
+}
+
+static UsVkResult create_context(
     const UsVkFrameGenCreateInfo* createInfo,
     UsVkFrameGenContext** outContext)
 {
-    if (!createInfo || !outContext || createInfo->physicalDevice == VK_NULL_HANDLE ||
-        createInfo->device == VK_NULL_HANDLE || createInfo->maxRenderWidth == 0u ||
-        createInfo->maxRenderHeight == 0u || createInfo->displayWidth == 0u ||
-        createInfo->displayHeight == 0u)
-        return USVK_ERROR_INVALID_ARGUMENT;
-
-    *outContext = nullptr;
     if (createInfo->backend == USVK_FRAMEGEN_BACKEND_FSR4_ML ||
         createInfo->backend == USVK_FRAMEGEN_BACKEND_DLSS ||
         createInfo->backend == USVK_FRAMEGEN_BACKEND_XESS) {
@@ -386,19 +514,8 @@ usvkFrameGenCreate(
     context->displayWidth = createInfo->displayWidth;
     context->displayHeight = createInfo->displayHeight;
     context->colorFormat = createInfo->colorFormat;
-    context->bridge = ffxVkFsr3_3_1_5CreateBridgeWithPhysicalDevice(
-        context->physicalDevice, context->device, nullptr);
-    if (!context->bridge) {
-        delete context;
-        return USVK_ERROR_OUT_OF_MEMORY;
-    }
-    initialize_backend(&context->backend, context->bridge);
-    FfxOpticalflowContextDescription opticalFlowDescription{};
-    opticalFlowDescription.backendInterface = context->backend;
-    opticalFlowDescription.resolution = {createInfo->displayWidth, createInfo->displayHeight};
-    FfxErrorCode result = ffxOpticalflowContextCreate(&context->opticalFlow, &opticalFlowDescription);
-    if (result == FFX_OK)
-        context->opticalFlowCreated = true;
+    const char* failureStage = "could not create its Vulkan objects";
+    FfxErrorCode result = create_flow(context, &failureStage);
     FfxFrameInterpolationContextDescription interpolationDescription{};
     interpolationDescription.backendInterface = context->backend;
     interpolationDescription.maxRenderSize = {createInfo->maxRenderWidth, createInfo->maxRenderHeight};
@@ -407,34 +524,18 @@ usvkFrameGenCreate(
     interpolationDescription.previousInterpolationSourceFormat = to_ffx_format(context->colorFormat);
     if (result == FFX_OK)
         result = ffxFrameInterpolationContextCreate(&context->interpolation, &interpolationDescription);
-    if (result != FFX_OK)
-        std::fprintf(stderr, "FSR3.1.6 public FI/OF scheduler context create failed (FFX %u)\n",
-                     static_cast<unsigned>(result));
     if (result == FFX_OK)
         context->interpolationCreated = true;
-    FfxOpticalflowSharedResourceDescriptions opticalFlowShared{};
     FfxFrameInterpolationSharedResourceDescriptions interpolationShared{};
-    const char* failureStage = "create optical-flow context";
-    if (result == FFX_OK)
-        result = ffxOpticalflowGetSharedResourceDescriptions(&context->opticalFlow, &opticalFlowShared);
-    failureStage = "allocate optical-flow vector";
-    if (result == FFX_OK && !make_shared_image(context->physicalDevice, context->device, context->bridge,
-                                                opticalFlowShared.opticalFlowVector.resourceDescription,
-                                                &context->opticalFlowVector))
-        result = static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
-    if (result == FFX_OK && !make_shared_image(context->physicalDevice, context->device, context->bridge,
-                                                opticalFlowShared.opticalFlowSCD.resourceDescription,
-                                                &context->opticalFlowScd))
-        result = static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
-    failureStage = "query interpolation shared resources";
     if (result == FFX_OK)
         result = ffxFrameInterpolationGetSharedResourceDescriptions(&context->interpolation,
                                                                      &interpolationShared);
+    if (result == FFX_OK)
+        failureStage = "could not allocate its images";
     if (result == FFX_OK && !make_shared_image(context->physicalDevice, context->device, context->bridge,
                                                 interpolationShared.dilatedDepth.resourceDescription,
                                                 &context->dilatedDepth))
         result = static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
-    failureStage = "allocate dilated motion vectors";
     if (result == FFX_OK && !make_shared_image(context->physicalDevice, context->device, context->bridge,
                                                 interpolationShared.dilatedMotionVectors.resourceDescription,
                                                 &context->dilatedMotionVectors))
@@ -444,8 +545,7 @@ usvkFrameGenCreate(
                                                 &context->reconstructedPreviousDepth))
         result = static_cast<FfxErrorCode>(FFX_ERROR_OUT_OF_MEMORY);
     if (result != FFX_OK) {
-        std::fprintf(stderr, "FSR3.1.6 FI/OF public context failed at %s (FFX %u)\n",
-                     failureStage, static_cast<unsigned>(result));
+        usvkFrameGenSetError(createInfo, failureStage);
         usvkFrameGenDestroy(context);
         return result_from_ffx(result);
     }
@@ -453,14 +553,11 @@ usvkFrameGenCreate(
     return USVK_OK;
 }
 
-extern "C" UsVkResult
-usvkFrameGenGetMemoryUsage(
+static UsVkResult get_backend_memory_usage(
     const UsVkFrameGenContext* context,
     uint64_t* outTotalBytes,
     uint64_t* outAliasableBytes)
 {
-    if (!context || (!outTotalBytes && !outAliasableBytes))
-        return USVK_ERROR_INVALID_ARGUMENT;
     if (context->backendKind == USVK_FRAMEGEN_BACKEND_FSR4_ML)
         return usvkMlfgGetMemoryUsage(context->mlfg, outTotalBytes, outAliasableBytes);
     if (context->backendKind == USVK_FRAMEGEN_BACKEND_DLSS) {
@@ -492,6 +589,20 @@ usvkFrameGenGetMemoryUsage(
     return USVK_OK;
 }
 
+extern "C" UsVkResult
+usvkFrameGenGetMemoryUsage(
+    const UsVkFrameGenContext* context,
+    uint64_t* outTotalBytes,
+    uint64_t* outAliasableBytes)
+{
+    if (!context || (!outTotalBytes && !outAliasableBytes))
+        return USVK_ERROR_INVALID_ARGUMENT;
+    const UsVkResult result = get_backend_memory_usage(context, outTotalBytes, outAliasableBytes);
+    if (result == USVK_OK && outTotalBytes)
+        *outTotalBytes += context->own.bytes;
+    return result;
+}
+
 /* AMD numbers these differently, and has none for a plain gamma. */
 static FfxApiBackbufferTransferFunction to_ffx_transfer(UsVkFrameGenTransferFunction transfer)
 {
@@ -502,14 +613,72 @@ static FfxApiBackbufferTransferFunction to_ffx_transfer(UsVkFrameGenTransferFunc
     }
 }
 
-extern "C" UsVkResult
-usvkFrameGenPrepare(
+/* Imports the images of a frame and finds the motion between it and the last one. Without somewhere to put them, depth
+ * and motion are left to the backend. */
+static UsVkResult begin_flow(UsVkFrameGenContext* context, const UsVkFrameGenPrepareDesc* info,
+                             FfxApiResource* outDepth, FfxApiResource* outMotion)
+{
+    ffxVkFsr3_3_1_5BridgeBeginFrame(context->bridge, info->frameIndex);
+    if (!context->initialized) {
+        const OwnedSharedImage shared[] = {
+            context->opticalFlowVector, context->opticalFlowScd, context->dilatedDepth,
+            context->dilatedMotionVectors, context->reconstructedPreviousDepth};
+        initialize_shared_image_layouts(info->commandBuffer, shared, outDepth ? 5u : 2u);
+        const FfxErrorCode initResult = ffxVkFsr3_3_1_5BridgeExecuteGpuJobs(
+            &context->backend, reinterpret_cast<FfxCommandList>(info->commandBuffer), 1u);
+        if (initResult != FFX_OK)
+            return result_from_ffx(initResult);
+        context->initialized = true;
+    }
+    if (!context->pendingImports.empty())
+        context->retainedFrames.push_back({context->importFrameId, std::move(context->pendingImports)});
+    context->pendingImports.clear();
+    context->importFrameId = info->frameIndex;
+    const auto import = [&](const UsVkFrameGenImage& image) {
+        const FfxVkFsr3_3_1_5Resource resource = import_frame_image(context->bridge, image, false);
+        if (resource.resource)
+            context->pendingImports.push_back(resource);
+        return ffxVkFsr3_3_1_5BridgeResolveResource(context->bridge, resource);
+    };
+    context->color = import(info->color);
+    if (!context->color.resource)
+        return USVK_ERROR_OUT_OF_MEMORY;
+    if (outDepth) {
+        *outDepth = import(info->depth);
+        *outMotion = import(info->motionVectors);
+        if (!outDepth->resource || !outMotion->resource)
+            return USVK_ERROR_OUT_OF_MEMORY;
+    }
+    FfxOpticalflowDispatchDescription flow{};
+    flow.commandList = reinterpret_cast<FfxCommandList>(info->commandBuffer);
+    flow.color = context->color;
+    flow.opticalFlowVector = context->opticalFlowVector.resource;
+    flow.opticalFlowSCD = context->opticalFlowScd.resource;
+    flow.reset = info->reset;
+    flow.backbufferTransferFunction = to_ffx_transfer(info->transferFunction);
+    flow.minMaxLuminance = {info->minLuminance, info->maxLuminance};
+    const FfxErrorCode result = ffxOpticalflowContextDispatch(&context->opticalFlow, &flow);
+    if (result != FFX_OK || !context->flowPipeline)
+        return result_from_ffx(result);
+
+    const VkCommandBuffer cmd = info->commandBuffer;
+    usvk::memoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    const float scale[2] = {
+        info->reset ? 0.0f : static_cast<float>(info->renderWidth) / static_cast<float>(context->displayWidth),
+        info->reset ? 0.0f : static_cast<float>(info->renderHeight) / static_cast<float>(context->displayHeight)};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, context->flowPipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, context->flowLayout, 0u, 1u, &context->flowSet, 0u, nullptr);
+    vkCmdPushConstants(cmd, context->flowLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(scale), scale);
+    vkCmdDispatch(cmd, (info->renderWidth + 7u) / 8u, (info->renderHeight + 7u) / 8u, 1u);
+    usvk::memoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+    return USVK_OK;
+}
+
+static UsVkResult prepare_frame(
     UsVkFrameGenContext* context,
     const UsVkFrameGenPrepareDesc* info)
 {
-    if (!context || !info || (context->prepared && !context->dispatched &&
-                              context->backendKind == USVK_FRAMEGEN_BACKEND_FSR3) ||
-        info->commandBuffer == VK_NULL_HANDLE || info->renderWidth == 0u || info->renderHeight == 0u ||
+    if (info->commandBuffer == VK_NULL_HANDLE || info->renderWidth == 0u || info->renderHeight == 0u ||
         info->renderWidth > context->maxRenderWidth ||
         info->renderHeight > context->maxRenderHeight ||
         !finite_value(info->jitterOffsetX) || !finite_value(info->jitterOffsetY) ||
@@ -531,6 +700,11 @@ usvkFrameGenPrepare(
         !valid_motion_image(info->motionVectors, info->renderWidth, info->renderHeight))
         return USVK_ERROR_INVALID_ARGUMENT;
     if (context->backendKind != USVK_FRAMEGEN_BACKEND_FSR3) {
+        if (context->flowPipeline) {
+            const UsVkResult flow = begin_flow(context, info, nullptr, nullptr);
+            if (flow != USVK_OK)
+                return flow;
+        }
         const UsVkResult mlRes = context->dlssg
             ? usvkDlssgPrepare(context->dlssg, info)
             : context->xefg ? usvkXefgPrepare(context->xefg, info) : usvkMlfgPrepare(context->mlfg, info);
@@ -545,34 +719,10 @@ usvkFrameGenPrepare(
         }
         return mlRes;
     }
-    ffxVkFsr3_3_1_5BridgeBeginFrame(context->bridge, info->frameIndex);
-    if (!context->initialized) {
-        const OwnedSharedImage shared[] = {
-            context->opticalFlowVector, context->opticalFlowScd, context->dilatedDepth,
-            context->dilatedMotionVectors, context->reconstructedPreviousDepth};
-        initialize_shared_image_layouts(info->commandBuffer, shared, 5u);
-        const FfxErrorCode initResult = ffxVkFsr3_3_1_5BridgeExecuteGpuJobs(
-            &context->backend, reinterpret_cast<FfxCommandList>(info->commandBuffer), 1u);
-        if (initResult != FFX_OK)
-            return result_from_ffx(initResult);
-        context->initialized = true;
-    }
-    const FfxVkFsr3_3_1_5Resource color = import_frame_image(context->bridge, info->color, false);
-    const FfxVkFsr3_3_1_5Resource depth = import_frame_image(context->bridge, info->depth, false);
-    const FfxVkFsr3_3_1_5Resource motion = import_frame_image(context->bridge, info->motionVectors, false);
-    context->color = ffxVkFsr3_3_1_5BridgeResolveResource(context->bridge, color);
-    const FfxApiResource depthResource = ffxVkFsr3_3_1_5BridgeResolveResource(context->bridge, depth);
-    const FfxApiResource motionResource = ffxVkFsr3_3_1_5BridgeResolveResource(context->bridge, motion);
-    if (!color.resource || !depthResource.resource || !motionResource.resource) {
-        ffxVkFsr3_3_1_5BridgeReleaseImportedImage(context->bridge, color);
-        ffxVkFsr3_3_1_5BridgeReleaseImportedImage(context->bridge, depth);
-        ffxVkFsr3_3_1_5BridgeReleaseImportedImage(context->bridge, motion);
-        return USVK_ERROR_OUT_OF_MEMORY;
-    }
-    if (!context->pendingImports.empty())
-        context->retainedFrames.push_back({context->frameId, std::move(context->pendingImports)});
-    context->pendingImports = {color, depth, motion};
-    context->dispatched = false;
+    FfxApiResource depthResource{}, motionResource{};
+    const UsVkResult flow = begin_flow(context, info, &depthResource, &motionResource);
+    if (flow != USVK_OK)
+        return flow;
     context->prepared = true;
     context->frameId = info->frameIndex;
     context->renderWidth = info->renderWidth;
@@ -580,15 +730,7 @@ usvkFrameGenPrepare(
     context->preparedColorImage = info->color.image;
     context->preparedDepthImage = info->depth.image;
     context->preparedMotionVectorImage = info->motionVectors.image;
-    FfxOpticalflowDispatchDescription flow{};
-    flow.commandList = reinterpret_cast<FfxCommandList>(info->commandBuffer);
-    flow.color = context->color;
-    flow.opticalFlowVector = context->opticalFlowVector.resource;
-    flow.opticalFlowSCD = context->opticalFlowScd.resource;
-    flow.reset = info->reset;
-    flow.backbufferTransferFunction = to_ffx_transfer(info->transferFunction);
-    flow.minMaxLuminance = {info->minLuminance, info->maxLuminance};
-    FfxErrorCode result = ffxOpticalflowContextDispatch(&context->opticalFlow, &flow);
+    FfxErrorCode result = FFX_OK;
     FfxFrameInterpolationPrepareDescription prepare{};
     if (result == FFX_OK) {
         prepare.commandList = reinterpret_cast<FfxCommandList>(info->commandBuffer);
@@ -612,17 +754,19 @@ usvkFrameGenPrepare(
         std::memcpy(prepare.cameraForward, info->cameraForward, sizeof(prepare.cameraForward));
         result = ffxFrameInterpolationPrepare(&context->interpolation, &prepare);
     }
+    if (result == FFX_OK)
+        result = usvkFrameInterpolationStoreSource(&context->interpolation, prepare.commandList, &context->color,
+                                                   info->frameIndex, info->reset);
     if (result != FFX_OK)
         return result_from_ffx(result);
     return USVK_OK;
 }
 
-extern "C" UsVkResult
-usvkFrameGenDispatch(
+static UsVkResult dispatch_frame(
     UsVkFrameGenContext* context,
     const UsVkFrameGenDispatchDesc* info)
 {
-    if (!context || !info || !context->prepared ||
+    if (!context->prepared ||
         info->commandBuffer == VK_NULL_HANDLE || info->frameIndex != context->frameId ||
         info->displayWidth != context->displayWidth ||
         info->displayHeight != context->displayHeight ||
@@ -731,7 +875,6 @@ usvkFrameGenDispatch(
     if (result != FFX_OK)
         return result_from_ffx(result);
     /* More positions of the same frame may follow, so its images stay imported. */
-    context->dispatched = true;
     return USVK_OK;
 }
 
@@ -741,24 +884,18 @@ usvkFrameGenRetireFrame(
 {
     if (!context)
         return USVK_ERROR_INVALID_ARGUMENT;
-    if (context->backendKind != USVK_FRAMEGEN_BACKEND_FSR3) {
-        if (context->prepared && context->frameId <= completedFrameId) {
-            context->prepared = false;
-            context->dispatched = false;
-            context->renderWidth = 0u;
-            context->renderHeight = 0u;
-        }
-        return USVK_OK;
-    }
     if (context->prepared && context->frameId <= completedFrameId) {
+        context->prepared = false;
+        context->renderWidth = 0u;
+        context->renderHeight = 0u;
+    }
+    if (!context->bridge)
+        return USVK_OK;
+    if (context->importFrameId <= completedFrameId) {
         for (const FfxVkFsr3_3_1_5Resource resource : context->pendingImports)
             ffxVkFsr3_3_1_5BridgeReleaseImportedImage(context->bridge, resource);
         context->pendingImports.clear();
         context->color = {};
-        context->prepared = false;
-        context->dispatched = false;
-        context->renderWidth = 0u;
-        context->renderHeight = 0u;
     }
     auto retained = context->retainedFrames.begin();
     while (retained != context->retainedFrames.end()) {
@@ -778,10 +915,18 @@ extern "C" void usvkFrameGenDestroy(UsVkFrameGenContext* context)
 {
     if (!context)
         return;
-    if (context->backendKind != USVK_FRAMEGEN_BACKEND_FSR3) {
-        usvkMlfgDestroy(context->mlfg);
-        usvkDlssgDestroy(context->dlssg);
-        usvkXefgDestroy(context->xefg);
+    for (usvk::Image* image : {&context->stage.color, &context->stage.output, &context->flatDepth, &context->flowMotion})
+        usvk::destroy(context->device, image);
+    vkDestroyPipeline(context->device, context->flowPipeline, nullptr);
+    vkDestroyPipelineLayout(context->device, context->flowLayout, nullptr);
+    vkDestroyDescriptorPool(context->device, context->flowPool, nullptr);
+    vkDestroyDescriptorSetLayout(context->device, context->flowSetLayout, nullptr);
+    vkDestroySampler(context->device, context->flowSampler, nullptr);
+    vkDestroyImageView(context->device, context->flowView, nullptr);
+    usvkMlfgDestroy(context->mlfg);
+    usvkDlssgDestroy(context->dlssg);
+    usvkXefgDestroy(context->xefg);
+    if (!context->bridge) {
         delete context;
         return;
     }
@@ -803,4 +948,251 @@ extern "C" void usvkFrameGenDestroy(UsVkFrameGenContext* context)
     destroy_shared_image(context->device, context->bridge, &context->reconstructedPreviousDepth);
     ffxVkFsr3_3_1_5DestroyBridge(context->bridge);
     delete context;
+}
+
+extern "C" bool usvkFrameGenAcceptsFormat(UsVkFrameGenBackend backend, VkFormat format)
+{
+    if (backend < USVK_FRAMEGEN_BACKEND_FSR3 || backend >= USVK_FRAMEGEN_BACKEND_COUNT)
+        return false;
+    switch (format) {
+    case VK_FORMAT_R8G8B8A8_UNORM:
+    case VK_FORMAT_R8G8B8A8_SRGB:
+    case VK_FORMAT_B8G8R8A8_UNORM:
+    case VK_FORMAT_B8G8R8A8_SRGB:
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+    case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+    case VK_FORMAT_R16G16B16A16_SFLOAT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* One of the depth and motion for a block of the optical flow. */
+static uint32_t flat_size(uint32_t displaySize)
+{
+    return (displaySize + 7u) / 8u;
+}
+
+/* DLSS and FSR 4 do better with the optical flow as motion vectors. FSR 3 and XeSS find the motion themselves, and do
+ * better with none. */
+static bool wants_flow(UsVkFrameGenBackend backend)
+{
+    return backend == USVK_FRAMEGEN_BACKEND_FSR4_ML || backend == USVK_FRAMEGEN_BACKEND_DLSS;
+}
+
+/* What turns the optical flow into the motion vectors of a picture without any. */
+static bool create_flow_motion(UsVkFrameGenContext* context)
+{
+    const VkDevice device = context->device;
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    view.image = context->opticalFlowVector.image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = VK_FORMAT_R16G16_SINT;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    const VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1u}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1u}};
+    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool.maxSets = 1u;
+    pool.poolSizeCount = 2u;
+    pool.pPoolSizes = sizes;
+    if (vkCreateImageView(device, &view, nullptr, &context->flowView) != VK_SUCCESS ||
+        vkCreateSampler(device, &sampler, nullptr, &context->flowSampler) != VK_SUCCESS ||
+        vkCreateDescriptorPool(device, &pool, nullptr, &context->flowPool) != VK_SUCCESS ||
+        !usvk::createSetLayout(device, 1u, 1u, &context->flowSetLayout) ||
+        !usvk::createPipelineLayout(device, context->flowSetLayout, 2u * sizeof(float), &context->flowLayout))
+        return false;
+    context->flowPipeline = usvk::createPipeline(device, kFramegenFlowMotionSpirv, sizeof(kFramegenFlowMotionSpirv), context->flowLayout, false);
+    VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    set.descriptorPool = context->flowPool;
+    set.descriptorSetCount = 1u;
+    set.pSetLayouts = &context->flowSetLayout;
+    if (!context->flowPipeline || vkAllocateDescriptorSets(device, &set, &context->flowSet) != VK_SUCCESS)
+        return false;
+    const usvk::ImageBinding images[2] = {{context->flowSampler, context->flowView}, {VK_NULL_HANDLE, context->flowMotion.view}};
+    usvk::writeSet(device, context->flowSet, images, 1u, 1u);
+    return true;
+}
+
+extern "C" UsVkResult usvkFrameGenCreate(const UsVkFrameGenCreateInfo* createInfo, UsVkFrameGenContext** outContext)
+{
+    if (outContext)
+        *outContext = nullptr;
+    if (!createInfo)
+        return USVK_ERROR_INVALID_ARGUMENT;
+    if (createInfo->errorText && createInfo->errorTextSize)
+        createInfo->errorText[0] = '\0';
+    const auto fail = [createInfo](UsVkResult result, const char* reason) {
+        usvkFrameGenSetError(createInfo, reason);
+        return result;
+    };
+    UsVkFrameGenCreateInfo info = *createInfo;
+    const bool colorOnly = (info.flags & USVK_FRAMEGEN_FLAG_COLOR_ONLY) != 0u;
+    if (colorOnly) {
+        info.maxRenderWidth = flat_size(info.displayWidth);
+        info.maxRenderHeight = flat_size(info.displayHeight);
+        info.flags &= ~uint32_t(USVK_FRAMEGEN_FLAG_DEPTH_INVERTED | USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS |
+                                USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION);
+    }
+    if (!outContext || info.physicalDevice == VK_NULL_HANDLE || info.device == VK_NULL_HANDLE ||
+        info.maxRenderWidth == 0u || info.maxRenderHeight == 0u || info.displayWidth == 0u || info.displayHeight == 0u)
+        return fail(USVK_ERROR_INVALID_ARGUMENT, "a device and the render and display sizes are needed");
+    if (info.backend < USVK_FRAMEGEN_BACKEND_FSR3 || info.backend >= USVK_FRAMEGEN_BACKEND_COUNT)
+        return fail(USVK_ERROR_INVALID_ARGUMENT, "there is no such backend");
+    char text[96];
+    std::snprintf(text, sizeof(text), "color format %d is not one that usvkFrameGenAcceptsFormat accepts",
+                  static_cast<int>(info.colorFormat));
+    if (!usvkFrameGenAcceptsFormat(info.backend, info.colorFormat))
+        return fail(USVK_ERROR_INVALID_ARGUMENT, text);
+    Stage stage;
+    std::snprintf(text, sizeof(text), "this device can't write or convert color format %d",
+                  static_cast<int>(info.colorFormat));
+    if (!choose_format(info.physicalDevice, info.backend == USVK_FRAMEGEN_BACKEND_FSR3 || (colorOnly && wants_flow(info.backend)), info.colorFormat, &stage))
+        return fail(USVK_ERROR_UNSUPPORTED, text);
+    const bool staged = stage.format != VK_FORMAT_UNDEFINED;
+    if (staged)
+        info.colorFormat = stage.format;
+    if (createInfo->colorFormat == VK_FORMAT_R8G8B8A8_SRGB || createInfo->colorFormat == VK_FORMAT_B8G8R8A8_SRGB)
+        info.flags &= ~uint32_t(USVK_FRAMEGEN_FLAG_LINEAR_COLOR);
+
+    UsVkFrameGenContext* context = nullptr;
+    const UsVkResult result = create_context(&info, &context);
+    if (result != USVK_OK)
+        return fail(result, usvkResultToString(result));
+    context->colorOnly = colorOnly;
+    context->staged = staged;
+    context->stage = stage;
+    context->userFormat = createInfo->colorFormat;
+    context->own.physicalDevice = info.physicalDevice;
+    context->own.device = info.device;
+    const auto make = [context](uint32_t width, uint32_t height, VkFormat format, usvk::Image* image) {
+        return usvk::createImage(&context->own, width, height, format, image, 1u, true, 0u, VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    };
+    if (staged && (!make(info.displayWidth, info.displayHeight, stage.format, &context->stage.color) ||
+                   !make(info.displayWidth, info.displayHeight, stage.format, &context->stage.output))) {
+        usvkFrameGenDestroy(context);
+        return fail(USVK_ERROR_OUT_OF_MEMORY, "could not allocate its images");
+    }
+    if (colorOnly) {
+        const char* reason = "could not set up its optical flow";
+        if (!make(info.maxRenderWidth, info.maxRenderHeight, VK_FORMAT_R32_SFLOAT, &context->flatDepth) ||
+            !make(info.maxRenderWidth, info.maxRenderHeight, VK_FORMAT_R16G16_SFLOAT, &context->flowMotion)) {
+            usvkFrameGenDestroy(context);
+            return fail(USVK_ERROR_OUT_OF_MEMORY, "could not allocate its images");
+        }
+        const bool flow = wants_flow(info.backend);
+        if (flow && (create_flow(context, &reason) != FFX_OK || !create_flow_motion(context))) {
+            usvkFrameGenDestroy(context);
+            return fail(USVK_ERROR_VULKAN, reason);
+        }
+        FfxApiEffectMemoryUsage usage{};
+        if (flow && context->backend.fpGetEffectGpuMemoryUsage(&context->backend, 0u, &usage) == FFX_OK)
+            context->own.bytes += usage.totalUsageInBytes + context->opticalFlowVector.allocationSize + context->opticalFlowScd.allocationSize;
+    }
+    *outContext = context;
+    return USVK_OK;
+}
+
+static void clear_own_images(UsVkFrameGenContext* context, VkCommandBuffer cmd)
+{
+    std::vector<const usvk::Image*> images;
+    for (const usvk::Image* image : {&context->stage.color, &context->stage.output, &context->flatDepth, &context->flowMotion})
+        if (image->image)
+            images.push_back(image);
+    if (!images.empty())
+        usvk::clearImages(cmd, images);
+    if (context->flatDepth.image) {
+        const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_TRANSFER_WRITE_BIT};
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u,
+                             1u, &barrier, 0u, nullptr, 0u, nullptr);
+        const VkClearColorValue farAway{{1.0f, 0.0f, 0.0f, 0.0f}};
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+        vkCmdClearColorImage(cmd, context->flatDepth.image, VK_IMAGE_LAYOUT_GENERAL, &farAway, 1u, &range);
+        usvk::memoryBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    }
+    context->ownImagesReady = true;
+}
+
+/* Any plain camera: nothing moves against the flat depth. */
+template <class Desc>
+static void fill_flat_camera(Desc& desc)
+{
+    desc.cameraNear = 0.1f;
+    desc.cameraFar = 1000.0f;
+    desc.viewSpaceToMeters = 1.0f;
+    desc.cameraVerticalFovRadians = 1.0f;
+    if (desc.maxLuminance == 0.0f)
+        desc.maxLuminance = desc.transferFunction == USVK_FRAMEGEN_TRANSFER_PQ ||
+            desc.transferFunction == USVK_FRAMEGEN_TRANSFER_SCRGB ? 1000.0f : 1.0f;
+}
+
+static bool valid_stage_image(const UsVkFrameGenContext* context, const UsVkFrameGenImage& image, VkImageUsageFlags usage)
+{
+    return image.image != VK_NULL_HANDLE && image.format == context->userFormat &&
+        image.width >= context->displayWidth && image.height >= context->displayHeight && (image.usage & usage) == usage;
+}
+
+static UsVkFrameGenImage own_image(const usvk::Image& image, VkFormat format, uint32_t width, uint32_t height)
+{
+    return {image.image, format, width, height, VK_IMAGE_LAYOUT_GENERAL, kStageUsage};
+}
+
+extern "C" UsVkResult usvkFrameGenPrepare(UsVkFrameGenContext* context, const UsVkFrameGenPrepareDesc* desc)
+{
+    if (!context || !desc || !desc->commandBuffer)
+        return USVK_ERROR_INVALID_ARGUMENT;
+    UsVkFrameGenPrepareDesc info = *desc;
+    if (context->staged) {
+        if (!valid_stage_image(context, info.color, VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+            return USVK_ERROR_INVALID_ARGUMENT;
+        info.color = own_image(context->stage.color, context->colorFormat, context->displayWidth, context->displayHeight);
+    }
+    if (context->colorOnly) {
+        fill_flat_camera(info);
+        info.renderWidth = context->maxRenderWidth;
+        info.renderHeight = context->maxRenderHeight;
+        info.jitterOffsetX = info.jitterOffsetY = 0.0f;
+        info.motionVectorScaleX = info.motionVectorScaleY = 1.0f;
+        const float axes[3][3] = {{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+        std::memset(info.cameraPosition, 0, sizeof(info.cameraPosition));
+        std::memcpy(info.cameraUp, axes[0], sizeof(info.cameraUp));
+        std::memcpy(info.cameraRight, axes[1], sizeof(info.cameraRight));
+        std::memcpy(info.cameraForward, axes[2], sizeof(info.cameraForward));
+        info.depth = own_image(context->flatDepth, VK_FORMAT_R32_SFLOAT, info.renderWidth, info.renderHeight);
+        info.motionVectors = own_image(context->flowMotion, VK_FORMAT_R16G16_SFLOAT, info.renderWidth, info.renderHeight);
+    }
+    if (!context->ownImagesReady)
+        clear_own_images(context, info.commandBuffer);
+    if (context->staged)
+        copy_picture(info.commandBuffer, desc->color.image, layout_of(desc->color), info.color.image,
+                     VK_IMAGE_LAYOUT_GENERAL, context->displayWidth, context->displayHeight, context->stage.blit);
+    const UsVkResult result = prepare_frame(context, &info);
+    if (result == USVK_OK)
+        context->userColorImage = desc->color.image;
+    return result;
+}
+
+extern "C" UsVkResult usvkFrameGenDispatch(UsVkFrameGenContext* context, const UsVkFrameGenDispatchDesc* desc)
+{
+    if (!context || !desc || !desc->commandBuffer)
+        return USVK_ERROR_INVALID_ARGUMENT;
+    UsVkFrameGenDispatchDesc info = *desc;
+    if (context->staged) {
+        if (!valid_stage_image(context, info.output, VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+            info.color.image != context->userColorImage || info.output.image == info.color.image)
+            return USVK_ERROR_INVALID_ARGUMENT;
+        info.color = own_image(context->stage.color, context->colorFormat, context->displayWidth, context->displayHeight);
+        info.output = own_image(context->stage.output, context->colorFormat, context->displayWidth, context->displayHeight);
+    }
+    if (context->colorOnly) {
+        fill_flat_camera(info);
+        info.displayWidth = context->displayWidth;
+        info.displayHeight = context->displayHeight;
+    }
+    const UsVkResult result = dispatch_frame(context, &info);
+    if (result == USVK_OK && context->staged)
+        copy_picture(info.commandBuffer, info.output.image, VK_IMAGE_LAYOUT_GENERAL, desc->output.image,
+                     layout_of(desc->output), context->displayWidth, context->displayHeight, context->stage.blit);
+    return result;
 }

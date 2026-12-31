@@ -296,7 +296,7 @@ UsVkResult createContext(
     c->device = info->device;
     c->output = info->maxOutputExtent;
     c->reconstruction = usvkDlss45GetReconstructionExtent(c->output);
-    c->slots = std::max(info->frameSlots, 2u) + 1u;
+    c->slots = std::clamp(info->frameSlots, 2u, USVK_MAX_FRAME_SLOTS) + 1u;
     c->inverted = (info->flags & USVK_UPSCALER_FLAG_INVERTED_DEPTH) != 0u;
 
     uint32_t stored = 0;

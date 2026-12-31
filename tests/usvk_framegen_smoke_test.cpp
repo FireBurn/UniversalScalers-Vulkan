@@ -338,12 +338,12 @@ bool record_frame(UsVkFrameGenContext* context, VkCommandBuffer commandBuffer,
 
 int main()
 {
-#if defined(FSR316_SMOKE_FLOAT16)
+#if defined(FSR316_SMOKE_RGBA16F)
     const VkFormat colorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 #else
     const VkFormat colorFormat = VK_FORMAT_R8G8B8A8_UNORM;
 #endif
-#if defined(FSR316_SMOKE_MOTION_RGBA16F)
+#if defined(FSR316_SMOKE_Q2RTX_MOTION)
     const VkFormat motionFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 #else
     const VkFormat motionFormat = VK_FORMAT_R16G16_SFLOAT;

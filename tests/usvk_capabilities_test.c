@@ -4,6 +4,7 @@
  */
 
 #include "usvk_capabilities.h"
+#include "usvk_upscaler.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -165,6 +166,29 @@ int main(void)
     CHECK(usvkSelectFrameGen(&rdna4, NULL, &settings, &chosen, NULL));
     settings.scaler = USVK_SCALER_AUTO;
     CHECK(usvkSelectFrameGen(&rdna4, NULL, &settings, &automatic, NULL) && automatic == chosen);
+
+    char report[8192];
+    const uint32_t length = usvkWriteReport(&rdna4, NULL, report, sizeof(report));
+    CHECK(length == strlen(report) && length > 200u && length < sizeof(report));
+    for (int row = 0; usvkScalerGetMenuScaler((uint32_t)row) >= 0; ++row) {
+        const UsVkScalerId id = (UsVkScalerId)usvkScalerGetMenuScaler((uint32_t)row);
+        CHECK(id == USVK_SCALER_OFF || id == USVK_SCALER_AUTO || strstr(report, usvkScalerGetDescriptor(id)->label));
+    }
+    CHECK(usvkWriteReport(&rdna4, NULL, text, 16u) == length && strlen(text) == 15u);
+
+    /* A card that can run none of the frame generators cannot turn it on. */
+    const UsVkGpuCapabilities bare = {0};
+    CHECK(usvkEvaluateOption(&bare, NULL, USVK_OPTION_FRAME_GEN, choices, 32u) == 2u);
+    CHECK(choices[0].available && !choices[1].available && choices[1].reason[0]);
+
+    UsVkColorDescription color;
+    usvkDescribeColor(VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR, &color);
+    CHECK(!color.hdr && !color.linear && color.transferFunction == USVK_FRAMEGEN_TRANSFER_SRGB);
+    usvkDescribeColor(VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT, &color);
+    CHECK(color.hdr && !color.linear && color.transferFunction == USVK_FRAMEGEN_TRANSFER_PQ && color.maxLuminance > 0.0f);
+    usvkDescribeColor(VK_FORMAT_R16G16B16A16_SFLOAT, VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, &color);
+    CHECK(color.hdr && color.linear && color.transferFunction == USVK_FRAMEGEN_TRANSFER_SCRGB);
+    CHECK(color.frameGenFlags & USVK_FRAMEGEN_FLAG_LINEAR_COLOR);
 
     return failures == 0 ? 0 : 1;
 }

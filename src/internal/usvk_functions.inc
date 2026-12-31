@@ -39,6 +39,9 @@ USVK_VOID(usvkSettingsGetText, (const UsVkSettings *settings, UsVkScalerOptionId
 USVK_FUNCTION(bool, usvkSettingsShowOption, (const UsVkSettings *settings, UsVkScalerOptionId option), (settings, option))
 USVK_FUNCTION(bool, usvkSettingsNeedNewUpscaler, (const UsVkSettings *from, const UsVkSettings *to), (from, to))
 USVK_FUNCTION(int, usvkScalerGetMenuScaler, (uint32_t row), (row))
+USVK_FUNCTION(bool, usvkSettingsGetFrameGen, (const UsVkSettings *settings, float displayHz, UsVkFrameGenSettings *outFrameGen), (settings, displayHz, outFrameGen))
+USVK_FUNCTION(uint32_t, usvkSettingsToString, (const UsVkSettings *settings, char *outText, uint32_t textSize), (settings, outText, textSize))
+USVK_VOID(usvkSettingsFromString, (UsVkSettings *settings, const char *text), (settings, text))
 #endif
 #ifdef USVK_VULKAN_FUNCTIONS
 USVK_FUNCTION(const char *, usvkResultToString, (UsVkResult result), (result))
@@ -151,4 +154,12 @@ USVK_FUNCTION(const char *, usvkFrameGenGetBackendName, (UsVkFrameGenBackend bac
 USVK_FUNCTION(bool, usvkQueryDeviceCapabilitiesVia, (PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice physicalDevice, UsVkGpuCapabilities *outCaps), (getInstanceProcAddr, instance, physicalDevice, outCaps))
 USVK_FUNCTION(bool, usvkQueryRequiredDeviceFeaturesVia, (PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice physicalDevice, UsVkRequiredDeviceFeatures *outFeatures), (getInstanceProcAddr, instance, physicalDevice, outFeatures))
 USVK_FUNCTION(UsVkResult, usvkNrQueryCapabilitiesVia, (PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice physicalDevice, UsVkNrCapabilities *outCapabilities), (getInstanceProcAddr, instance, physicalDevice, outCapabilities))
+USVK_FUNCTION(bool, usvkFrameGenAcceptsFormat, (UsVkFrameGenBackend backend, VkFormat format), (backend, format))
+USVK_FUNCTION(double, usvkFrameGenGetTime, (void), ())
+USVK_FUNCTION(bool, usvkFrameGenPace, (UsVkFrameGenPacer *pacer, const UsVkFrameGenPacingInfo *info, UsVkFrameGenPacing *outPacing), (pacer, info, outPacing))
+USVK_FUNCTION(UsVkResult, usvkFrameGenPresenterCreate, (const UsVkFrameGenPresenterCreateInfo *info, UsVkFrameGenPresenter **outPresenter), (info, outPresenter))
+USVK_FUNCTION(VkResult, usvkFrameGenPresenterPresent, (UsVkFrameGenPresenter *presenter, const UsVkFrameGenPresentDesc *desc, float *outHeldMilliseconds), (presenter, desc, outHeldMilliseconds))
+USVK_VOID(usvkFrameGenPresenterDestroy, (UsVkFrameGenPresenter *presenter), (presenter))
+USVK_VOID(usvkDescribeColor, (VkFormat format, VkColorSpaceKHR colorSpace, UsVkColorDescription *outDescription), (format, colorSpace, outDescription))
+USVK_FUNCTION(uint32_t, usvkWriteReport, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, char *outText, uint32_t textSize), (caps, assets, outText, textSize))
 #endif

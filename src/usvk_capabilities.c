@@ -7,6 +7,7 @@
 #include "internal/usvk_vk.h"
 #include "usvk_fsr4.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1134,6 +1135,12 @@ uint32_t usvkEvaluateOption(
         case USVK_OPTION_DLSS_BACKEND:
             ok = usvkCheckDlssBackendSupport(caps, assets, (UsVkDlssBackend)value, &reason);
             break;
+        case USVK_OPTION_FRAME_GEN:
+            /* Auto falls back to FSR 3, so without that one a method has to be named. */
+            ok = !value;
+            for (int backend = USVK_FRAMEGEN_BACKEND_COUNT - 1; !ok && backend >= 0; --backend)
+                ok = usvkCheckFrameGenBackendSupport(caps, assets, (UsVkFrameGenBackend)backend, &reason);
+            break;
         case USVK_OPTION_FRAME_GEN_BACKEND:
             ok = usvkSelectFrameGenBackend(caps, assets, USVK_SCALER_FSR3, (UsVkFrameGenChoice)value, NULL, &reason);
             break;
@@ -1230,4 +1237,56 @@ bool usvkSelectFrameGen(
     }
     return usvkSelectFrameGenBackend(caps, assets, settings->scaler,
         (UsVkFrameGenChoice)settings->values[USVK_OPTION_FRAME_GEN_BACKEND], outBackend, outMissingReason);
+}
+
+struct report {
+    char *text;
+    size_t size;
+    size_t used;
+};
+
+static void report_line(struct report *r, const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    const size_t room = r->used < r->size ? r->size - r->used : 0u;
+    const int count = vsnprintf(room ? r->text + r->used : NULL, room, format, arguments);
+    va_end(arguments);
+    if (count > 0)
+        r->used += (size_t)count;
+}
+
+uint32_t usvkWriteReport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    char *outText,
+    uint32_t textSize)
+{
+    struct report r = { outText, outText ? textSize : 0u, 0u };
+    if (r.size)
+        outText[0] = '\0';
+    if (!caps)
+        return 0u;
+    report_line(&r, "UniversalScalers-Vulkan %s\n%s (%04x:%04x), Vulkan %u.%u.%u\n", usvkGetLibraryDescription(),
+        caps->deviceName, caps->vendorId, caps->deviceId, VK_API_VERSION_MAJOR(caps->apiVersion),
+        VK_API_VERSION_MINOR(caps->apiVersion), VK_API_VERSION_PATCH(caps->apiVersion));
+    int scaler;
+    for (uint32_t row = 0u; (scaler = usvkScalerGetMenuScaler(row)) >= 0; ++row) {
+        const char *reason = "";
+        if (scaler == USVK_SCALER_OFF)
+            continue;
+        const bool ok = usvkCheckScalerSupport(caps, assets, (UsVkScalerId)scaler, &reason);
+        const UsVkScalerId means = scaler == USVK_SCALER_AUTO ? usvkResolveAutoScaler(caps, assets) : USVK_SCALER_OFF;
+        report_line(&r, "%s: %s%s\n", usvkScalerGetDescriptor((UsVkScalerId)scaler)->label,
+            !ok ? "no, " : means ? "" : "yes", !ok ? reason : means ? usvkScalerGetDescriptor(means)->shortLabel : "");
+    }
+    for (int i = 0; i < USVK_OPTION_COUNT; ++i) {
+        UsVkChoiceAvailability avail[USVK_MAX_OPTIONS];
+        const UsVkOptionDescriptor *const o = usvkScalerOptionGetDescriptor((UsVkScalerOptionId)i);
+        const uint32_t count = usvkEvaluateOption(caps, assets, (UsVkScalerOptionId)i, avail, USVK_MAX_OPTIONS);
+        for (uint32_t choice = 0u; choice < count && choice < USVK_MAX_OPTIONS; ++choice)
+            if (!avail[choice].available)
+                report_line(&r, "%s, %s: no, %s\n", o->label, o->choices[choice].label, avail[choice].reason);
+    }
+    return (uint32_t)r.used;
 }

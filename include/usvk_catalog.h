@@ -17,7 +17,7 @@ extern "C" {
 #endif
 
 #define USVK_API_VERSION_MAJOR 2u
-#define USVK_API_VERSION_MINOR 2u
+#define USVK_API_VERSION_MINOR 3u
 #define USVK_API_VERSION_PATCH 0u
 
 /* A newer build of this library can stand in for the one a game came with (see README.md) if this number is
@@ -125,7 +125,8 @@ typedef enum UsVkScalerOptionId {
     USVK_OPTION_DLSS5_TIER = 14,
     USVK_OPTION_FRAME_GEN_BACKEND = 15,
     USVK_OPTION_DLSS5_MODEL = 16, /* UsVkNrModeId, without Off */
-    USVK_OPTION_COUNT = 17
+    USVK_OPTION_FRAME_GEN_TARGET = 17, /* UsVkFrameGenTarget, or frames per second */
+    USVK_OPTION_COUNT = 18
 } UsVkScalerOptionId;
 
 /* Values of USVK_OPTION_FRAME_GEN_BACKEND: Auto, then UsVkFrameGenBackend + 1. */
@@ -137,6 +138,11 @@ typedef enum UsVkFrameGenChoice {
     USVK_FRAMEGEN_CHOICE_XESS = 4,
     USVK_FRAMEGEN_CHOICE_COUNT = 5
 } UsVkFrameGenChoice;
+
+typedef enum UsVkFrameGenTarget {
+    USVK_FRAMEGEN_TARGET_NONE = 0, /* the multiplier decides */
+    USVK_FRAMEGEN_TARGET_DISPLAY = 1
+} UsVkFrameGenTarget;
 
 enum {
     USVK_SCALER_FLAG_TEMPORAL = 1u << 0,
@@ -253,6 +259,14 @@ typedef struct UsVkSettings {
     uint32_t reserved[16];
 } UsVkSettings;
 
+typedef struct UsVkFrameGenSettings {
+    bool enabled;
+    uint32_t multiplier; /* the most frames to show per rendered frame, for the size of the swapchain too */
+    float minFps;
+    float targetFps; /* 0: none */
+    uint32_t reserved[12];
+} UsVkFrameGenSettings;
+
 /* When in the frame a scaler runs. */
 typedef enum UsVkScalerStage {
     USVK_STAGE_NONE = 0,                /* Off */
@@ -279,6 +293,13 @@ bool usvkSettingsShowOption(const UsVkSettings *settings, UsVkScalerOptionId opt
 /* Whether a running upscaler must be created again to go from one to the other. The rest takes effect through
  * UsVkUpscalerDispatchDesc::settings. */
 bool usvkSettingsNeedNewUpscaler(const UsVkSettings *from, const UsVkSettings *to);
+/* What the settings say about frame generation, for usvkFrameGenPace. displayHz may be 0 for unknown. Returns enabled. */
+bool usvkSettingsGetFrameGen(const UsVkSettings *settings, float displayHz, UsVkFrameGenSettings *outFrameGen);
+/* All of the settings as one line, such as "scaler=fsr4;quality=balanced;...". Returns its length, as snprintf does. */
+uint32_t usvkSettingsToString(const UsVkSettings *settings, char *outText, uint32_t textSize);
+/* Changes what the text names and ignores what this version does not know. A scaler in it comes first, wherever it is,
+ * and sets every option to its default. So call usvkSettingsInit before, if the text may be without one. */
+void usvkSettingsFromString(UsVkSettings *settings, const char *text);
 
 /* Quality preset helpers */
 float usvkQualityPresetGetUpscaleFactor(UsVkQualityPreset quality);

@@ -15,14 +15,17 @@ const HANDLES: &[&str] = &[
     "Buffer",
     "CommandBuffer",
     "Device",
+    "Fence",
     "Image",
     "ImageView",
     "Instance",
     "PhysicalDevice",
     "Queue",
     "Semaphore",
+    "SwapchainKHR",
 ];
 const PLAIN: &[&str] = &[
+    "ColorSpaceKHR",
     "Format",
     "ImageLayout",
     "PhysicalDeviceFeatures",

@@ -10,6 +10,7 @@
 
 #include "usvk_mlfg.h"
 #include "internal/usvk_vk.h"
+#include "internal/usvk_framegen_error.h"
 #include "usvk_mlfg_schedule.h"
 #include "usvk_capabilities.h"
 
@@ -21,7 +22,8 @@
 #define USVK_MLFG_RING_SLOTS 4u
 #define USVK_MLFG_GENERATED_SLOTS (USVK_MLFG_RING_SLOTS * (USVK_FRAMEGEN_MAX_SLOTS - 1u))
 #define USVK_MLFG_UBO_STRIDE 4096u /* Covers all per-frame CBs aligned to 256 B */
-#define USVK_MLFG_MAX_EXT_VIEWS 32u
+/* Depth, motion, color and the outputs. */
+#define USVK_MLFG_MAX_EXT_VIEWS (USVK_MLFG_RING_SLOTS * (USVK_FRAMEGEN_MAX_SLOTS + 2u))
 
 typedef struct UsVkMlfgBuffer {
     VkBuffer buffer;
@@ -45,6 +47,7 @@ typedef struct UsVkMlfgExtView {
     VkImage image;
     VkFormat format;
     VkImageView view;
+    uint32_t frame;
 } UsVkMlfgExtView;
 
 typedef struct UsVkMlfgDilateCB {
@@ -120,6 +123,7 @@ struct UsVkMlfgContext {
     bool mvJitterCancel;
 
     UsVkAssetLoader loader;
+    const UsVkFrameGenCreateInfo *createInfo; /* only while creating */
     UsVkMlfgSchedule schedule;
     uint64_t totalDeviceBytes;
     uint64_t aliasableDeviceBytes;
@@ -167,6 +171,7 @@ struct UsVkMlfgContext {
     UsVkMlfgRingSets ringSets[USVK_MLFG_GENERATED_SLOTS];
     UsVkMlfgExtView extViews[USVK_MLFG_MAX_EXT_VIEWS];
     uint32_t extViewCount;
+    uint32_t frame;
 
     bool initUploaded;
     bool prepared;
@@ -484,37 +489,42 @@ static void destroy_image(UsVkMlfgContext *c, UsVkMlfgImage *img)
     memset(img, 0, sizeof(*img));
 }
 
+/* A view lives as long as the frames that may use it. The next image with the same handle can be another one. */
 static VkImageView get_external_view(UsVkMlfgContext *c, VkImage image, VkFormat format)
 {
     for (uint32_t i = 0u; i < c->extViewCount; ++i) {
-        if (c->extViews[i].image == image && c->extViews[i].format == format)
+        if (c->extViews[i].image == image && c->extViews[i].format == format && c->extViews[i].frame == c->frame)
             return c->extViews[i].view;
     }
-    VkImageViewCreateInfo ivci = {
+    if (c->extViewCount == USVK_MLFG_MAX_EXT_VIEWS)
+        return VK_NULL_HANDLE;
+    const VkImageViewCreateInfo ivci = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = image,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
         .format = format,
         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u }
     };
-    VkImageView view = VK_NULL_HANDLE;
-    if (vkCreateImageView(c->device, &ivci, NULL, &view) != VK_SUCCESS)
+    UsVkMlfgExtView *const added = &c->extViews[c->extViewCount];
+    if (vkCreateImageView(c->device, &ivci, NULL, &added->view) != VK_SUCCESS)
         return VK_NULL_HANDLE;
-    if (c->extViewCount < USVK_MLFG_MAX_EXT_VIEWS) {
-        c->extViews[c->extViewCount].image = image;
-        c->extViews[c->extViewCount].format = format;
-        c->extViews[c->extViewCount].view = view;
-        c->extViewCount++;
-    } else {
-        /* Evict oldest cached slot safely after caller finishes frame ring. */
-        vkDestroyImageView(c->device, c->extViews[0].view, NULL);
-        memmove(&c->extViews[0], &c->extViews[1],
-                sizeof(c->extViews[0]) * (USVK_MLFG_MAX_EXT_VIEWS - 1u));
-        c->extViews[USVK_MLFG_MAX_EXT_VIEWS - 1u].image = image;
-        c->extViews[USVK_MLFG_MAX_EXT_VIEWS - 1u].format = format;
-        c->extViews[USVK_MLFG_MAX_EXT_VIEWS - 1u].view = view;
+    added->image = image;
+    added->format = format;
+    added->frame = c->frame;
+    c->extViewCount++;
+    return added->view;
+}
+
+static void retire_external_views(UsVkMlfgContext *c)
+{
+    uint32_t kept = 0u;
+    for (uint32_t i = 0u; i < c->extViewCount; ++i) {
+        if (c->frame - c->extViews[i].frame < USVK_MLFG_RING_SLOTS)
+            c->extViews[kept++] = c->extViews[i];
+        else
+            vkDestroyImageView(c->device, c->extViews[i].view, NULL);
     }
-    return view;
+    c->extViewCount = kept;
 }
 
 static UsVkResult create_compute_pipeline(
@@ -529,7 +539,9 @@ static UsVkResult create_compute_pipeline(
     if (!usvkAssetLoaderReadBinary(&c->loader, relPath, &spv, &spvSize) ||
         !spv || spvSize < 20u || (spvSize & 3u) != 0u) {
         usvkAssetLoaderFreeBinary(&c->loader, spv);
-        fprintf(stderr, "FSR4 MLFG: missing shader asset %s\n", relPath);
+        char reason[256];
+        snprintf(reason, sizeof(reason), "missing %s", relPath);
+        usvkFrameGenSetError(c->createInfo, reason);
         return USVK_ERROR_MISSING_ASSETS;
     }
 
@@ -584,8 +596,9 @@ static UsVkResult create_compute_pipeline(
     vr = vkCreateComputePipelines(c->device, VK_NULL_HANDLE, 1u, &cpci, NULL, outPipeline);
     vkDestroyShaderModule(c->device, mod, NULL);
     if (vr != VK_SUCCESS) {
-        fprintf(stderr, "FSR4 MLFG: vkCreateComputePipelines failed for %s (VkResult %d)\n",
-                relPath, (int)vr);
+        char reason[256];
+        snprintf(reason, sizeof(reason), "%s failed to compile on this driver (VkResult %d)", relPath, (int)vr);
+        usvkFrameGenSetError(c->createInfo, reason);
         return USVK_ERROR_VULKAN;
     }
     return USVK_OK;
@@ -755,7 +768,7 @@ static UsVkResult create_internal_resources(UsVkMlfgContext *c)
                                   &initData, &initSize) ||
         !initData || initSize != USVK_MLFG_INIT_BYTES) {
         usvkAssetLoaderFreeBinary(&c->loader, initData);
-        fprintf(stderr, "FSR4 MLFG: missing or invalid fsr4_mlfg_shaders/mlfg_initializers.bin\n");
+        usvkFrameGenSetError(c->createInfo, "missing or wrong fsr4_mlfg_shaders/mlfg_initializers.bin");
         return USVK_ERROR_MISSING_ASSETS;
     }
 
@@ -1015,11 +1028,15 @@ UsVkResult usvkMlfgCreate(
 
     UsVkInstalledAssets assets;
     usvkProbeInstalledAssets(info->assetLoader, &assets);
-    if (!assets.hasFsr4MlfgAssets)
+    if (!assets.hasFsr4MlfgAssets) {
+        usvkFrameGenSetError(info, "its files in fsr4_mlfg_shaders are missing");
         return USVK_ERROR_MISSING_ASSETS;
+    }
 
-    if (!check_caps_for_mlfg(info->physicalDevice))
+    if (!check_caps_for_mlfg(info->physicalDevice)) {
+        usvkFrameGenSetError(info, "this GPU lacks the integer or cooperative matrix features it needs");
         return USVK_ERROR_INCOMPATIBLE_DEVICE;
+    }
 
     UsVkMlfgContext *c = (UsVkMlfgContext *)calloc(1u, sizeof(*c));
     if (!c)
@@ -1039,12 +1056,14 @@ UsVkResult usvkMlfgCreate(
     c->displayResMv = (info->flags & USVK_FRAMEGEN_FLAG_DISPLAY_RES_MOTION_VECTORS) != 0u;
     c->mvJitterCancel = (info->flags & USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION) != 0u;
     c->loader = *info->assetLoader;
+    c->createInfo = info;
 
     usvkMlfgComputeSchedule(c->displayWidth, c->displayHeight, c->use8k, &c->schedule);
 
     UsVkResult res = create_internal_resources(c);
     if (res == USVK_OK)
         res = create_layouts_and_pipelines(c);
+    c->createInfo = NULL;
 
     if (res != USVK_OK) {
         usvkMlfgDestroy(c);
@@ -1067,6 +1086,8 @@ UsVkResult usvkMlfgPrepare(
 
     const VkCommandBuffer cmd = desc->commandBuffer;
     ensure_initialized(c, cmd);
+    c->frame++;
+    retire_external_views(c);
 
     const uint32_t slot = (uint32_t)(desc->frameIndex & (USVK_MLFG_RING_SLOTS - 1u));
     const uint32_t splatSlot = (uint32_t)(desc->frameIndex & 1u);

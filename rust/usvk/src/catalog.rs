@@ -113,6 +113,7 @@ catalog_enum!(ScalerOption: UsVkScalerOptionId {
     Dlss5Tier = USVK_OPTION_DLSS5_TIER,
     FrameGenBackend = USVK_OPTION_FRAME_GEN_BACKEND,
     Dlss5Model = USVK_OPTION_DLSS5_MODEL,
+    FrameGenTarget = USVK_OPTION_FRAME_GEN_TARGET,
 });
 
 /// One choice of an option, for a menu.

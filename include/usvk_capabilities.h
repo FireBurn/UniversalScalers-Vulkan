@@ -294,6 +294,14 @@ void usvkDescribeUnavailable(
     char *outText,
     uint32_t textSize);
 
+/* What this card and these files can run, and why not the rest, as lines of text for a log or a bug report. Pass what
+ * usvkIntersectEnabledCapabilities gave, for what the program enabled. Returns the length, as snprintf does. */
+uint32_t usvkWriteReport(
+    const UsVkGpuCapabilities *caps,
+    const UsVkInstalledAssets *assets,
+    char *outText,
+    uint32_t textSize);
+
 /* The frame generator that the settings ask for. */
 bool usvkSelectFrameGen(
     const UsVkGpuCapabilities *caps,

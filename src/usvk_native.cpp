@@ -51,7 +51,7 @@ bool createBuffer(Device *d, VkDeviceSize size, bool host, Buffer *out)
 }
 
 bool createImage(Device *d, uint32_t width, uint32_t height, VkFormat format, Image *out,
-    uint32_t mips, bool storage, uint32_t layers)
+    uint32_t mips, bool storage, uint32_t layers, VkImageUsageFlags usage)
 {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
@@ -61,7 +61,7 @@ bool createImage(Device *d, uint32_t width, uint32_t height, VkFormat format, Im
     info.arrayLayers = layers ? layers : 1u;
     info.flags = layers ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0u;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
-    info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+    info.usage = usage | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
         (storage ? VK_IMAGE_USAGE_STORAGE_BIT : 0u) | (usvkStageHook ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0u);
     if (vkCreateImage(d->device, &info, nullptr, &out->image) != VK_SUCCESS)
         return false;

@@ -180,6 +180,8 @@ UsVkResult frameGenCreate(const UsVkFrameGenCreateInfo *info, UsVkFrameGenContex
         return with(&functions, usvkFrameGenCreate, info, outContext);
     if (outContext)
         *outContext = nullptr;
+    if (info->errorText && info->errorTextSize)
+        std::snprintf(info->errorText, info->errorTextSize, "%s", missing);
     return USVK_ERROR_INVALID_ARGUMENT;
 }
 
@@ -206,6 +208,28 @@ UsVkResult frameGenGetMemoryUsage(const UsVkFrameGenContext *context, uint64_t *
 void frameGenDestroy(UsVkFrameGenContext *context)
 {
     with(usvkFrameGenGetFunctions(context), usvkFrameGenDestroy, context);
+}
+
+UsVkResult frameGenPresenterCreate(const UsVkFrameGenPresenterCreateInfo *info, UsVkFrameGenPresenter **outPresenter)
+{
+    UsVkFunctions functions;
+    if (load(functions, info))
+        return with(&functions, usvkFrameGenPresenterCreate, info, outPresenter);
+    if (outPresenter)
+        *outPresenter = nullptr;
+    if (info->errorText && info->errorTextSize)
+        std::snprintf(info->errorText, info->errorTextSize, "%s", missing);
+    return USVK_ERROR_INVALID_ARGUMENT;
+}
+
+VkResult frameGenPresenterPresent(UsVkFrameGenPresenter *presenter, const UsVkFrameGenPresentDesc *desc, float *outHeldMilliseconds)
+{
+    return with(usvkFrameGenPresenterGetFunctions(presenter), usvkFrameGenPresenterPresent, presenter, desc, outHeldMilliseconds);
+}
+
+void frameGenPresenterDestroy(UsVkFrameGenPresenter *presenter)
+{
+    with(usvkFrameGenPresenterGetFunctions(presenter), usvkFrameGenPresenterDestroy, presenter);
 }
 
 UsVkResult nrCreate(const UsVkNrCreateInfo *info, UsVkNrContext **outContext, char *outError, uint32_t outErrorSize)

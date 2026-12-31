@@ -8,6 +8,7 @@
  */
 
 #include "internal/usvk_xefg.h"
+#include "internal/usvk_framegen_error.h"
 #include "internal/usvk_vk.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlssg_transfer_spv.h"
@@ -290,7 +291,8 @@ bool createImages(UsVkXefgContext *c, VkFormat colourFormat)
     const UsVkXefgLayout &l = c->layout;
     const UsVkExtent2D full = c->display;
     const VkFormat narrow = VK_FORMAT_R32G32_UINT, wide = VK_FORMAT_R32G32B32A32_UINT;
-    const bool bytes = !c->linearColour && colourFormat == VK_FORMAT_R8G8B8A8_UNORM;
+    const bool bytes = !c->linearColour &&
+        (colourFormat == VK_FORMAT_R8G8B8A8_UNORM || colourFormat == VK_FORMAT_B8G8R8A8_UNORM);
     const VkFormat colour = bytes ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT;
     for (Image *image : {&c->scene[0], &c->scene[1], &c->warped[0], &c->warped[1], &c->warped[2]})
         if (!createImage(c, full.width, full.height, colour, image))
@@ -371,7 +373,7 @@ UsVkResult createContext(UsVkXefgContext *c, const UsVkFrameGenCreateInfo *info,
     c->invertedDepth = (info->flags & USVK_FRAMEGEN_FLAG_DEPTH_INVERTED) != 0u;
     c->linearColour = (info->flags & USVK_FRAMEGEN_FLAG_LINEAR_COLOR) != 0u;
     if (!usvkXefgGetLayout(c->display.width, c->display.height, &c->layout)) {
-        *reason = "unsupported output size";
+        *reason = "output must be 256 to 8192 pixels wide and high";
         return USVK_ERROR_UNSUPPORTED;
     }
 
@@ -766,7 +768,7 @@ UsVkResult usvkXefgCreate(const UsVkFrameGenCreateInfo *info, UsVkXefgContext **
         result = USVK_ERROR_INTERNAL;
     }
     if (result != USVK_OK) {
-        std::fprintf(stderr, "XeSS Frame Generation: %s\n", reason.c_str());
+        usvkFrameGenSetError(info, reason.c_str());
         usvkXefgDestroy(context);
         return result;
     }

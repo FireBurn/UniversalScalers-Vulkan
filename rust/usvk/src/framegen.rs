@@ -24,6 +24,12 @@ impl FrameGenBackend {
         // SAFETY: the call takes no pointers.
         unsafe { sys::usvkFrameGenMaxMultiplier(self.to_raw()) }
     }
+
+    /// Whether the colour and output images may have this format.
+    pub fn accepts_format(self, format: vk::Format) -> bool {
+        // SAFETY: the call takes no pointers.
+        unsafe { sys::usvkFrameGenAcceptsFormat(self.to_raw(), format) }
+    }
 }
 catalog_enum!(FrameGenTransfer: UsVkFrameGenTransferFunction {
     Srgb = USVK_FRAMEGEN_TRANSFER_SRGB,
@@ -44,10 +50,13 @@ pub struct FrameGenConfig {
     pub jittered_motion_vectors: bool,
     /// Colour images hold linear light, not display-encoded values.
     pub linear_color: bool,
+    /// There is only the finished picture. `depth`, `motion_vectors` and `camera` are ignored,
+    /// and can be `Default::default()`.
+    pub color_only: bool,
     pub assets: Option<AssetLoader>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct FrameGenImage {
     pub image: vk::Image,
     pub format: vk::Format,
@@ -70,7 +79,7 @@ impl FrameGenImage {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct FrameGenCamera {
     pub near: f32,
     pub far: f32,
@@ -156,6 +165,7 @@ impl FrameGenerator {
                 sys::USVK_FRAMEGEN_FLAG_MV_JITTER_CANCELLATION,
             ),
             (config.linear_color, sys::USVK_FRAMEGEN_FLAG_LINEAR_COLOR),
+            (config.color_only, sys::USVK_FRAMEGEN_FLAG_COLOR_ONLY),
         ]
         .iter()
         .filter(|(on, _)| *on)
@@ -176,6 +186,8 @@ impl FrameGenerator {
             assetLoader: assets
                 .as_ref()
                 .map_or(std::ptr::null(), AssetLoader::as_ptr),
+            errorText: std::ptr::null_mut(),
+            errorTextSize: 0,
             reserved: Default::default(),
         };
         let mut context = std::ptr::null_mut();

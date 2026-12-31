@@ -12,6 +12,7 @@ extern "C" {
 const UsVkFunctions *usvkUpscalerGetFunctions(const UsVkUpscalerContext *context);
 const UsVkFunctions *usvkFsr4GetFunctions(const UsVkFsr4Context *context);
 const UsVkFunctions *usvkFrameGenGetFunctions(const UsVkFrameGenContext *context);
+const UsVkFunctions *usvkFrameGenPresenterGetFunctions(const UsVkFrameGenPresenter *presenter);
 const UsVkFunctions *usvkNrGetFunctions(const UsVkNrContext *context);
 }
 
@@ -35,6 +36,9 @@ UsVkResult frameGenDispatch(UsVkFrameGenContext *context, const UsVkFrameGenDisp
 UsVkResult frameGenRetireFrame(UsVkFrameGenContext *context, uint64_t completedFrameIndex);
 UsVkResult frameGenGetMemoryUsage(const UsVkFrameGenContext *context, uint64_t *outTotalBytes, uint64_t *outAliasableBytes);
 void frameGenDestroy(UsVkFrameGenContext *context);
+UsVkResult frameGenPresenterCreate(const UsVkFrameGenPresenterCreateInfo *info, UsVkFrameGenPresenter **outPresenter);
+VkResult frameGenPresenterPresent(UsVkFrameGenPresenter *presenter, const UsVkFrameGenPresentDesc *desc, float *outHeldMilliseconds);
+void frameGenPresenterDestroy(UsVkFrameGenPresenter *presenter);
 UsVkResult nrCreate(const UsVkNrCreateInfo *info, UsVkNrContext **outContext, char *outError, uint32_t outErrorSize);
 UsVkResult nrDispatch(UsVkNrContext *context, const UsVkNrDispatchDesc *desc);
 float nrGetLastGpuMs(const UsVkNrContext *context);
