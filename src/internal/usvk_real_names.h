@@ -156,3 +156,8 @@
 #define usvkFrameGenPresenterDestroy usvkFrameGenPresenterDestroy_REAL
 #define usvkDescribeColor usvkDescribeColor_REAL
 #define usvkWriteReport usvkWriteReport_REAL
+#define usvkAssetSetGetInfo usvkAssetSetGetInfo_REAL
+#define usvkScalerGetAssetSets usvkScalerGetAssetSets_REAL
+#define usvkFrameGenGetAssetSets usvkFrameGenGetAssetSets_REAL
+#define usvkAssetsGetMissing usvkAssetsGetMissing_REAL
+#define usvkAssetsFetchSets usvkAssetsFetchSets_REAL

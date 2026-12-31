@@ -22,6 +22,22 @@
 
 namespace usvk::store {
 
+#ifdef __ANDROID__
+namespace {
+// The app's own folder that is not backed up: Android gives up on an app's backup above 25 MB. Empty outside an app.
+fs::path appFolder()
+{
+    std::string name;
+    std::getline(std::ifstream("/proc/self/cmdline"), name, '\0'); // "package" or "package:process"
+    name.resize(std::min(name.size(), name.find(':')));
+    if (name.empty() || name.find('/') != std::string::npos)
+        return {};
+    const fs::path data = fs::path("/data/user") / std::to_string(getuid() / 100000) / name;
+    return access(data.c_str(), W_OK) == 0 ? data / "no_backup" : fs::path();
+}
+} // namespace
+#endif
+
 fs::path root()
 {
 #ifdef _WIN32
@@ -35,6 +51,10 @@ fs::path root()
         return chosen;
     if (data && *data == '/')
         return fs::path(data) / "universal-scalers";
+#ifdef __ANDROID__
+    if (const fs::path app = appFolder(); !app.empty())
+        return app / "universal-scalers";
+#endif
     return home && *home ? fs::path(home) / ".local/share/universal-scalers" : fs::path();
 #endif
 }

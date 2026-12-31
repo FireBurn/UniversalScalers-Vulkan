@@ -1,0 +1,11 @@
+# A game may hold its own copy of what the library takes from other projects, so none of it may keep its usual name.
+execute_process(COMMAND "${NM}" --defined-only --extern-only "${LIBRARY}" OUTPUT_VARIABLE symbols ERROR_QUIET RESULT_VARIABLE result)
+string(REGEX MATCHALL "[^ \n]*(ZSTD|FSE|HUF|glslang|LLVMBC|dxil_spv|dxbc_spv|yyparse|3spv)[^ \n]*" names "${symbols}")
+if(result OR NOT names)
+    message(FATAL_ERROR "cannot read the symbols of ${LIBRARY}")
+endif()
+foreach(name ${names})
+    if(NOT name MATCHES "usvk" AND NOT name MATCHES "\\.o:?$|\\.obj:?$")
+        message(SEND_ERROR "${name} would clash with a game's own copy")
+    endif()
+endforeach()

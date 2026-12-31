@@ -3,7 +3,7 @@
 `LICENSE.txt` covers this project's own code, headers, examples, tests and documentation. Code from other projects is
 listed below. `UPSTREAM.md` says which version each part is and what was changed.
 
-The source tree holds no vendor's DLLs, weights or converted models. `usvk-setup` (`tools/setup/`) downloads those to
+The source tree holds no vendor's DLLs, weights or converted models. The library (`src/setup/`) downloads those to
 the user's computer and converts them there, and the results must not be redistributed.
 
 ## AMD FidelityFX SDK 2.3.0 — MIT
@@ -58,7 +58,7 @@ SPDX-License-Identifier: MIT
 
 The card-agnostic DLSS 5 Neural Rendering compute shaders (`shaders/dlssnr/`),
 runtime/graph core (`src/dlssnr/`), and model converter
-(`tools/setup/dlss5.cpp`) adapt work from `mochizuki0323/DLSSNR-AMD`
+(`src/setup/dlss5.cpp`) adapt work from `mochizuki0323/DLSSNR-AMD`
 (`https://gitlab.com/mochizuki0323/DLSSNR-AMD`, commit
 `abefa733b86ade1a494f1a1d333a01c81adf4720`):
 
@@ -86,9 +86,13 @@ SOFTWARE.
 Note: All adapted DLSS 5 Neural Rendering code originates exclusively from the
 MIT-licensed `mochizuki0323/DLSSNR-AMD` repository and clean-room Wave32
 software-MMA / bridge additions. No proprietary NVIDIA DLLs or `.bin` weights
-are redistributed in this repository; `usvk-setup` extracts the weights on the
+are redistributed in this repository; the library extracts the weights on the
 user's machine from `nvngx_dlssnr.dll`, which it downloads from a third party.
 
 ## Zstandard 1.6.0 (`upstream/zstd-1.6.0/`) — BSD-3-Clause
 
-Only the decompressor. Used by the setup program, with which `upstream/zstd-1.6.0/LICENSE` has to go.
+Only the decompressor. Built into the library, with which `upstream/zstd-1.6.0/LICENSE` has to go.
+
+## glslang 16.7.0 (`upstream/glslang-16.7.0/`) — BSD-3-Clause and others
+
+Built into the library, with which `upstream/glslang-16.7.0/LICENSE.txt` has to go.

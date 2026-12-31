@@ -33,7 +33,7 @@ pub type VkPhysicalDeviceVulkan12Features = vk::PhysicalDeviceVulkan12Features<'
 pub type VkPhysicalDeviceVulkan13Features = vk::PhysicalDeviceVulkan13Features<'static>;
 
 pub const USVK_API_VERSION_MAJOR: u32 = 2;
-pub const USVK_API_VERSION_MINOR: u32 = 3;
+pub const USVK_API_VERSION_MINOR: u32 = 4;
 pub const USVK_API_VERSION_PATCH: u32 = 0;
 pub const USVK_ABI_VERSION: u32 = 1;
 pub const USVK_MAX_OPTIONS: u32 = 32;
@@ -3608,7 +3608,8 @@ pub struct UsVkAssetsInfo {
     pub ownFiles: *const UsVkAssetLoader,
     pub setupDir: *const ::std::os::raw::c_char,
     pub adoptDir: *const ::std::os::raw::c_char,
-    pub reserved: [u32; 16usize],
+    pub dataDir: *const ::std::os::raw::c_char,
+    pub reserved: [u32; 14usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -3622,10 +3623,61 @@ const _: () = {
         [::std::mem::offset_of!(UsVkAssetsInfo, setupDir) - 16usize];
     ["Offset of field: UsVkAssetsInfo::adoptDir"]
         [::std::mem::offset_of!(UsVkAssetsInfo, adoptDir) - 24usize];
+    ["Offset of field: UsVkAssetsInfo::dataDir"]
+        [::std::mem::offset_of!(UsVkAssetsInfo, dataDir) - 32usize];
     ["Offset of field: UsVkAssetsInfo::reserved"]
-        [::std::mem::offset_of!(UsVkAssetsInfo, reserved) - 32usize];
+        [::std::mem::offset_of!(UsVkAssetsInfo, reserved) - 40usize];
 };
 impl Default for UsVkAssetsInfo {
+    fn default() -> Self {
+        let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
+        unsafe {
+            ::std::ptr::write_bytes(s.as_mut_ptr(), 0, 1);
+            s.assume_init()
+        }
+    }
+}
+impl UsVkAssetSet {
+    pub const USVK_ASSET_SET_FSR4: UsVkAssetSet = UsVkAssetSet(0);
+    pub const USVK_ASSET_SET_FSR4_FRAMEGEN: UsVkAssetSet = UsVkAssetSet(1);
+    pub const USVK_ASSET_SET_XESS: UsVkAssetSet = UsVkAssetSet(2);
+    pub const USVK_ASSET_SET_XESS_FRAMEGEN: UsVkAssetSet = UsVkAssetSet(3);
+    pub const USVK_ASSET_SET_DLSS: UsVkAssetSet = UsVkAssetSet(4);
+    pub const USVK_ASSET_SET_DLSS_FRAMEGEN: UsVkAssetSet = UsVkAssetSet(5);
+    pub const USVK_ASSET_SET_DLSS5: UsVkAssetSet = UsVkAssetSet(6);
+    pub const USVK_ASSET_SET_COUNT: UsVkAssetSet = UsVkAssetSet(7);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct UsVkAssetSet(pub ::std::os::raw::c_uint);
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct UsVkAssetSetInfo {
+    pub key: *const ::std::os::raw::c_char,
+    pub label: *const ::std::os::raw::c_char,
+    pub host: *const ::std::os::raw::c_char,
+    pub licenceUrl: *const ::std::os::raw::c_char,
+    pub downloadSize: u64,
+    pub reserved: [u32; 8usize],
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of UsVkAssetSetInfo"][::std::mem::size_of::<UsVkAssetSetInfo>() - 72usize];
+    ["Alignment of UsVkAssetSetInfo"][::std::mem::align_of::<UsVkAssetSetInfo>() - 8usize];
+    ["Offset of field: UsVkAssetSetInfo::key"]
+        [::std::mem::offset_of!(UsVkAssetSetInfo, key) - 0usize];
+    ["Offset of field: UsVkAssetSetInfo::label"]
+        [::std::mem::offset_of!(UsVkAssetSetInfo, label) - 8usize];
+    ["Offset of field: UsVkAssetSetInfo::host"]
+        [::std::mem::offset_of!(UsVkAssetSetInfo, host) - 16usize];
+    ["Offset of field: UsVkAssetSetInfo::licenceUrl"]
+        [::std::mem::offset_of!(UsVkAssetSetInfo, licenceUrl) - 24usize];
+    ["Offset of field: UsVkAssetSetInfo::downloadSize"]
+        [::std::mem::offset_of!(UsVkAssetSetInfo, downloadSize) - 32usize];
+    ["Offset of field: UsVkAssetSetInfo::reserved"]
+        [::std::mem::offset_of!(UsVkAssetSetInfo, reserved) - 40usize];
+};
+impl Default for UsVkAssetSetInfo {
     fn default() -> Self {
         let mut s = ::std::mem::MaybeUninit::<Self>::uninit();
         unsafe {
@@ -3660,6 +3712,26 @@ extern "C" {
         assets: *const UsVkAssets,
         name: *const ::std::os::raw::c_char,
     ) -> *const ::std::os::raw::c_char;
+}
+extern "C" {
+    pub fn usvkAssetSetGetInfo(set: UsVkAssetSet, outInfo: *mut UsVkAssetSetInfo) -> bool;
+}
+extern "C" {
+    pub fn usvkScalerGetAssetSets(scaler: UsVkScalerId) -> u32;
+}
+extern "C" {
+    pub fn usvkFrameGenGetAssetSets(backend: UsVkFrameGenBackend) -> u32;
+}
+extern "C" {
+    pub fn usvkAssetsGetMissing(assets: *const UsVkAssets, caps: *const UsVkGpuCapabilities)
+        -> u32;
+}
+extern "C" {
+    pub fn usvkAssetsFetchSets(
+        assets: *mut UsVkAssets,
+        caps: *const UsVkGpuCapabilities,
+        sets: u32,
+    ) -> UsVkResult;
 }
 extern "C" {
     pub fn usvkAssetsNeedFetch(assets: *const UsVkAssets, caps: *const UsVkGpuCapabilities)

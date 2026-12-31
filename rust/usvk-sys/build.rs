@@ -22,7 +22,7 @@ fn main() {
         .define("USVK_BUILD_TESTS", "OFF")
         .define("USVK_BUILD_PROBE", "OFF")
         .define("USVK_BUILD_EXAMPLES", "OFF")
-        .define("USVK_BUILD_SETUP", "OFF")
+        .define("USVK_BUILD_SETUP", "ON")
         .define("USVK_BUILD_SHARED", "OFF")
         .define("USVK_BUILD_DLSS_NR", on_off(neural_render))
         .build_target("usvk_vulkan")
@@ -53,6 +53,11 @@ fn main() {
             "vulkan"
         }
     );
+    match os.as_str() {
+        "windows" => println!("cargo:rustc-link-lib=winhttp"),
+        "android" => println!("cargo:rustc-link-lib=log"),
+        _ => {}
+    }
     if let Some(library) = cxx_standard_library(&os) {
         println!("cargo:rustc-link-lib={library}");
     }

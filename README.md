@@ -13,7 +13,7 @@ More: [integration guide](INTEGRATION_GUIDE.md) for adding it to a game, [Rust c
 
 ## What is in it
 
-"Built in" works straight away. "Fetched" needs the vendor's own files, which we may not ship: [`usvk-setup`](#getting-the-vendors-files) downloads and converts them.
+"Built in" works straight away. "Fetched" needs the vendor's own files, which we may not ship: the library [downloads and converts them](#getting-the-vendors-files).
 
 ### Upscalers
 
@@ -74,9 +74,9 @@ Then follow the [integration guide](INTEGRATION_GUIDE.md). [`examples/minimal_up
 
 ## Getting the vendors' files
 
-FSR 4, XeSS, DLSS, DLSS 5 and the frame generators run the vendors' own networks. `usvk-setup` downloads the DLLs, checks them and converts the parts this library needs. That takes about 30 seconds on a fast connection.
+FSR 4, XeSS, DLSS, DLSS 5 and the frame generators run the vendors' own networks. The library downloads the DLLs, checks them and converts the parts it needs, on a thread of its own while the game runs. That takes about a minute on a fast connection. See [the guide](INTEGRATION_GUIDE.md#3-the-vendors-files) for how a game asks for it.
 
-A game can do it for the player in the background: see [the guide](INTEGRATION_GUIDE.md#3-the-vendors-files).
+The program `usvk-setup` does the same by hand:
 
 ```text
 usvk-setup                        show what is there and which games use it
@@ -88,12 +88,12 @@ usvk-setup remove-library         let games use their own again
 ```
 
 - **Where they come from:** the vendors' own GitHub repositories, except for DLSS 5. NVIDIA does not offer `nvngx_dlssnr.dll` for download, so it comes from a [copy that players keep](https://github.com/RankFTW/rhi-repo/releases/tag/dlssnr-310.9.16-nvidia). It is only used if its checksum is that of the file NVIDIA signed.
-- **DLSS 4 and its frame generation** also need [glslang](https://github.com/KhronosGroup/glslang), looked for beside `usvk-setup` and in `PATH`.
+- **It needs nothing that a game would have to ship.** The download uses WinHTTP on Windows, Java's own classes on Android, and libcurl or the `curl` program elsewhere.
 - **Do not pass the results on.** They hold the vendors' code and data.
 
 ### One folder for every game
 
-The files are in `~/.local/share/universal-scalers`, or `%LOCALAPPDATA%\UniversalScalers` on Windows, or the folder in `USVK_DATA_DIR`. Every game uses the same copy.
+The files are in `~/.local/share/universal-scalers`, or `%LOCALAPPDATA%\UniversalScalers` on Windows, or the folder in `USVK_DATA_DIR`. Every game uses the same copy. Android does not let apps share, so each has its own there, in `no_backup/universal-scalers` of its private data, which goes when the app is uninstalled.
 
 Each set has a version, so games with different versions of this library can share the folder. A fetch also removes:
 
@@ -158,7 +158,7 @@ If you work on the library, read the comment on `USVK_ABI_VERSION` in [`usvk_cat
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `USVK_BUILD_SETUP` | On | Builds `usvk-setup` |
+| `USVK_BUILD_SETUP` | On | Lets the library download and convert the vendors' files, and builds `usvk-setup`. Adds about 5 MB |
 | `USVK_BUILD_DLSS_NR` | On | Builds DLSS 5. Its shaders take a few minutes |
 | `USVK_BUILD_SHARED` | On when built by itself | Builds the library that can replace a game's own |
 | `USVK_NO_LOADER` | Off | Needs only the Vulkan headers and refers to no Vulkan function. See [Bring your own Vulkan loader](INTEGRATION_GUIDE.md#8-bring-your-own-vulkan-loader). Turns `USVK_BUILD_SHARED` off |
@@ -191,6 +191,6 @@ build/usvk_upscale_quality compare one.bin other.bin
 | `src` | The library. `src/shaders` holds its compiled shaders, so building needs no shader compiler apart from DLSS 5's |
 | `shaders` | The shaders' sources |
 | `upstream` | Other projects' code |
-| `tools/setup` | `usvk-setup` |
+| `src/setup` | Downloading and converting the vendors' files |
 | `tools` | Scripts that recompile `src/shaders`, for maintainers only |
 | `rust`, `examples`, `tests` | |

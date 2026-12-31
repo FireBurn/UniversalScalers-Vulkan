@@ -162,4 +162,9 @@ USVK_FUNCTION(VkResult, usvkFrameGenPresenterPresent, (UsVkFrameGenPresenter *pr
 USVK_VOID(usvkFrameGenPresenterDestroy, (UsVkFrameGenPresenter *presenter), (presenter))
 USVK_VOID(usvkDescribeColor, (VkFormat format, VkColorSpaceKHR colorSpace, UsVkColorDescription *outDescription), (format, colorSpace, outDescription))
 USVK_FUNCTION(uint32_t, usvkWriteReport, (const UsVkGpuCapabilities *caps, const UsVkInstalledAssets *assets, char *outText, uint32_t textSize), (caps, assets, outText, textSize))
+USVK_FUNCTION(bool, usvkAssetSetGetInfo, (UsVkAssetSet set, UsVkAssetSetInfo *outInfo), (set, outInfo))
+USVK_FUNCTION(uint32_t, usvkScalerGetAssetSets, (UsVkScalerId scaler), (scaler))
+USVK_FUNCTION(uint32_t, usvkFrameGenGetAssetSets, (UsVkFrameGenBackend backend), (backend))
+USVK_FUNCTION(uint32_t, usvkAssetsGetMissing, (const UsVkAssets *assets, const UsVkGpuCapabilities *caps), (assets, caps))
+USVK_FUNCTION(UsVkResult, usvkAssetsFetchSets, (UsVkAssets *assets, const UsVkGpuCapabilities *caps, uint32_t sets), (assets, caps, sets))
 #endif

@@ -3,6 +3,9 @@
 //
 // The shared folder, the setup interface and the replacement of a built-in library. Runs itself as several "games".
 #include "usvk.h"
+#ifndef USVK_NO_SETUP
+#include "setup/setup.hpp"
+#endif
 #include "usvk_store.hpp"
 
 #include <cstdio>
@@ -12,6 +15,7 @@
 #include <chrono>
 #include <random>
 #include <string>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace store = usvk::store;
@@ -121,15 +125,93 @@ static int testAssets(const fs::path &root, const fs::path &own)
     CHECK(installed.hasXessQuality1 && installed.hasNrCompactFp8Model && !installed.hasNrFullModel);
     UsVkGpuCapabilities weak = {}, able = {};
     able.supportsDlss4 = able.supportsXessDp4a = true;
+#ifndef USVK_NO_SETUP
     CHECK(usvkAssetsNeedFetch(assets, nullptr) && usvkAssetsNeedFetch(assets, &able) && !usvkAssetsNeedFetch(assets, &weak));
     UsVkGpuCapabilities neural = {};
     neural.supportsDlssNrWave32 = true;
     CHECK(usvkAssetsNeedFetch(assets, &neural));
+#endif
     char line[64];
     CHECK(usvkAssetsPoll(assets, line, sizeof(line)) == USVK_FETCH_IDLE);
     usvkAssetsClose(assets);
     return 0;
 }
+
+#ifdef USVK_NO_SETUP
+static int testFetch(const fs::path &) { return 0; }
+#else
+// Stands in for the download: makes a set at once, or waits until it is stopped.
+static bool waits = false;
+static bool pretendToFetch(const usvk::setup::Job &job, const store::Set &set)
+{
+    while (waits) {
+        usvk::setup::endIfStopped();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    write(store::setFolder(job.root, set) / (std::string(set.version) + "-" + std::to_string(set.format)) / "k" / "weights.bin", "made");
+    job.say(set.name);
+    return true;
+}
+
+static int testFetch(const fs::path &root)
+{
+    usvk::setup::fetchSet = pretendToFetch;
+    for (int i = 0; i < USVK_ASSET_SET_COUNT; ++i) {
+        UsVkAssetSetInfo info;
+        CHECK(usvkAssetSetGetInfo(UsVkAssetSet(i), &info) && info.downloadSize > 1000000 && !std::strncmp(info.host, "https://", 8));
+        CHECK(!info.licenceUrl == (i == USVK_ASSET_SET_DLSS5));
+    }
+    CHECK(!std::strcmp(store::sets[USVK_ASSET_SET_DLSS].name, "dlss") && !std::strcmp(store::sets[USVK_ASSET_SET_DLSS_FRAMEGEN].name, "dlssg"));
+    CHECK(!usvkScalerGetAssetSets(USVK_SCALER_FSR3) && !usvkFrameGenGetAssetSets(USVK_FRAMEGEN_BACKEND_FSR3));
+
+    const std::string data = store::text(root / "app data");
+    UsVkAssetsInfo info = {};
+    info.application = "test";
+    info.dataDir = data.c_str();
+    UsVkAssets *assets = nullptr;
+    CHECK(usvkAssetsOpen(&info, &assets) == USVK_OK);
+    const uint32_t dlss = usvkScalerGetAssetSets(USVK_SCALER_DLSS), dlss5 = usvkScalerGetAssetSets(USVK_SCALER_DLSS5);
+    CHECK(usvkAssetsGetMissing(assets, nullptr) == (1u << USVK_ASSET_SET_COUNT) - 1u);
+    UsVkGpuCapabilities able = {};
+    able.supportsDlss4 = true;
+    CHECK(usvkAssetsGetMissing(assets, &able) == dlss);
+    CHECK(usvkAssetsFetchSets(assets, &able, dlss5) == USVK_OK && usvkAssetsPoll(assets, nullptr, 0) == USVK_FETCH_IDLE);
+
+    // The second is asked for while the first runs, and another thread reads meanwhile.
+    const UsVkAssetLoader *loader = usvkAssetsGetLoader(assets);
+    CHECK(usvkAssetsFetchSets(assets, nullptr, dlss) == USVK_OK && usvkAssetsFetchSets(assets, nullptr, dlss | dlss5) == USVK_OK);
+    bool read = false;
+    std::thread reader([&] {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (!read && std::chrono::steady_clock::now() < end) {
+            uint8_t *bytes = nullptr;
+            size_t size = 0;
+            read = usvkAssetsGetFolder(assets, "dlss_models") && usvkAssetLoaderReadBinary(loader, "dlss4_models/k/weights.bin", &bytes, &size) && size == 4;
+            if (bytes)
+                usvkAssetLoaderFreeBinary(loader, bytes);
+        }
+    });
+    std::string lines;
+    UsVkFetchState state;
+    char line[64];
+    while ((state = usvkAssetsPoll(assets, line, sizeof(line))) == USVK_FETCH_RUNNING)
+        if (line[0])
+            lines += std::string(line) + " ";
+        else
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    reader.join();
+    CHECK(state == USVK_FETCH_DONE && lines == "dlss dlss5 " && read);
+    CHECK(usvkAssetsPoll(assets, line, sizeof(line)) == USVK_FETCH_IDLE);
+    CHECK(!(usvkAssetsGetMissing(assets, nullptr) & (dlss | dlss5)) && !fs::exists(root / "store" / "models" / "dlss"));
+
+    // Closing ends a fetch that would never end itself.
+    waits = true;
+    CHECK(usvkAssetsFetch(assets, nullptr) == USVK_OK && usvkAssetsPoll(assets, line, sizeof(line)) == USVK_FETCH_RUNNING);
+    usvkAssetsClose(assets);
+    waits = false;
+    return 0;
+}
+#endif
 
 int main(int count, char **values)
 {
@@ -155,7 +237,7 @@ int main(int count, char **values)
     } remove{root};
     setEnvironment("USVK_DATA_DIR", store::text(root / "store"));
     setEnvironment("USVK_LIBRARY", "");
-    if (testStore(root / "store") || testAssets(root / "store", root / "own"))
+    if (testStore(root / "store") || testAssets(root / "store", root / "own") || testFetch(root))
         return 1;
 
     CHECK(run(program, "--library \"(built in)\"") == 0);

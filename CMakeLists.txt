@@ -12,7 +12,7 @@ include(CMakeDependentOption)
 option(USVK_BUILD_TESTS "Build UniversalScalers-Vulkan unit and GPU verification tests" ON)
 option(USVK_BUILD_PROBE "Build usvk_capability_probe tool" ON)
 option(USVK_BUILD_EXAMPLES "Build minimal consumer examples" OFF)
-option(USVK_BUILD_SETUP "Build usvk-setup, which downloads and converts the files FSR 4, XeSS and DLSS need" ON)
+option(USVK_BUILD_SETUP "Let the library download and convert the files FSR 4, XeSS and DLSS need, and build usvk-setup, which does it by hand" ON)
 option(USVK_NO_LOADER "Do not refer to the Vulkan loader: the program gives getInstanceProcAddr and getDeviceProcAddr" OFF)
 # It has to work for programs that give no functions, so it needs the loader.
 cmake_dependent_option(USVK_BUILD_SHARED "Build the shared library that can replace the one inside a game"
@@ -135,9 +135,58 @@ else()
     list(APPEND USVK_CORE_SOURCES src/usvk_nr_absent.c)
 endif()
 
+# What the library does to the vendors' files, and the parts of other projects it takes. All of it goes into the library.
+if(USVK_BUILD_SETUP)
+    add_subdirectory(upstream/dxil-spirv)
+    add_subdirectory(upstream/glslang-16.7.0)
+    file(GLOB USVK_ZSTD_SOURCES CONFIGURE_DEPENDS upstream/zstd-1.6.0/common/*.c upstream/zstd-1.6.0/decompress/*.c)
+    add_library(usvk_zstd OBJECT ${USVK_ZSTD_SOURCES})
+    target_compile_definitions(usvk_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0 ZSTDLIB_VISIBLE= ZSTDERRORLIB_VISIBLE=)
+    # Their names are changed, as a game may hold another copy.
+    foreach(part usvk_zstd=zstd-1.6.0/usvk_zstd_names.h usvk_dxil_spirv=dxil-spirv/usvk_dxil_names.h usvk_glslang=glslang-16.7.0/usvk_glslang_names.h)
+        string(REPLACE "=" ";" part "${part}")
+        list(GET part 0 target)
+        list(GET part 1 names)
+        set(names "${CMAKE_CURRENT_SOURCE_DIR}/upstream/${names}")
+        if(MSVC)
+            target_compile_options(${target} PRIVATE /w "/FI${names}")
+        else()
+            target_compile_options(${target} PRIVATE -w "SHELL:-include \"${names}\"")
+        endif()
+    endforeach()
+    add_library(usvk_convert OBJECT
+        src/setup/download.cpp
+        src/setup/dlss.cpp
+        src/setup/dlss5.cpp
+        src/setup/dxil.cpp
+        src/setup/fetch.cpp
+        src/setup/fsr4.cpp
+        src/setup/glsl.cpp
+        src/setup/ptx.cpp
+        src/setup/util.cpp
+        src/setup/xess.cpp)
+    target_include_directories(usvk_convert PRIVATE include src
+        upstream/dxil-spirv upstream/glslang-16.7.0 upstream/zstd-1.6.0)
+    # The converted weights must be the same on every machine.
+    if(MSVC)
+        target_compile_options(usvk_convert PRIVATE /fp:precise /utf-8)
+    else()
+        target_compile_options(usvk_convert PRIVATE -Wall -Wextra -ffp-contract=off)
+    endif()
+    set_target_properties(usvk_convert usvk_zstd usvk_dxil_spirv usvk_glslang PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+        C_VISIBILITY_PRESET hidden
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    set_target_properties(usvk_convert PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
+    set(USVK_SETUP_OBJECTS $<TARGET_OBJECTS:usvk_convert> $<TARGET_OBJECTS:usvk_zstd>
+        $<TARGET_OBJECTS:usvk_dxil_spirv> $<TARGET_OBJECTS:usvk_glslang>)
+    set(USVK_SETUP_LIBRARIES $<$<PLATFORM_ID:Windows>:winhttp> $<$<PLATFORM_ID:Android>:log>)
+endif()
+
 # Compiled once for the static library that games include and the shared one that can replace it.
 add_library(usvk_objects OBJECT ${USVK_CORE_SOURCES})
-add_library(usvk_vulkan STATIC $<TARGET_OBJECTS:usvk_objects>)
+add_library(usvk_vulkan STATIC $<TARGET_OBJECTS:usvk_objects> ${USVK_SETUP_OBJECTS})
 add_library(UniversalScalers::Vulkan ALIAS usvk_vulkan)
 set_target_properties(usvk_vulkan PROPERTIES EXPORT_NAME Vulkan LINKER_LANGUAGE CXX)
 set_target_properties(usvk_objects PROPERTIES
@@ -152,7 +201,7 @@ set_target_properties(usvk_objects PROPERTIES
     CXX_STANDARD_REQUIRED YES
     CXX_EXTENSIONS OFF
 )
-target_compile_definitions(usvk_objects PRIVATE USVK_BUILDING_LIBRARY)
+target_compile_definitions(usvk_objects PRIVATE USVK_BUILDING_LIBRARY $<$<NOT:$<BOOL:${USVK_BUILD_SETUP}>>:USVK_NO_SETUP>)
 
 target_include_directories(usvk_vulkan PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -183,10 +232,11 @@ target_link_libraries(usvk_vulkan
         ${CMAKE_DL_LIBS}
         $<$<PLATFORM_ID:Linux>:m>
         $<$<PLATFORM_ID:Linux>:pthread>
+        ${USVK_SETUP_LIBRARIES}
 )
 
 if(USVK_BUILD_SHARED)
-    add_library(usvk_shared SHARED $<TARGET_OBJECTS:usvk_objects>)
+    add_library(usvk_shared SHARED $<TARGET_OBJECTS:usvk_objects> ${USVK_SETUP_OBJECTS})
     set_target_properties(usvk_shared PROPERTIES
         OUTPUT_NAME universal_scalers
         LINKER_LANGUAGE CXX)
@@ -194,7 +244,7 @@ if(USVK_BUILD_SHARED)
         set_target_properties(usvk_shared PROPERTIES PREFIX "")
     endif()
     target_link_libraries(usvk_shared PRIVATE
-        Vulkan::Vulkan ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:m> $<$<PLATFORM_ID:Linux>:pthread>)
+        Vulkan::Vulkan ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:m> $<$<PLATFORM_ID:Linux>:pthread> ${USVK_SETUP_LIBRARIES})
     if(NOT WIN32 AND NOT APPLE)
         # Its functions must not be taken from the game that loads it.
         target_link_options(usvk_shared PRIVATE -Wl,-Bsymbolic -Wl,-z,defs)
@@ -314,6 +364,26 @@ if(USVK_BUILD_PROBE)
     )
 endif()
 
+if(USVK_BUILD_SETUP)
+    # From the library's objects rather than the library, so that it does not need Vulkan.
+    add_executable(usvk_setup tools/usvk_setup.cpp src/usvk_store.cpp ${USVK_SETUP_OBJECTS})
+    target_include_directories(usvk_setup PRIVATE include src)
+    target_link_libraries(usvk_setup PRIVATE ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:pthread> ${USVK_SETUP_LIBRARIES})
+    set_target_properties(usvk_setup PROPERTIES
+        OUTPUT_NAME usvk-setup CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
+    if(MSVC)
+        target_compile_options(usvk_setup PRIVATE /utf-8)
+    else()
+        target_compile_options(usvk_setup PRIVATE -Wall -Wextra)
+        if(NOT APPLE)
+            target_link_options(usvk_setup PRIVATE -s)
+        endif()
+        if(MINGW)
+            target_link_options(usvk_setup PRIVATE -municode)
+        endif()
+    endif()
+endif()
+
 if(USVK_BUILD_EXAMPLES)
     add_executable(usvk_minimal_upscaler examples/minimal_upscaler/minimal_upscaler.c)
     target_link_libraries(usvk_minimal_upscaler PRIVATE usvk_program)
@@ -334,6 +404,12 @@ if(USVK_INSTALL)
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     )
+    if(USVK_BUILD_SETUP)
+        install(TARGETS usvk_setup RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        install(FILES upstream/zstd-1.6.0/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/universal-scalers" RENAME zstd.txt)
+        install(FILES upstream/dxil-spirv/LICENSES.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/universal-scalers" RENAME dxil-spirv.txt)
+        install(FILES upstream/glslang-16.7.0/LICENSE.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/universal-scalers" RENAME glslang.txt)
+    endif()
     install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(EXPORT UniversalScalers_Vulkan-targets
         NAMESPACE UniversalScalers::
@@ -363,50 +439,6 @@ if(USVK_INSTALL)
         "${CMAKE_CURRENT_BINARY_DIR}/UniversalScalers_VulkanConfigVersion.cmake"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/UniversalScalers_Vulkan"
     )
-endif()
-
-# ----------------------------------------------------------------------------
-# Setup program
-# ----------------------------------------------------------------------------
-if(USVK_BUILD_SETUP)
-    add_subdirectory(upstream/dxil-spirv)
-    file(GLOB USVK_ZSTD_SOURCES CONFIGURE_DEPENDS upstream/zstd-1.6.0/common/*.c upstream/zstd-1.6.0/decompress/*.c)
-    add_library(usvk_zstd OBJECT ${USVK_ZSTD_SOURCES})
-    target_compile_definitions(usvk_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0)
-    add_executable(usvk_setup
-        tools/setup/main.cpp
-        tools/setup/download.cpp
-        tools/setup/util.cpp
-        tools/setup/fsr4.cpp
-        tools/setup/xess.cpp
-        tools/setup/ptx.cpp
-        tools/setup/dlss.cpp
-        tools/setup/dlss5.cpp
-        tools/setup/dxil.cpp
-        src/usvk_store.cpp
-        $<TARGET_OBJECTS:usvk_zstd>)
-    target_include_directories(usvk_setup PRIVATE include src upstream/zstd-1.6.0)
-    target_link_libraries(usvk_setup PRIVATE usvk_dxil_spirv ${CMAKE_DL_LIBS}
-        $<$<PLATFORM_ID:Linux>:pthread> $<$<PLATFORM_ID:Windows>:winhttp>)
-    set_target_properties(usvk_setup PROPERTIES
-        OUTPUT_NAME usvk-setup CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS OFF)
-    # The converted weights must be the same on every machine.
-    if(MSVC)
-        target_compile_options(usvk_setup PRIVATE /fp:precise /utf-8)
-    else()
-        target_compile_options(usvk_setup PRIVATE -Wall -Wextra -ffp-contract=off)
-        if(NOT APPLE)
-            target_link_options(usvk_setup PRIVATE -s)
-        endif()
-        if(MINGW)
-            target_link_options(usvk_setup PRIVATE -municode)
-        endif()
-    endif()
-    if(USVK_INSTALL)
-        install(TARGETS usvk_setup RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-        install(FILES upstream/zstd-1.6.0/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/usvk-setup" RENAME zstd.txt)
-        install(FILES upstream/dxil-spirv/LICENSES.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/usvk-setup" RENAME dxil-spirv.txt)
-    endif()
 endif()
 
 # ----------------------------------------------------------------------------
@@ -460,6 +492,9 @@ if(USVK_BUILD_TESTS)
     usvk_add_c_test(usvk_types_test tests/usvk_types_test.c)
     usvk_add_cpp_test(usvk_setup_test tests/usvk_setup_test.cpp INTERNAL)
     set_target_properties(usvk_setup_test PROPERTIES CXX_STANDARD 20)
+    if(NOT USVK_BUILD_SETUP)
+        target_compile_definitions(usvk_setup_test PRIVATE USVK_NO_SETUP)
+    endif()
     if(USVK_BUILD_SHARED)
         target_compile_definitions(usvk_setup_test PRIVATE USVK_TEST_SHARED_LIBRARY="$<TARGET_FILE:usvk_shared>")
         add_dependencies(usvk_setup_test usvk_shared)
@@ -472,6 +507,11 @@ if(USVK_BUILD_TESTS)
         add_test(NAME usvk_no_loader_symbols
             COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:usvk_vulkan>"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_no_loader.cmake")
+    endif()
+    if(USVK_BUILD_SETUP AND CMAKE_NM AND NOT MSVC)
+        add_test(NAME usvk_private_names
+            COMMAND "${CMAKE_COMMAND}" "-DNM=${CMAKE_NM}" "-DLIBRARY=$<TARGET_FILE:usvk_vulkan>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_private_names.cmake")
     endif()
     usvk_add_c_test(usvk_capabilities_test tests/usvk_capabilities_test.c)
     usvk_add_c_test(usvk_fsr4_assets_test tests/usvk_fsr4_assets_test.c)

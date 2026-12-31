@@ -8,7 +8,7 @@ use usvk_sys as sys;
 /// The models and shaders that games share.
 ///
 /// [`fetch`](Self::fetch) downloads the vendors' files and converts them in the
-/// background, with the `usvk-setup` program that CMake builds.
+/// background.
 pub struct SharedAssets {
     owner: Rc<Shared>,
 }
@@ -25,7 +25,7 @@ pub enum FetchEvent {
 
 impl SharedAssets {
     /// `application` is a short name, for the list of who uses what.
-    /// `setup_dir` holds `usvk-setup`; by default that is the program's folder.
+    /// `setup_dir` holds `dlssnr_shaders`, for DLSS 5; by default that is the program's folder.
     pub fn open(application: &str, setup_dir: Option<&Path>) -> Result<Self> {
         let application = CString::new(application).map_err(|_| Error::InvalidArgument)?;
         let setup_dir = setup_dir
@@ -74,6 +74,19 @@ impl SharedAssets {
     pub fn fetch(&mut self, gpu: &GpuCapabilities) -> Result<()> {
         // SAFETY: both pointers are valid for the call.
         Error::check(unsafe { sys::usvkAssetsFetch(self.owner.0, &gpu.raw) })
+    }
+
+    /// The sets that are missing and that this GPU can use, as bits:
+    /// `1 << UsVkAssetSet::USVK_ASSET_SET_DLSS.0`.
+    pub fn missing(&self, gpu: &GpuCapabilities) -> u32 {
+        // SAFETY: both pointers are valid for the call.
+        unsafe { sys::usvkAssetsGetMissing(self.owner.0, &gpu.raw) }
+    }
+
+    /// Like [`fetch`](Self::fetch), but only those of `sets` that are missing.
+    pub fn fetch_sets(&mut self, gpu: &GpuCapabilities, sets: u32) -> Result<()> {
+        // SAFETY: both pointers are valid for the call.
+        Error::check(unsafe { sys::usvkAssetsFetchSets(self.owner.0, &gpu.raw, sets) })
     }
 
     /// Never waits. Call it, each frame for example, until it returns `None`.

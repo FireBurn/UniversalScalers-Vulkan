@@ -1,6 +1,6 @@
 # The parts of dxil-spirv (https://github.com/HansKristian-Work/dxil-spirv, 7ce4a2d2aa, MIT) and
 # dxbc-spirv (https://github.com/doitsujin/dxbc-spirv, ffb2ce3d07, MIT) that convert DXIL to SPIR-V, unmodified.
-add_library(usvk_dxil_spirv STATIC EXCLUDE_FROM_ALL
+add_library(usvk_dxil_spirv OBJECT EXCLUDE_FROM_ALL
     bc/context.cpp
     bc/disassembler.cpp
     bc/function.cpp

@@ -55,7 +55,7 @@ Skip this if the built-in scalers are enough.
 FSR 4, XeSS, DLSS and their frame generators read files that you may not ship. The library can download and convert them while the game runs, into a folder that every game shares:
 
 ```c
-UsVkAssetsInfo info = { .application = "my-game", .setupDir = "/path/to/that/folder", .ownFiles = &loader };
+UsVkAssetsInfo info = { .application = "my-game", .ownFiles = &loader };
 UsVkAssets *assets;
 usvkAssetsOpen(&info, &assets);
 usvkProbeInstalledAssets(usvkAssetsGetLoader(assets), &installed);
@@ -72,10 +72,40 @@ if (state == USVK_FETCH_DONE || state == USVK_FETCH_FAILED)
 ```
 
 - `usvkAssetsGetLoader(assets)` is the loader for every `assetLoader` below.
+- After `usvkAssetsOpen`, every `usvkAssets…` function and the loader are safe from any thread, so one can poll while another reads. The game's own `ownFiles` callbacks have to be too. Only `usvkAssetsClose` needs the others to have finished.
 - Until the files are there, another scaler stands in. Create the context again when a fetch has finished.
 - While a fetch runs, pass NULL as the installed assets to the `usvkEvaluate…` functions behind your menu, so that it offers what is on its way.
 - Tell players that DLSS 5's file comes from a copy that players keep, as NVIDIA does not offer it for download.
 - Destroy the contexts before `usvkAssetsClose`.
+
+### Only what the player picks
+
+Every set together is a lot on mobile data. To get only what one scaler or frame generator needs:
+
+```c
+uint32_t missing = usvkAssetsGetMissing(assets, &caps) & usvkScalerGetAssetSets(scaler);   /* or usvkFrameGenGetAssetSets(backend) */
+if (missing) {
+    /* The card can run it and only its files are missing: offer "Download" instead of greying it out. */
+    for (int set = 0; set < USVK_ASSET_SET_COUNT; ++set) {
+        UsVkAssetSetInfo about;
+        if ((missing >> set & 1u) && usvkAssetSetGetInfo((UsVkAssetSet)set, &about))
+            show(about.label, about.downloadSize, about.licenceUrl);   /* no licence link for DLSS 5: see above */
+    }
+    if (playerAgrees)
+        usvkAssetsFetchSets(assets, &caps, missing);
+}
+```
+
+- XeSS and DLSS count as supported without their files, as a simpler version stands in. `missing` still has their bit.
+- Sets asked for during a fetch come after it. `usvkAssetsPoll` reports the end once, after the last one, but each set can be used as soon as it is there.
+
+### Android
+
+- The app needs the `INTERNET` permission and Android 12. Nothing else has to be packaged.
+- The files go to `no_backup/universal-scalers` in the app's private data, up to 420 MB. Set `UsVkAssetsInfo::dataDir` for another folder. Avoid `getFilesDir()`, as Android then stops backing up the app, and `getCacheDir()`, which it may empty.
+- Uninstalling the app removes them. Apps cannot share a copy.
+
+### Your own files
 
 To handle the files yourself, use `usvkAssetLoaderInitDirectory(&loader, folder)` or fill in a `UsVkAssetLoader` with your own callbacks. The names are `fsr4_shaders/*`, `fsr4_mlfg_shaders/*`, `xess/xess-quality-1.xessvk`, `xefg_models/*`, `dlss4_models/{k,l,m}/*`, `dlssg_models/lite/*` and `dlss_models/*.bin`.
 
@@ -198,10 +228,9 @@ An emulator or a layer may have no depth, motion vectors or camera. Set `USVK_FR
 
 ## 7. Ship the game
 
-- `usvk-setup` and `glslang` in one folder, the `setupDir` of step 3. Their CMake targets are `usvk_setup` and your own glslang's.
-- Their licences: `upstream/dxil-spirv/LICENSES.txt`, `upstream/zstd-1.6.0/LICENSE` and glslang's `LICENSE.txt`.
+- The licences of what the library converts with: `upstream/dxil-spirv/LICENSES.txt`, `upstream/glslang-16.7.0/LICENSE.txt` and `upstream/zstd-1.6.0/LICENSE`.
 - The licences in [NOTICE.md](NOTICE.md).
-- `dlssnr_shaders` from your build, in the same folder, for DLSS 5. With `USVK_DLSS_NR_SHADER_OUTPUT_DIR` set to that folder, the build puts them there.
+- `dlssnr_shaders` from your build, for DLSS 5, beside your program or in the folder that `UsVkAssetsInfo::setupDir` names. With `USVK_DLSS_NR_SHADER_OUTPUT_DIR` set to that folder, the build puts them there.
 - Not the converted files. They are the vendors'.
 
 ## 8. Bring your own Vulkan loader

@@ -51,7 +51,7 @@ FSR 4, XeSS, DLSS and frame generation other than FSR 3 need files that cannot b
 converts them, into a folder that every game shares:
 
 ```rust
-let mut assets = usvk::SharedAssets::open("my-game", Some(&folder_with_usvk_setup))?;
+let mut assets = usvk::SharedAssets::open("my-game", None)?;
 if assets.needs_fetch(&capabilities) {
     assets.fetch(&capabilities)?;
 }
@@ -60,7 +60,7 @@ config.assets = Some(assets.loader());
 while let Some(event) = assets.poll() { /* show it; look again at what is installed when it has finished */ }
 ```
 
-`usvk-setup` is built by CMake, not by Cargo: `cmake --build build --target usvk_setup`. The
+Nothing else has to be shipped for this. The
 [integration guide](../INTEGRATION_GUIDE.md) has the rest.
 
 ## Check
