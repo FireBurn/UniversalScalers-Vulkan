@@ -1,0 +1,45 @@
+{
+    "about": "The network for matrices of 64 x 16 binary16 values, as Adreno has: the files of fp16/pipelines.json, by the same names.",
+    "markers": {
+        "accumulation.txt": "fp32",
+        "coherent-act.txt": "0",
+        "swin-bias-storage.txt": "fp32",
+        "shader-constants.txt": ["nr_shader_manifest v3", "weight_layout 3", "math_profile 3", "vattn_qt 64", "gemm_wide_mt 64", "gemm_wide_nt 128", "qkv_fused_norm 1", "ups_fused_mode 2", "wide_ups_fused_mode 2", "gemm_proj_mt 64", "gemm_proj_nt 32", "gemm_projw_mt 64", "gemm_projw_nt 128", "ffwd_wgw 4", "ffwd_gmajor 1", "gemm_remap 1", "upsview_vec 1", "repack_vec 1", "wide_ups_mask 7", "persist_df 1", "ds_fuse 15", "decups_vec 16", "persist_ds 7", "persist_up 7", "persist_strag 25", "persist_one 6", "noise_field 1", "ffwd_fm2_min 0", "post_alpha 1", "tchain 1", "kswap 0", "post_no_out1 1", "noise_buffer 1"]
+    },
+    "pipelines": {
+        "fswin32": {"source": "window.comp", "defines": ["CHANNELS=32"]},
+        "fswindsp32": {"source": "window.comp", "defines": ["CHANNELS=32", "DOWNSAMPLE=1"]},
+        "fswinfusedup32": {"source": "window.comp", "defines": ["CHANNELS=32", "UPSAMPLE=1"]},
+        "fswin64": {"source": "window.comp", "defines": ["CHANNELS=64"]},
+        "fswindsp64": {"source": "window.comp", "defines": ["CHANNELS=64", "DOWNSAMPLE=1"]},
+        "fswinfusedup64": {"source": "window.comp", "defines": ["CHANNELS=64", "UPSAMPLE=1"]},
+        "fswin128": {"source": "window.comp", "defines": ["CHANNELS=128"]},
+        "fswindsp128": {"source": "window.comp", "defines": ["CHANNELS=128", "DOWNSAMPLE=1"]},
+        "fswinfusedup128": {"source": "window.comp", "defines": ["CHANNELS=128", "UPSAMPLE=1"]},
+        "fswin256": {"source": "window.comp", "defines": ["CHANNELS=256"]},
+        "fswindsp256": {"source": "window.comp", "defines": ["CHANNELS=256", "DOWNSAMPLE=1"]},
+        "fswinfusedup256": {"source": "window.comp", "defines": ["CHANNELS=256", "UPSAMPLE=1"]},
+        "fswinimagepreds32": {"source": "window.comp", "defines": ["CHANNELS=32", "PICTURE_IN=1"]},
+        "fswinimagepost32": {"source": "window.comp", "defines": ["CHANNELS=32", "PICTURE_OUT=1"]},
+        "attn": {"source": "attention.comp", "defines": []},
+        "ffwd3": {"source": "feed_forward.comp", "defines": []},
+        "vitattn": {"source": "transformer.comp", "defines": []},
+        "gemmproj": {"source": "dense.comp", "defines": ["RESIDUAL=1"]},
+        "gemmprojt": {"source": "dense.comp", "defines": ["RESIDUAL=1", "TO_PICTURE=1"]},
+        "gemmpool": {"source": "dense.comp", "defines": ["RESIDUAL=1", "POOL=1"]},
+        "gemmnores": {"source": "dense.comp", "defines": ["FROM_PICTURE=1"]},
+        "gemmvact": {"source": "dense.comp", "defines": ["ACTIVATE=1"]},
+        "gemmvqkvs": {"source": "dense.comp", "defines": ["TO_FP16=1"]},
+        "gemmvqkvnorms": {"source": "dense.comp", "defines": ["QKV=1"]},
+        "decups": {"source": "../fp16/decoder_upsample.comp", "defines": ["NR_DECUPS_VEC=16"]},
+        "noisefield": {"source": "../fp16/noise_field.comp", "defines": []},
+        "repack": {"source": "../fp16/repack_tokens.comp", "defines": ["NR_REPACK_VEC=1"]},
+        "upsview": {"source": "../fp16/upsample_view.comp", "defines": ["NR_UPSVIEW_VEC=1"]}
+    },
+    "variants": {
+        "temporal_pre_fp32": {"base": "fswinimagepreds32", "add": ["NR_TEMPORAL=1"]},
+        "temporal_post_fp32": {"base": "fswinimagepost32", "add": ["NR_TEMPORAL_HISTORY=1"]},
+        "temporal_post_fp32h16": {"base": "fswinimagepost32", "add": ["NR_TEMPORAL_HISTORY=1", "NR_HIST_F16=1"]}
+    },
+    "style_grade": {"about": "<name>_grade.spv next to each of these: the post block with the DLL's Natural/Cinematic grade, dispatched only for those Styles", "add": ["NR_STYLE_GRADE=1"], "pipelines": ["fswinimagepost32"], "variants": ["temporal_post_fp32", "temporal_post_fp32h16"]}
+}

@@ -9,7 +9,7 @@
 
 namespace nr::arch {
 
-enum class GpuArch { unknown, rdna1, rdna2, rdna3, rdna4, generic_wave32 };
+enum class GpuArch { unknown, rdna1, rdna2, rdna3, rdna4, generic_wave32, matrix_rows64 };
 
 inline const char* name(GpuArch a) {
     switch (a) {
@@ -18,6 +18,7 @@ inline const char* name(GpuArch a) {
     case GpuArch::rdna3: return "RDNA3";
     case GpuArch::rdna4: return "RDNA4";
     case GpuArch::generic_wave32: return "Generic Wave32";
+    case GpuArch::matrix_rows64: return "Matrices of 64 rows";
     case GpuArch::unknown: break;
     }
     return "unknown";
@@ -25,7 +26,8 @@ inline const char* name(GpuArch a) {
 // NR has a network for it (and its data in the package).
 inline bool has_network(GpuArch a) {
     switch (a) {
-    case GpuArch::rdna3: case GpuArch::rdna4: case GpuArch::generic_wave32: return true;
+    case GpuArch::rdna3: case GpuArch::rdna4: case GpuArch::generic_wave32:
+    case GpuArch::matrix_rows64: return true;
     case GpuArch::unknown: case GpuArch::rdna1: case GpuArch::rdna2: break;
     }
     return false;
@@ -35,7 +37,8 @@ inline const char* aco_folder(GpuArch a) {
     switch (a) {
     case GpuArch::rdna4: return "rdna4";
     case GpuArch::rdna3: return "rdna3";
-    case GpuArch::unknown: case GpuArch::rdna1: case GpuArch::rdna2: case GpuArch::generic_wave32: break;
+    case GpuArch::unknown: case GpuArch::rdna1: case GpuArch::rdna2: case GpuArch::generic_wave32:
+    case GpuArch::matrix_rows64: break;
     }
     return nullptr;
 }

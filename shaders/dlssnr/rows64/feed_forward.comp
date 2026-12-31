@@ -1,0 +1,67 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// The grouped MLP of the 512-channel layers: 64 tokens and one of the eight groups at a time.
+// SPDX-License-Identifier: MIT
+//
+// The same function as fp16/ffwd3_t.comp: 512 values to 64, to 256, and back to 64.
+#include "rows64.glsl"
+
+layout(binding = 1, std430) buffer ActE4M3 { float16_t act[]; };
+layout(binding = 3, std430) readonly buffer WgtE4M3 { float16_t weights[]; };
+
+layout(push_constant) uniform Push { uint x_off, o_off, a_off, q0_off, q2_off, M, C; } pc;
+
+// The host stores these weights with pairs of tiles of n beside each other.
+uint pairedTile(uint offset, uint n, uint k, uint perRow)
+{
+    return offset + ((n / 2u) * perRow + k) * 512u + (n & 1u) * 256u;
+}
+
+void main()
+{
+    const uint group = gl_WorkGroupID.x % 8u;
+    const uint token = (gl_WorkGroupID.x / 8u) * 64u + gl_SubgroupInvocationID;
+    const bool inside = token < pc.M;
+    const uint tiles = pc.C / 16u;
+    const uint own = (token / 16u) * tiles * 256u + (token % 16u) * 16u;
+
+    SUMS s[4];
+    CLEAR(s, 4u)
+    LOOP for (uint k = 0u; k < tiles; ++k) {
+        ROWS a;
+        for (uint i = 0u; i < 16u; ++i)
+            a[i] = inside ? act[pc.x_off + own + k * 256u + i] : 0.0hf;
+        for (uint n = 0u; n < 4u; ++n)
+            MUL(s[n], a, weights, pairedTile(pc.a_off + group * 64u * 512u, n, k, tiles), 16u, BY_COLUMN)
+    }
+    ROWS narrow[4];
+    for (uint n = 0u; n < 4u; ++n)
+        for (uint i = 0u; i < 16u; i += 2u) {
+            const f16vec2 v = quant(f16vec2(s[n][i], s[n][i + 1u]));
+            narrow[n][i] = v.x;
+            narrow[n][i + 1u] = v.y;
+        }
+
+    CLEAR(s, 4u)
+    LOOP for (uint j = 0u; j < 16u; ++j) {
+        SUMS w = ZERO;
+        for (uint k = 0u; k < 4u; ++k)
+            MUL(w, narrow[k], weights, pairedTile(pc.q0_off + group * 256u * 64u, j, k, 4u), 16u, BY_COLUMN)
+        ROWS a;
+        for (uint i = 0u; i < 16u; i += 2u) {
+            const f16vec2 v = quant(activation(f16vec2(w[i], w[i + 1u])));
+            a[i] = v.x;
+            a[i + 1u] = v.y;
+        }
+        for (uint n = 0u; n < 4u; ++n)
+            MUL(s[n], a, weights, pairedTile(pc.q2_off + group * 64u * 256u, n, j, 16u), 16u, BY_COLUMN)
+    }
+    if (inside)
+        for (uint n = 0u; n < 4u; ++n)
+            for (uint i = 0u; i < 16u; i += 2u) {
+                const f16vec2 v = quant(f16vec2(s[n][i], s[n][i + 1u]));
+                const uint to = pc.o_off + own + (group * 4u + n) * 256u + i;
+                act[to] = v.x;
+                act[to + 1u] = v.y;
+            }
+}

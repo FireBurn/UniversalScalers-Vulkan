@@ -80,6 +80,7 @@ typedef struct UsVkGpuCapabilities {
     bool supportsXessFrameGen;
     /* Qualcomm's own driver, and not Mesa's Turnip, on an Adreno. */
     bool usesQualcommDriver;
+    bool supportsDlssNrCoopMatRows64;
     uint32_t reserved[32];
 } UsVkGpuCapabilities;
 

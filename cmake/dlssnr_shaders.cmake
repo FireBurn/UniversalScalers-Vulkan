@@ -6,6 +6,7 @@
 #   generic_lowreg   the same with everything that trades registers for speed turned down
 #   rdna3_coopmat    matrices of 16-bit floats
 #   rdna4_fp8        matrices of 8-bit floats
+#   matrix_rows64    matrices of 16-bit floats with 64 rows (Adreno)
 
 set(USVK_DLSSNR_LOW_REGISTERS NR_LOW_REGISTERS=1 NR_AKF=1 NR_APIPE=1 NR_UPS_KOUTER=1 NR_EXPAND_GROUP=2
     "NR_EXPAND_KLOOP=[[dont_unroll]]")
@@ -61,7 +62,7 @@ macro(usvk_dlssnr_shader output source defines)
         list(APPEND flags "-D${define}")
     endforeach()
     add_custom_command(OUTPUT "${output}"
-        COMMAND "${glslang}" --quiet --target-env ${target_env} -V "-I${folder}/include" "${folder}/${source}" -o "${output}" ${flags}
+        COMMAND "${glslang}" --quiet --target-env ${target_env} -V "-I${folder}/include" "-I${root}/fp16/include" "${folder}/${source}" -o "${output}" ${flags}
         DEPENDS "${folder}/${source}" ${includes}
         VERBATIM)
     list(APPEND outputs "${output}")
@@ -84,7 +85,7 @@ function(usvk_add_dlssnr_shaders target glslang out)
         usvk_dlssnr_shader("${out}/passes/${name}.spv" "${pass}" "")
     endforeach()
 
-    set(tiers generic_wave32 generic_lowreg rdna3_coopmat)
+    set(tiers generic_wave32 generic_lowreg rdna3_coopmat matrix_rows64)
     usvk_dlssnr_has_float8("${glslang}" float8)
     if(float8)
         list(APPEND tiers rdna4_fp8)
@@ -101,12 +102,15 @@ function(usvk_add_dlssnr_shaders target glslang out)
         elseif(tier STREQUAL rdna3_coopmat)
             set(tier_defines NR_SOFT_MMA=0)
             set(target_env vulkan1.3)
+        elseif(tier STREQUAL matrix_rows64)
+            set(folder "${root}/rows64")
+            set(target_env vulkan1.3)
         elseif(tier STREQUAL rdna4_fp8)
             set(folder "${root}/fp8")
             set(tier_defines "")
             set(target_env vulkan1.3)
         endif()
-        file(GLOB includes CONFIGURE_DEPENDS "${folder}/include/*.glsl")
+        file(GLOB includes CONFIGURE_DEPENDS "${folder}/include/*.glsl" "${root}/fp16/include/*.glsl")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${folder}/pipelines.json")
         file(READ "${folder}/pipelines.json" json)
 

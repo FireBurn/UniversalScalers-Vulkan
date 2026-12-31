@@ -108,12 +108,15 @@ struct Context {
     nr::arch::GpuArch arch = nr::arch::GpuArch::unknown;
     bool rdna3 = false;
     bool software_mma = false;
+    bool rows64 = false;            // shaders/dlssnr/rows64: matrices of 64 rows
     uint32_t required_lanes = 32;   // nr::arch::required_wave_lanes, set by create and adopt
     bool set_arch(nr::arch::GpuArch a, std::string* why = nullptr) {
+        rows64 = a == nr::arch::GpuArch::matrix_rows64;
         switch (a) {
         case nr::arch::GpuArch::rdna4: arch = a; rdna3 = false; software_mma = false; return true;
         case nr::arch::GpuArch::rdna3: arch = a; rdna3 = true; software_mma = false; return true;
         case nr::arch::GpuArch::generic_wave32: arch = a; rdna3 = true; software_mma = true; return true;
+        case nr::arch::GpuArch::matrix_rows64: arch = a; rdna3 = true; software_mma = false; return true;
         case nr::arch::GpuArch::unknown: case nr::arch::GpuArch::rdna1: case nr::arch::GpuArch::rdna2: break;
         }
         arch = nr::arch::GpuArch::unknown; rdna3 = false; software_mma = false;
@@ -125,6 +128,7 @@ struct Context {
         case nr::arch::GpuArch::rdna4: return "RDNA4 (FP8 matrices)";
         case nr::arch::GpuArch::rdna3: return "RDNA3 (FP16 matrices)";
         case nr::arch::GpuArch::generic_wave32: return "Generic Wave32 (FP16 software MMA)";
+        case nr::arch::GpuArch::matrix_rows64: return "FP16 matrices of 64 rows";
         case nr::arch::GpuArch::unknown: case nr::arch::GpuArch::rdna1: case nr::arch::GpuArch::rdna2: break;
         }
         return "no architecture set";
@@ -293,8 +297,8 @@ struct Context {
         // Decision 8: coopmat properties are reported per subgroup size and
         // RADV's default compute wave is a heuristic, so 32 is required, not
         // requested. wave64 has different fragment sizes and LDS traffic.
-        required_lanes = nr::arch::required_wave_lanes(sg);
-        if (const uint32_t lanes = nr::arch::compute_wave_lanes(sg); !lanes || (lanes != 32 && !software_mma))
+        required_lanes = nr::arch::required_wave_lanes(sg, arch);
+        if (const uint32_t lanes = nr::arch::compute_wave_lanes(sg, arch); !lanes || (lanes != 32 && !software_mma && !rows64))
             throw std::runtime_error("32-lane compute subgroups unavailable");
 
         uint32_t qcount = 0;
@@ -466,8 +470,8 @@ struct Context {
         // The same requirement `create` makes, and for the same reason: the
         // coopmat properties are reported per subgroup size and every fragment
         // size in this port is a wave32 one.
-        required_lanes = nr::arch::required_wave_lanes(sg);
-        if (const uint32_t lanes = nr::arch::compute_wave_lanes(sg); !lanes || (lanes != 32 && !software_mma))
+        required_lanes = nr::arch::required_wave_lanes(sg, arch);
+        if (const uint32_t lanes = nr::arch::compute_wave_lanes(sg, arch); !lanes || (lanes != 32 && !software_mma && !rows64))
             return no("32-lane compute subgroups");
         vkGetPhysicalDeviceMemoryProperties(physical, &mem);
         adopted = true;
@@ -567,7 +571,8 @@ struct Context {
     // The 16x16x16 subgroup configuration with FP32 accumulation the target multiplies in;
     // the operand type comes from the target (e4m3 on gfx12, f16 on gfx11). Shared by
     // require_matrix_config and the rdna3 default device pick.
-    static bool has_matrix_config(VkInstance inst, VkPhysicalDevice pd, VkComponentTypeKHR ab) {
+    static bool has_matrix_config(VkInstance inst, VkPhysicalDevice pd, VkComponentTypeKHR ab, uint32_t rows = 16,
+                                  VkComponentTypeKHR sum = VK_COMPONENT_TYPE_FLOAT32_KHR) {
         auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
             vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
         if (!query) return false;
@@ -577,10 +582,9 @@ struct Context {
             n, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
         if (query(pd, &n, p.data()) != VK_SUCCESS) return false;
         for (const auto& m : p)
-            if (m.MSize == 16 && m.NSize == 16 && m.KSize == 16 &&
+            if (m.MSize == rows && m.NSize == 16 && m.KSize == 16 &&
                 m.scope == VK_SCOPE_SUBGROUP_KHR && m.AType == ab && m.BType == ab &&
-                m.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
-                m.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR && !m.saturatingAccumulation)
+                m.CType == sum && m.ResultType == sum && !m.saturatingAccumulation)
                 return true;
         return false;
     }
@@ -589,11 +593,12 @@ struct Context {
     // stops reporting it fails at startup with a name, rather than in a kernel with wrong numbers.
     void require_matrix_config() const {
         if (software_mma) return;
-        if (has_matrix_config(instance, physical, target_matrix_ab())) return;
+        if (rows64 ? has_matrix_config(instance, physical, target_matrix_ab(), 64, VK_COMPONENT_TYPE_FLOAT16_KHR)
+                   : has_matrix_config(instance, physical, target_matrix_ab())) return;
         if (!vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"))
             throw std::runtime_error("vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR absent");
         throw std::runtime_error(std::string(target_name())
-                                 + ": 16x16x16 subgroup matrix configuration not reported");
+                                 + ": subgroup matrix configuration not reported");
     }
 
     // Arenas are plain DEVICE_LOCAL, never host-visible, and the host reaches

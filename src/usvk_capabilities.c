@@ -45,6 +45,8 @@ static const char *dlss_nr_missing(const UsVkGpuCapabilities *caps)
         return "Needs 32- or 64-lane compute subgroups";
     if (!caps->supportsWorkgroupMemoryExplicitLayout)
         return "Needs VK_KHR_workgroup_memory_explicit_layout";
+    if (caps->vendorId == USVK_VENDOR_QUALCOMM && (!caps->supportsCooperativeMatrix || caps->usesQualcommDriver))
+        return "Adreno needs Mesa's Turnip driver with cooperative matrices";
     return "Needs 8/16-bit storage and the Vulkan memory model";
 }
 
@@ -103,7 +105,10 @@ static void recompute_derived_flags(UsVkGpuCapabilities *caps)
         caps->supports16BitStorageBuffer && caps->supports8BitStorageBuffer &&
         caps->supportsVulkanMemoryModel && caps->supportsSubgroupExtendedTypes &&
         caps->supportsSubgroupSizeControl && caps->dlssNrWaveLanes != 0u &&
-        caps->supportsWorkgroupMemoryExplicitLayout && caps->maxComputeSharedMemorySize >= 32768u;
+        caps->supportsWorkgroupMemoryExplicitLayout && caps->maxComputeSharedMemorySize >= 32768u &&
+        (caps->vendorId != USVK_VENDOR_QUALCOMM || (caps->supportsCooperativeMatrix && !caps->usesQualcommDriver));
+    /* The tier Adreno needs: without its matrices the device is lost. */
+    caps->supportsDlssNrCoopMatRows64 = caps->supportsDlssNrWave32 && caps->vendorId == USVK_VENDOR_QUALCOMM;
     /* Both index matrix elements by lane, in the order AMD's hardware keeps them. */
     const bool amdMatrices = caps->vendorId == USVK_VENDOR_AMD && caps->supportsDlssNrWave32 &&
         caps->dlssNrWaveLanes == 32u && caps->supportsCooperativeMatrix && caps->supportsVulkanMemoryModelDeviceScope;
@@ -889,6 +894,8 @@ UsVkNrTier usvkSelectBestNrTier(
         return USVK_NR_TIER_COOPMAT_FP8;
     if (caps && caps->supportsDlssNrCoopMatFp16)
         return USVK_NR_TIER_COOPMAT_FP16;
+    if (caps && caps->supportsDlssNrCoopMatRows64)
+        return USVK_NR_TIER_COOPMAT_ROWS64;
     return USVK_NR_TIER_WAVE32_SW;
 }
 
@@ -922,8 +929,12 @@ void usvkEvaluateDlssNrOptions(
     if (outTierAvail) {
         set_choice(&tiers[USVK_NR_TIER_AUTO], true, true, "");
         set_choice(&tiers[USVK_NR_TIER_WAVE32_SW],
-            caps && caps->supportsDlssNrWave32, bestTier == USVK_NR_TIER_WAVE32_SW,
+            caps && caps->supportsDlssNrWave32 && !caps->supportsDlssNrCoopMatRows64, bestTier == USVK_NR_TIER_WAVE32_SW,
+            caps && caps->supportsDlssNrCoopMatRows64 ? "Too slow on Adreno; use its matrices" :
             caps && caps->supportsDlssNrWave32 ? "" : dlss_nr_missing(caps));
+        set_choice(&tiers[USVK_NR_TIER_COOPMAT_ROWS64],
+            caps && caps->supportsDlssNrCoopMatRows64, bestTier == USVK_NR_TIER_COOPMAT_ROWS64,
+            caps && caps->supportsDlssNrCoopMatRows64 ? "" : "Needs an Adreno with Mesa's Turnip driver and cooperative matrices");
         set_choice(&tiers[USVK_NR_TIER_COOPMAT_FP16],
             caps && caps->supportsDlssNrCoopMatFp16, bestTier == USVK_NR_TIER_COOPMAT_FP16,
             caps && caps->supportsDlssNrCoopMatFp16 ? "" :

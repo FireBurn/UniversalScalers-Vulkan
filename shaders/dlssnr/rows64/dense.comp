@@ -1,0 +1,155 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// A product of tokens and weights: 64 tokens and OUT * 16 of the results' channels a group.
+// SPDX-License-Identifier: MIT
+//
+// The same functions as fp16/gemm1x1.comp.
+// RESIDUAL    plus the skip connection
+// ACTIVATE    through the activation
+// TO_FP16     unrounded and by token, not by tile
+// TO_PICTURE  from the transformer's order of tokens to the picture's
+// FROM_PICTURE  the other way, as a second copy
+// POOL        a second copy at half the size
+// QKV         the transformer's queries and keys, normalised, and its values
+#include "rows64.glsl"
+
+// The fewer, the more groups there are to keep the GPU busy, and the more often each token is read.
+#if defined ACTIVATE || defined QKV
+#define OUT 8u
+#else
+#define OUT 2u
+#endif
+
+layout(set = 0, binding = 0, std430) buffer ActF16 { float16_t act_f16[]; };
+layout(set = 0, binding = 1, std430) buffer ActE4M3 { float16_t act[]; };
+layout(set = 0, binding = 3, std430) readonly buffer WgtE4M3 { float16_t weights[]; };
+layout(set = 0, binding = 4, std430) readonly buffer WgtF16 { float16_t wgt_f16[]; };
+layout(set = 0, binding = 6, std430) readonly buffer QkvScale { float qkv_scale[]; };
+
+layout(push_constant) uniform Push {
+    uint gd_off, x_off, r_off, o_off, d_off, w_off, g_off, M, N, K, p_off, W;
+    uint otx, raster, crow, rows;
+    uint ds_raster, writer_rows, clear_x, clear_y, remap;
+} pc;
+
+#ifdef POOL
+shared float16_t row[64 * 16 * OUT];
+#endif
+
+void main()
+{
+    const uint token = gl_WorkGroupID.x * 64u + gl_SubgroupInvocationID, slot = token % 16u;
+    const uint first = gl_WorkGroupID.y * OUT;
+    const bool inside = token < ((pc.M + 15u) & ~15u);
+    const uint from = pc.x_off + (token / 16u) * (pc.K / 16u) * 256u + slot * 16u;
+    const uint own = ((token / 16u) * (pc.N / 16u) + first) * 256u + slot * 16u;
+
+    SUMS s[OUT];
+    CLEAR(s, OUT)
+    LOOP for (uint k = 0u; k < pc.K / 16u; ++k) {
+        ROWS a;
+        for (uint i = 0u; i < 16u; ++i)
+            a[i] = inside ? act[from + k * 256u + i] : 0.0hf;
+        for (uint n = 0u; n < OUT; ++n)
+            MUL(s[n], a, weights, pc.w_off + ((first + n) * (pc.K / 16u) + k) * 256u, 16u, BY_COLUMN)
+    }
+
+#ifdef QKV
+    // Heads of 32 channels, two of the matrices.
+    LOOP for (uint n = 0u; n < OUT; n += 2u) {
+        const uint c = (first + n) * 16u;
+        float scale = 1.0;
+        if (c < 2048u) {
+            float size = 0.0;
+            for (uint i = 0u; i < 16u; ++i)
+                size += float(s[n][i]) * float(s[n][i]) + float(s[n + 1u][i]) * float(s[n + 1u][i]);
+            scale = inversesqrt(max(size, 0.000062));
+            if (c < 1024u)
+                scale *= sqrt(32.0) * qkv_scale[pc.r_off + c / 32u];
+        }
+        for (uint d = 0u; d < 2u; ++d)
+            for (uint i = 0u; i < 16u; ++i)
+                if (inside)
+                    act[pc.o_off + own + (n + d) * 256u + i] = float16_t(nr_e4m3_round(float(s[n + d][i]) * scale));
+    }
+#else
+    LOOP for (uint n = 0u; n < OUT; ++n) {
+        for (uint i = 0u; i < 16u; ++i) {
+#ifdef RESIDUAL
+            if (inside)
+                s[n][i] = float16_t(float(s[n][i]) + float(wgt_f16[pc.g_off + (first + n) * 16u + i])
+                    * float(act[pc.r_off + own + n * 256u + i]));
+#endif
+#ifdef POOL
+            row[(gl_SubgroupInvocationID * OUT + n) * 16u + i] = s[n][i];
+#endif
+        }
+        if (!inside)
+            continue;
+#ifdef TO_FP16
+        for (uint i = 0u; i < 16u; i += 2u) {
+            const f16vec2 v = f16vec2(s[n][i], s[n][i + 1u]);
+            const uint to = pc.o_off + token * pc.N + (first + n) * 16u + i;
+            act_f16[to] = v.x;
+            act_f16[to + 1u] = v.y;
+        }
+#else
+#ifdef TO_PICTURE
+        const uvec2 at = uvec2(token % pc.W, token / pc.W);
+        const uint to = pc.o_off + (((at.y / 4u) * (pc.W / 4u) + at.x / 4u) * (pc.N / 16u) + first + n) * 256u
+            + ((at.y % 4u) * 4u + at.x % 4u) * 16u;
+        const bool writes = at.y < pc.rows;
+#else
+        const uint to = pc.o_off + own + n * 256u;
+        const bool writes = true;
+#endif
+#ifdef FROM_PICTURE
+        const uint tile = token / 16u;
+        const uvec2 at = uvec2((tile % (pc.W / 4u)) * 4u + slot % 4u, (tile / (pc.W / 4u)) * 4u + slot / 4u);
+        const uint d = at.y * pc.W + at.x;
+        const uint copy = pc.p_off + ((d / 16u) * (pc.N / 16u) + first + n) * 256u + (d % 16u) * 16u;
+#endif
+        for (uint i = 0u; i < 16u; i += 2u) {
+            f16vec2 v = f16vec2(s[n][i], s[n][i + 1u]);
+#ifdef ACTIVATE
+            v = activation(v);
+#endif
+            v = quant(v);
+            if (writes) {
+                act[to + i] = v.x;
+                act[to + i + 1u] = v.y;
+            }
+#ifdef FROM_PICTURE
+            if (at.y < pc.rows) {
+                act[copy + i] = v.x;
+                act[copy + i + 1u] = v.y;
+            }
+#endif
+        }
+#endif
+    }
+#endif
+
+#ifdef POOL
+    barrier();
+    if (inside && (slot & 5u) == 0u) {
+        const uint tiles = pc.W / 4u, tile = token / 16u;
+        const uvec2 at = 2u * uvec2(tile % tiles, tile / tiles) + uvec2((slot % 4u) / 2u, slot / 8u);
+        const uvec2 size = (uvec2(pc.W + 1u, pc.rows + 1u) / 2u + 3u) & ~uvec2(3u);
+        if (pc.rows == 0u || at.y < size.y) {
+            const uint to = pc.p_off + (((at.y / 4u) * (size.x / 4u) + at.x / 4u) * (pc.N / 16u) + first) * 256u
+                + ((at.y % 4u) * 4u + at.x % 4u) * 16u;
+            LOOP for (uint n = 0u; n < OUT; ++n)
+                for (uint i = 0u; i < 16u; i += 2u) {
+                    const uint a = (gl_SubgroupInvocationID * OUT + n) * 16u + i, next = OUT * 16u;
+                    const vec2 sum = vec2(row[a], row[a + 1u]) + vec2(row[a + next], row[a + next + 1u])
+                        + vec2(row[a + 4u * next], row[a + 4u * next + 1u])
+                        + vec2(row[a + 5u * next], row[a + 5u * next + 1u]);
+                    const f16vec2 v = quant(f16vec2(sum * 0.25));
+                    act[to + n * 256u + i] = v.x;
+                    act[to + n * 256u + i + 1u] = v.y;
+                }
+        }
+    }
+#endif
+}

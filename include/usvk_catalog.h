@@ -198,7 +198,9 @@ typedef enum UsVkNrTier {
     USVK_NR_TIER_WAVE32_SW = 1,
     USVK_NR_TIER_COOPMAT_FP16 = 2,
     USVK_NR_TIER_COOPMAT_FP8 = 3,
-    USVK_NR_TIER_COUNT = 4
+    /* FP16 matrices of 64 x 16, which Mesa has for Adreno. */
+    USVK_NR_TIER_COOPMAT_ROWS64 = 4,
+    USVK_NR_TIER_COUNT = 5
 } UsVkNrTier;
 
 typedef enum UsVkNrStyle {

@@ -103,17 +103,18 @@ Each set has a version, so games with different versions of this library can sha
 
 ## Which cards run what
 
-Tested on RDNA 4, RDNA 3, Vega (Renoir), an Adreno 840 (DLSS 4 and 4.5 only) and, by a user, on an RTX 5090 with Windows 11. Intel, RDNA 1 and RDNA 2 are untested on real cards. Known problems on the RTX 5090: DLSS 4.5 (models L and M) gives a damaged picture, so use DLSS 4 (model K) there, and FSR 4's `412_lite_i8` and `412_i8_2` look worse than they do on AMD cards. When a card cannot run something, its availability check says why in `reason`.
+Tested on RDNA 4, RDNA 3, Vega (Renoir), an Adreno 840 (DLSS 4, 4.5 and 5 only) and, by a user, on an RTX 5090 with Windows 11. Intel, RDNA 1 and RDNA 2 are untested on real cards. Known problems on the RTX 5090: DLSS 4.5 (models L and M) gives a damaged picture, so use DLSS 4 (model K) there, and FSR 4's `412_lite_i8` and `412_i8_2` look worse than they do on AMD cards. When a card cannot run something, its availability check says why in `reason`.
 
 - **Built in:** any Vulkan 1.2 card.
 - **DLSS 4, 4.5 and DLSS frame generation:** any Vulkan 1.2 card with FP16 and 16-bit storage. They use NVIDIA's networks but none of its hardware features. DLSS 4 and 4.5 use `VK_KHR_cooperative_matrix` where the card has FP16 matrices of 16x16x16 (AMD) or 64x16x16 (Adreno 840 and 850); the library asks the driver which. On an Adreno they need those matrices and Mesa's Turnip driver: an Adreno 840 takes 16 ms for DLSS 4, 39 ms for 4.5 M and 54 ms for 4.5 L from 640x360 to 1280x720. Qualcomm's own driver takes minutes to compile the shaders, so they are off there.
-- **DLSS 5** has three versions of its shaders:
+- **DLSS 5** has four versions of its shaders:
 
 | Tier | Cards |
 | --- | --- |
 | `coopmat_fp8` | RDNA 4 |
 | `coopmat_fp16` | RDNA 3 |
-| `wave32_sw` | Any other card with FP16, 32- or 64-lane subgroups and 32 KB of compute shared memory. NVIDIA, Intel and Adreno use this one, as the other two are built round 16x16x16 matrices in AMD's layout |
+| `coopmat_rows64` | Adreno 840 and 850 with Mesa's Turnip driver and its `VK_KHR_cooperative_matrix`. Tested on the 840, where it is too slow for play: 160 ms a frame for a 640x360 picture and 240 ms for 1280x720. Its network never exceeds 1280x720, as Android resets the GPU after two seconds |
+| `wave32_sw` | Any other card with FP16, 32- or 64-lane subgroups and 32 KB of compute shared memory. NVIDIA and Intel use this one, as the first two are built round 16x16x16 matrices in AMD's layout |
 
 ## Replacing the library inside a game
 

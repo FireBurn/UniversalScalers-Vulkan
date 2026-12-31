@@ -341,7 +341,8 @@ int main() {
 
     std::vector<const char *> devExts;
     devExts.push_back(VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
-    const bool useCoopMat = chosenCaps.supportsCoopMatFp16 || chosenCaps.supportsCoopMatFp8;
+    const bool useCoopMat = chosenCaps.supportsCoopMatFp16 || chosenCaps.supportsCoopMatFp8 ||
+        chosenCaps.supportsCoopMatRows64;
     if (useCoopMat && hasDext(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME))
         devExts.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME

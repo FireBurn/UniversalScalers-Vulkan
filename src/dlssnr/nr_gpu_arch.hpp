@@ -42,9 +42,16 @@ inline uint32_t compute_wave_lanes(const VkPhysicalDeviceSubgroupSizeControlProp
         return 32;
     return sg.minSubgroupSize == 64 && sg.maxSubgroupSize == 64 ? 64 : 0;
 }
+// The same for matrix_rows64, whose matrices have a row a lane.
+inline uint32_t compute_wave_lanes(const VkPhysicalDeviceSubgroupSizeControlProperties& sg, GpuArch arch) {
+    if (arch != GpuArch::matrix_rows64) return compute_wave_lanes(sg);
+    const bool selectable = (sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
+    return sg.minSubgroupSize <= 64 && sg.maxSubgroupSize >= 64 &&
+        (selectable || sg.minSubgroupSize == sg.maxSubgroupSize) ? 64 : 0;
+}
 // The size to require of a pipeline; 0: the GPU has only the one, and may not accept a request for it.
-inline uint32_t required_wave_lanes(const VkPhysicalDeviceSubgroupSizeControlProperties& sg) {
-    return sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT ? compute_wave_lanes(sg) : 0;
+inline uint32_t required_wave_lanes(const VkPhysicalDeviceSubgroupSizeControlProperties& sg, GpuArch arch) {
+    return sg.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT ? compute_wave_lanes(sg, arch) : 0;
 }
 
 // dlssnr-amd.ini [GPU] Architecture as the program reads it (nr_pe_config.cpp registers its reader when it loads; a
@@ -573,10 +580,10 @@ inline GpuArch of(VkPhysicalDevice physical, std::string* how = nullptr, bool ma
 }
 
 // Card-agnostic capability probe: selects FP8 CoopMat (RDNA4), FP16 CoopMat (RDNA3), or
-// Generic Wave32 software MMA (every other card).
+// Generic Wave32 software MMA (every other card). allow_rows64 asks for the 64 x 16 matrices of Mesa's Adreno driver.
 inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
                                     bool allow_fp8, bool allow_coopmat, bool allow_generic,
-                                    std::string* why = nullptr) {
+                                    std::string* why = nullptr, bool allow_rows64 = false) {
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR coop{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
 #ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
@@ -599,7 +606,8 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
     VkPhysicalDeviceSubgroupSizeControlProperties sg{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-    props.pNext = &sg;
+    VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    props.pNext = &sg; sg.pNext = &driver;
     vkGetPhysicalDeviceProperties2(physical, &props);
 
     auto fail = [&](const char* msg) {
@@ -634,7 +642,7 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
         !wml.workgroupMemoryExplicitLayout16BitAccess)
         return fail("VK_KHR_workgroup_memory_explicit_layout (8/16-bit) unavailable");
 
-    auto has_mat = [&](VkComponentTypeKHR ab) -> bool {
+    auto has_mat = [&](VkComponentTypeKHR ab, uint32_t rows = 16, VkComponentTypeKHR sum = VK_COMPONENT_TYPE_FLOAT32_KHR) -> bool {
         if (!inst) return false;
         auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
             vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
@@ -645,10 +653,9 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
             n, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
         if (query(physical, &n, mats.data()) != VK_SUCCESS) return false;
         for (const auto& m : mats) {
-            if (m.MSize == 16 && m.NSize == 16 && m.KSize == 16 &&
+            if (m.MSize == rows && m.NSize == 16 && m.KSize == 16 &&
                 m.scope == VK_SCOPE_SUBGROUP_KHR && m.AType == ab && m.BType == ab &&
-                m.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
-                m.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR && !m.saturatingAccumulation)
+                m.CType == sum && m.ResultType == sum && !m.saturatingAccumulation)
                 return true;
         }
         return false;
@@ -673,6 +680,16 @@ inline GpuArch detect_card_agnostic(VkInstance inst, VkPhysicalDevice physical,
         if (why) why->clear();
         return GpuArch::rdna3;
     }
+    // These shaders fill the matrices by lane, in the order Mesa's driver keeps them.
+    if (allow_rows64 && driver.driverID == VK_DRIVER_ID_MESA_TURNIP && coop.cooperativeMatrix &&
+        compute_wave_lanes(sg, GpuArch::matrix_rows64) &&
+        has_mat(VK_COMPONENT_TYPE_FLOAT16_KHR, 64, VK_COMPONENT_TYPE_FLOAT16_KHR)) {
+        if (why) why->clear();
+        return GpuArch::matrix_rows64;
+    }
+    // The software matrices take the GPU over two seconds there, and the kernel resets it.
+    if (props.properties.vendorID == 0x5143u)
+        return fail("Adreno needs Mesa's Turnip driver with 64x16 cooperative matrices");
     if (allow_generic) {
         if (why) why->clear();
         return GpuArch::generic_wave32;

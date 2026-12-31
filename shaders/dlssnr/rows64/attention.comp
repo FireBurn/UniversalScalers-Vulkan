@@ -1,0 +1,92 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Attention among the 64 tokens of a window in the 512-channel layers, one of 16 heads a group.
+// SPDX-License-Identifier: MIT
+//
+// The same function as fp16/attn.comp.
+#include "rows64.glsl"
+
+layout(set = 0, binding = 0, std430) buffer ActE4M3 { float16_t act[]; };
+layout(set = 0, binding = 2, std430) readonly buffer WgtE4M3 { float16_t weights[]; };
+layout(set = 0, binding = 3, std430) readonly buffer WgtF32 { float wgt_f32[]; };
+
+layout(push_constant) uniform Push {
+    uint x_off, o_off, w_off, b_off, s_off, C, wins_x, tiles_x, tiles_y;
+    int shift, shift_y;
+} pc;
+
+const uint VALUES = 64u * 32u;
+shared float16_t kv[2 * VALUES];
+
+void main()
+{
+    const uint token = gl_SubgroupInvocationID, q = token / 16u, slot = token % 16u;
+    const uint tiles = pc.C / 16u;
+    const ivec2 tile = 2 * ivec2(gl_WorkGroupID.xy) + ivec2(pc.shift, pc.shift_y) + ivec2(q & 1u, q >> 1);
+    const bool outside = any(lessThan(tile, ivec2(0))) || any(greaterThanEqual(tile, ivec2(pc.tiles_x, pc.tiles_y)));
+    const uvec2 at = uvec2(clamp(tile, ivec2(0), ivec2(pc.tiles_x, pc.tiles_y) - 1));
+    const uint own = (at.y * pc.tiles_x + at.x) * tiles * 256u + slot * 16u;
+
+    LOOP for (uint g = gl_WorkGroupID.z; g < 16u; g += gl_NumWorkGroups.z) {
+        SUMS s[6];
+        CLEAR(s, 6u)
+        LOOP for (uint k = 0u; k < tiles; ++k) {
+            ROWS a;
+            for (uint i = 0u; i < 16u; ++i)
+                a[i] = outside ? 0.0hf : act[pc.x_off + own + k * 256u + i];
+            for (uint r = 0u; r < 6u; ++r)
+                MUL(s[r], a, weights, pc.w_off + ((g * 6u + r) * tiles + k) * 256u, 16u, BY_COLUMN)
+        }
+        vec2 size = vec2(0.0);
+        for (uint d = 0u; d < 2u; ++d)
+            for (uint i = 0u; i < 16u; ++i) {
+                const vec2 v = vec2(s[d][i], s[d + 2u][i]);
+                size += v * v;
+            }
+        const vec2 scale = inversesqrt(max(size, vec2(0.000062))) * vec2(wgt_f32[pc.s_off + g], 1.0);
+        ROWS query[2];
+        for (uint d = 0u; d < 2u; ++d)
+            for (uint i = 0u; i < 16u; ++i) {
+                query[d][i] = float16_t(nr_e4m3_round(float(s[d][i]) * scale.x));
+                kv[token * 32u + d * 16u + i] = float16_t(nr_e4m3_round(float(s[d + 2u][i]) * scale.y));
+                kv[VALUES + token * 32u + d * 16u + i] = nr_quant_e4m3(s[d + 4u][i]);
+            }
+        barrier();
+
+        SUMS p[4];
+        float total = 0.0;
+        for (uint j = 0u; j < 4u; ++j) {
+            SUMS l = ZERO;
+            for (uint d = 0u; d < 2u; ++d)
+                MUL(l, query[d], kv, j * 512u + d * 16u, 32u, BY_COLUMN)
+            const uint bias = pc.b_off + g * 4096u + token * 64u + j * 16u;
+            for (uint i = 0u; i < 16u; i += 2u) {
+                const f16vec2 x = f16vec2(vec2(l[i], l[i + 1u]) + vec2(wgt_f32[bias + i], wgt_f32[bias + i + 1u]));
+                const f16vec2 e = clamp(fma(x, f16vec2(0.044921875hf), f16vec2(1.30078125hf)),
+                    f16vec2(1.03125hf), f16vec2(1.5693359375hf));
+                const f16vec2 v = unpackFloat2x16((packFloat2x16(e) << 5u) + 0x7FF88000u);
+                p[j][i] = v.x;
+                p[j][i + 1u] = v.y;
+                total += float(v.x) + float(v.y);
+            }
+        }
+        const float16_t share = float16_t(1.0 / max(total, 6.103515625e-05));
+        SUMS c[2];
+        CLEAR(c, 2u)
+        for (uint j = 0u; j < 4u; ++j) {
+            ROWS a;
+            for (uint i = 0u; i < 16u; i += 2u) {
+                const f16vec2 v = quant(f16vec2(p[j][i], p[j][i + 1u]) * share);
+                a[i] = v.x;
+                a[i + 1u] = v.y;
+            }
+            for (uint d = 0u; d < 2u; ++d)
+                MUL(c[d], a, kv, VALUES + j * 512u + d * 16u, 32u, BY_ROW)
+        }
+        if (!outside)
+            for (uint d = 0u; d < 2u; ++d)
+                for (uint i = 0u; i < 16u; ++i)
+                    act[pc.o_off + own + (g * 2u + d) * 256u + i] = nr_quant_e4m3(c[d][i]);
+        barrier();
+    }
+}

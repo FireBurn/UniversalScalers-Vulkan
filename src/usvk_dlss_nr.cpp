@@ -82,6 +82,7 @@ nr::arch::GpuArch tierToArch(UsVkNrTier tier) {
     case USVK_NR_TIER_COOPMAT_FP8: return nr::arch::GpuArch::rdna4;
     case USVK_NR_TIER_COOPMAT_FP16: return nr::arch::GpuArch::rdna3;
     case USVK_NR_TIER_WAVE32_SW: return nr::arch::GpuArch::generic_wave32;
+    case USVK_NR_TIER_COOPMAT_ROWS64: return nr::arch::GpuArch::matrix_rows64;
     default: return nr::arch::GpuArch::unknown;
     }
 }
@@ -90,6 +91,7 @@ const char *tierSubdir(UsVkNrTier tier, bool smallShaders) {
     switch (tier) {
     case USVK_NR_TIER_COOPMAT_FP8: return "rdna4_fp8";
     case USVK_NR_TIER_COOPMAT_FP16: return "rdna3_coopmat";
+    case USVK_NR_TIER_COOPMAT_ROWS64: return "matrix_rows64";
     case USVK_NR_TIER_WAVE32_SW: return smallShaders ? "generic_lowreg" : "generic_wave32";
     default: return "";
     }
@@ -338,6 +340,7 @@ const char *usvkNrGetTierName(UsVkNrTier tier) {
     case USVK_NR_TIER_WAVE32_SW: return "Wave32 FP16 Software MMA";
     case USVK_NR_TIER_COOPMAT_FP16: return "CoopMat FP16 (RDNA3)";
     case USVK_NR_TIER_COOPMAT_FP8: return "CoopMat FP8 (RDNA4)";
+    case USVK_NR_TIER_COOPMAT_ROWS64: return "CoopMat FP16 (Adreno)";
     default: break;
     }
     return "Unknown";
@@ -358,15 +361,19 @@ UsVkResult usvkNrQueryCapabilities(
     const auto aFp8 = nr::arch::detect_card_agnostic(instance, physicalDevice, true, false, false, &why);
     const auto aFp16 = nr::arch::detect_card_agnostic(instance, physicalDevice, false, true, false, &why);
     const auto aGen = nr::arch::detect_card_agnostic(instance, physicalDevice, false, false, true, &why);
+    const auto aRows64 = nr::arch::detect_card_agnostic(instance, physicalDevice, false, false, false, &why, true);
 
     outCaps->supportsCoopMatFp8 = (aFp8 == nr::arch::GpuArch::rdna4);
     outCaps->supportsCoopMatFp16 = (aFp16 == nr::arch::GpuArch::rdna3);
+    outCaps->supportsCoopMatRows64 = (aRows64 == nr::arch::GpuArch::matrix_rows64);
     outCaps->supportsWave32SwMma = (aGen == nr::arch::GpuArch::generic_wave32);
 
     if (outCaps->supportsCoopMatFp8) {
         outCaps->recommendedTier = USVK_NR_TIER_COOPMAT_FP8;
     } else if (outCaps->supportsCoopMatFp16) {
         outCaps->recommendedTier = USVK_NR_TIER_COOPMAT_FP16;
+    } else if (outCaps->supportsCoopMatRows64) {
+        outCaps->recommendedTier = USVK_NR_TIER_COOPMAT_ROWS64;
     } else if (outCaps->supportsWave32SwMma) {
         outCaps->recommendedTier = USVK_NR_TIER_WAVE32_SW;
     } else {
@@ -402,6 +409,7 @@ UsVkResult usvkNrCreate(
     const bool tierSupported =
         (chosenTier == USVK_NR_TIER_COOPMAT_FP8 && caps.supportsCoopMatFp8) ||
         (chosenTier == USVK_NR_TIER_COOPMAT_FP16 && caps.supportsCoopMatFp16) ||
+        (chosenTier == USVK_NR_TIER_COOPMAT_ROWS64 && caps.supportsCoopMatRows64) ||
         (chosenTier == USVK_NR_TIER_WAVE32_SW && caps.supportsWave32SwMma);
     if (!tierSupported) {
         copyError(outError, outErrorSize,
@@ -455,9 +463,12 @@ UsVkResult usvkNrCreate(
 
     float scale = createInfo->modelScale;
     if (scale <= 0.0f) {
-        scale = (chosenTier == USVK_NR_TIER_WAVE32_SW) ? 0.5f : 1.0f;
+        scale = (chosenTier == USVK_NR_TIER_WAVE32_SW || chosenTier == USVK_NR_TIER_COOPMAT_ROWS64) ? 0.5f : 1.0f;
     }
     scale = std::clamp(scale, 0.25f, 1.0f);
+    // Android's Adreno driver resets the GPU when one submission takes two seconds.
+    if (chosenTier == USVK_NR_TIER_COOPMAT_ROWS64)
+        scale = std::min(scale, std::sqrt(1280.0f * 720.0f / (float(createInfo->displayWidth) * float(createInfo->displayHeight))));
     uint32_t modelW = alignUp8(std::max(64u, static_cast<uint32_t>(std::lround(createInfo->displayWidth * scale))));
     uint32_t modelH = alignUp8(std::max(64u, static_cast<uint32_t>(std::lround(createInfo->displayHeight * scale))));
     modelW = std::min(modelW, createInfo->displayWidth >= 64u ? createInfo->displayWidth : modelW);

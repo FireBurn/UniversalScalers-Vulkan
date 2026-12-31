@@ -89,6 +89,7 @@ std::filesystem::path shared_pipeline_cache_path(const std::filesystem::path& fa
     case nr::arch::GpuArch::rdna4: arch_tag = "rdna4"; break;
     case nr::arch::GpuArch::rdna3: arch_tag = "rdna3"; break;
     case nr::arch::GpuArch::generic_wave32: arch_tag = "generic_wave32"; break;
+    case nr::arch::GpuArch::matrix_rows64: arch_tag = "matrix_rows64"; break;
     default: break;
     }
     const std::string filename = std::string("dlssnr_") + arch_tag + ".pipelinecache";
@@ -1516,6 +1517,7 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
     switch (host.arch) {
     case nr::arch::GpuArch::rdna3:
     case nr::arch::GpuArch::generic_wave32:
+    case nr::arch::GpuArch::matrix_rows64:
         break;
     case nr::arch::GpuArch::rdna4: {
         const std::string d = nr::binary::directory();
@@ -3867,7 +3869,7 @@ bool plan_d3d12_network(const std::string& root_in, uint32_t mw, uint32_t mh, bo
         switch (arch) {
         case nr::arch::GpuArch::rdna3: rdna3 = true; break;
         case nr::arch::GpuArch::rdna4: break;
-        case nr::arch::GpuArch::generic_wave32: rdna3 = true; break;
+        case nr::arch::GpuArch::generic_wave32: case nr::arch::GpuArch::matrix_rows64: rdna3 = true; break;
         case nr::arch::GpuArch::unknown: case nr::arch::GpuArch::rdna1: case nr::arch::GpuArch::rdna2:
             *why = std::string("NR has no network for this GPU's architecture (") + nr::arch::name(arch) + ")";
             return false;

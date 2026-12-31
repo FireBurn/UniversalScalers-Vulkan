@@ -126,6 +126,22 @@ int main(void)
     usvkIntersectEnabledCapabilities(&adreno, NULL, &phone);
     CHECK(!phone.supportsDlss4);
 
+    /* DLSS 5 on an Adreno runs with Turnip's matrices or not at all. */
+    adreno.supportsInt16 = adreno.supports8BitStorageBuffer = adreno.supportsSubgroupExtendedTypes = true;
+    adreno.supportsSubgroupSizeControl = adreno.supportsWorkgroupMemoryExplicitLayout = true;
+    adreno.dlssNrWaveLanes = 64u;
+    adreno.maxComputeSharedMemorySize = 32768u;
+    UsVkChoiceAvailability adrenoTiers[USVK_NR_TIER_COUNT];
+    usvkIntersectEnabledCapabilities(&adreno, NULL, &phone);
+    usvkEvaluateDlssNrOptions(&phone, NULL, NULL, 0u, adrenoTiers, USVK_NR_TIER_COUNT);
+    CHECK(!phone.supportsDlssNrWave32 && !adrenoTiers[USVK_NR_TIER_WAVE32_SW].available);
+    CHECK(strstr(adrenoTiers[USVK_NR_TIER_WAVE32_SW].reason, "Turnip"));
+    adreno.supportsCooperativeMatrix = true;
+    usvkIntersectEnabledCapabilities(&adreno, NULL, &phone);
+    usvkEvaluateDlssNrOptions(&phone, NULL, NULL, 0u, adrenoTiers, USVK_NR_TIER_COUNT);
+    CHECK(usvkSelectBestNrTier(&phone, NULL) == USVK_NR_TIER_COOPMAT_ROWS64);
+    CHECK(adrenoTiers[USVK_NR_TIER_COOPMAT_ROWS64].available && !adrenoTiers[USVK_NR_TIER_WAVE32_SW].available);
+
     /* DLSS 5 on a card like an RTX: 48 KB of shared memory, and matrices whose layout is not AMD's. */
     UsVkGpuCapabilities rtx = make_base_caps(true, true, true, true, true), derived;
     rtx.vendorId = USVK_VENDOR_NVIDIA;

@@ -1,0 +1,66 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// Attention among all of the smallest level's tokens: 64 queries of one of 32 heads a group.
+// SPDX-License-Identifier: MIT
+//
+// The same function as fp16/vit_attn.comp.
+#include "rows64.glsl"
+
+layout(set = 0, binding = 0, std430) buffer ActE4M3 { float16_t act[]; };
+
+layout(push_constant) uniform Push { uint x_off, o_off, tokens, s_off, mode; } pc;
+
+const uint TILES = 1024u / 16u;
+
+void main()
+{
+    const uint token = gl_WorkGroupID.x * 64u + gl_SubgroupInvocationID, slot = token % 16u;
+    const uint head = gl_WorkGroupID.y * 2u;
+    const bool inside = token < pc.tokens;
+    const uint from = pc.x_off + ((token / 16u) * 3u * TILES + head) * 256u + slot * 16u;
+
+    ROWS query[2];
+    for (uint d = 0u; d < 2u; ++d)
+        for (uint i = 0u; i < 16u; ++i)
+            query[d][i] = inside ? act[from + d * 256u + i] : 0.0hf;
+
+    // The sums of up to 64 keys are binary16, and their total is not.
+    float results[32];
+    for (uint i = 0u; i < 32u; ++i)
+        results[i] = 0.0;
+    float total = 0.0;
+    LOOP for (uint j0 = 0u; j0 < pc.tokens; j0 += 64u) {
+        SUMS s[2];
+        CLEAR(s, 2u)
+        LOOP for (uint j = j0; j < min(j0 + 64u, pc.tokens); j += 16u) {
+            const uint keys = pc.x_off + ((j / 16u) * 3u * TILES + TILES + head) * 256u;
+            SUMS l = ZERO;
+            for (uint d = 0u; d < 2u; ++d)
+                MUL(l, query[d], act, keys + d * 256u, 16u, BY_COLUMN)
+            ROWS a;
+            for (uint i = 0u; i < 16u; i += 2u) {
+                const f16vec2 e = clamp(fma(f16vec2(l[i], l[i + 1u]), f16vec2(0.08953857421875hf), f16vec2(1.708984375hf)),
+                    f16vec2(1.439453125hf), f16vec2(1.9775390625hf));
+                f16vec2 v = unpackFloat2x16((packFloat2x16(e) << 4u) + 0x3FFC4000u);
+                v = mix(v, f16vec2(0.0hf), greaterThanEqual(uvec2(j + i, j + i + 1u), uvec2(pc.tokens)));
+                total += float(v.x) + float(v.y);
+                v = quant(v);
+                a[i] = v.x;
+                a[i + 1u] = v.y;
+            }
+            for (uint d = 0u; d < 2u; ++d)
+                MUL(s[d], a, act, keys + (TILES + d) * 256u, 16u, BY_ROW)
+        }
+        for (uint i = 0u; i < 16u; ++i) {
+            results[i] += float(s[0][i]);
+            results[16u + i] += float(s[1][i]);
+        }
+    }
+    if (!inside)
+        return;
+    const float share = 1.0 / max(total, 6.198883056640625e-05);
+    const uint to = pc.o_off + ((token / 16u) * TILES + head) * 256u + slot * 16u;
+    for (uint d = 0u; d < 2u; ++d)
+        for (uint i = 0u; i < 16u; ++i)
+            act[to + d * 256u + i] = float16_t(nr_e4m3_round(results[d * 16u + i] * share));
+}

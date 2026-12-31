@@ -333,7 +333,8 @@ impl UsVkNrTier {
     pub const USVK_NR_TIER_WAVE32_SW: UsVkNrTier = UsVkNrTier(1);
     pub const USVK_NR_TIER_COOPMAT_FP16: UsVkNrTier = UsVkNrTier(2);
     pub const USVK_NR_TIER_COOPMAT_FP8: UsVkNrTier = UsVkNrTier(3);
-    pub const USVK_NR_TIER_COUNT: UsVkNrTier = UsVkNrTier(4);
+    pub const USVK_NR_TIER_COOPMAT_ROWS64: UsVkNrTier = UsVkNrTier(4);
+    pub const USVK_NR_TIER_COUNT: UsVkNrTier = UsVkNrTier(5);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -1978,6 +1979,7 @@ pub struct UsVkGpuCapabilities {
     pub supportsDlssFrameGen: bool,
     pub supportsXessFrameGen: bool,
     pub usesQualcommDriver: bool,
+    pub supportsDlssNrCoopMatRows64: bool,
     pub reserved: [u32; 32usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
@@ -2108,6 +2110,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkGpuCapabilities, supportsXessFrameGen) - 360usize];
     ["Offset of field: UsVkGpuCapabilities::usesQualcommDriver"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, usesQualcommDriver) - 361usize];
+    ["Offset of field: UsVkGpuCapabilities::supportsDlssNrCoopMatRows64"]
+        [::std::mem::offset_of!(UsVkGpuCapabilities, supportsDlssNrCoopMatRows64) - 362usize];
     ["Offset of field: UsVkGpuCapabilities::reserved"]
         [::std::mem::offset_of!(UsVkGpuCapabilities, reserved) - 364usize];
 };
@@ -3349,6 +3353,7 @@ pub struct UsVkNrCapabilities {
     pub supportsCoopMatFp16: bool,
     pub supportsWave32SwMma: bool,
     pub reason: [::std::os::raw::c_char; 256usize],
+    pub supportsCoopMatRows64: bool,
     pub reserved: [u32; 16usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
@@ -3365,6 +3370,8 @@ const _: () = {
         [::std::mem::offset_of!(UsVkNrCapabilities, supportsWave32SwMma) - 6usize];
     ["Offset of field: UsVkNrCapabilities::reason"]
         [::std::mem::offset_of!(UsVkNrCapabilities, reason) - 7usize];
+    ["Offset of field: UsVkNrCapabilities::supportsCoopMatRows64"]
+        [::std::mem::offset_of!(UsVkNrCapabilities, supportsCoopMatRows64) - 263usize];
     ["Offset of field: UsVkNrCapabilities::reserved"]
         [::std::mem::offset_of!(UsVkNrCapabilities, reserved) - 264usize];
 };

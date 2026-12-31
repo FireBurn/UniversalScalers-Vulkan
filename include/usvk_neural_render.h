@@ -22,6 +22,7 @@ typedef struct UsVkNrCapabilities {
     bool supportsCoopMatFp16;
     bool supportsWave32SwMma;
     char reason[256];
+    bool supportsCoopMatRows64;
     uint32_t reserved[16];
 } UsVkNrCapabilities;
 

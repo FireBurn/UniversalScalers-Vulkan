@@ -1,0 +1,493 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+// One layer of the window transformer: an MLP, then attention among the 64 tokens of a window.
+// SPDX-License-Identifier: MIT
+//
+// The same functions as fp16/fswin_t.comp, whose comments explain the values and the buffers.
+// CHANNELS   32, 64, 128 or 256, with a head for every 32
+// DOWNSAMPLE the result also goes, at half the size, to the next level
+// UPSAMPLE   the input is the lower level's result, projected, plus the skip connection
+// PICTURE_IN, PICTURE_OUT   the network's first and last layers
+//
+// A window is few and long workgroups' work, so two subgroups share it where there is more than
+// one head: both have the same tokens, and each has every other head or block of channels.
+#if CHANNELS > 32
+#define SUBGROUPS 2
+#endif
+#include "rows64.glsl"
+
+#define TILES (CHANNELS / 16)
+#define HEADS (CHANNELS / 32)
+// The narrowest layers keep their values unrounded in registers.
+#define NARROW (CHANNELS == 32)
+
+layout(set = 0, binding = 0, std430) buffer ActE4M3 { float16_t act[]; };
+// The same buffer, for what one subgroup writes and the other reads.
+layout(set = 0, binding = 1, std430) coherent buffer ActE4M3Own { float16_t own_act[]; };
+layout(set = 0, binding = 2, std430) readonly buffer WgtE4M3 { float16_t weights[]; };
+layout(set = 0, binding = 3, std430) readonly buffer WgtF32 { float wgt_f32[]; };
+layout(set = 0, binding = 4, std430) readonly buffer WgtF16 { float16_t wgt_f16[]; };
+
+layout(push_constant) uniform Push {
+    uint x_off, o_off, e_off, ct_off, qkv_off, op_off, b_off, rs_off, ars_off, s_off, rsd_off, ard_off, mid_off;
+    uint tiles_x, tiles_y;
+    int shift, shift_y;
+    uint pool_off, pool_tiles_x, pool_tiles_y;
+#if defined DOWNSAMPLE
+    uint ds_w_off, ds_o_off, ds_otx, ds_raster, ds_crow, ds_rows, ds_mode, ds_writer_rows, ds_n;
+    uint ds_clear_x, ds_clear_y;
+#elif defined UPSAMPLE || defined PICTURE_OUT
+    uint blend_p_off, blend_s_off, blend_o_off, blend_g_off;
+    uint blend_tiles_x, blend_tiles_y, blend_itiles_x, blend_itiles_y;
+    uint blend_mode, blend_stiles_x;
+#ifdef UPSAMPLE
+    uint ups_weight_off;
+#else
+    uint image_w_off;
+    float image_intensity;
+#endif
+#elif defined PICTURE_IN
+    uint image_lift_off, image_source_W, image_source_H, image_seed;
+    float image_style, image_tone, image_structure, image_skin, image_other, image_noise, image_constant;
+    uint image_noise_off;
+#endif
+} pc;
+
+#ifdef PICTURE_IN
+#define NR_F16 float16_t
+#define NR_THREADS 64
+#define NR_FWAVES 1
+#define NR_C 32
+#define NR_ACC_F16 0
+#define NR_INPUT_F16
+#define NR_POOL_F16
+#define NR_NOISE_FIELD 1
+#include "image_input.glsl"
+#endif
+#ifdef PICTURE_OUT
+#include "picture_out.glsl"
+#endif
+
+// The tokens' keys, and then their values, of each subgroup's current head.
+shared float16_t kv[SUBGROUPS * 64 * 32];
+#if defined DOWNSAMPLE || defined PICTURE_IN
+shared float16_t row[SUBGROUPS * 64 * 16];
+#endif
+// The first head or channels of this subgroup, and its shared memory above.
+#define MINE gl_SubgroupID
+#define SYNC { memoryBarrierBuffer(); barrier(); }
+
+// The tokens' CHANNELS values between two steps: in shared memory only for want of registers.
+#if CHANNELS >= 128
+shared uint held[64 * CHANNELS / 4];
+void hold(uint t, SUMS v)
+{
+    for (uint i = 0u; i < 4u; ++i)
+        held[(gl_SubgroupInvocationID * TILES + t) * 4u + i] =
+            packE4m3(f16vec4(v[4u * i], v[4u * i + 1u], v[4u * i + 2u], v[4u * i + 3u]));
+}
+#define HELD(a, t) for (uint i_ = 0u; i_ < 4u; ++i_) { \
+    const f16vec4 v_ = unpackE4m3(held[(gl_SubgroupInvocationID * TILES + (t)) * 4u + i_]); \
+    a[4u * i_] = v_.x; a[4u * i_ + 1u] = v_.y; a[4u * i_ + 2u] = v_.z; a[4u * i_ + 3u] = v_.w; }
+#else
+shared float16_t held[64 * CHANNELS];
+void hold(uint t, SUMS v)
+{
+    for (uint i = 0u; i < 16u; ++i)
+        held[(gl_SubgroupInvocationID * TILES + t) * 16u + i] = v[i];
+}
+#define HELD(a, t) for (uint i_ = 0u; i_ < 16u; ++i_) \
+    a[i_] = held[(gl_SubgroupInvocationID * TILES + (t)) * 16u + i_];
+#endif
+
+SUMS quantAll(SUMS v)
+{
+    for (uint i = 0u; i < 16u; i += 2u) {
+        const f16vec2 q = quant(f16vec2(v[i], v[i + 1u]));
+        v[i] = q.x;
+        v[i + 1u] = q.y;
+    }
+    return v;
+}
+
+uint weightTile(uint offset, uint n, uint k, uint perRow) { return offset + (n * perRow + k) * 256u; }
+
+void main()
+{
+    const uint token = gl_SubgroupInvocationID, q = token / 16u, slot = token % 16u;
+#ifdef PICTURE_IN
+    const ivec2 tile = 2 * ivec2(gl_WorkGroupID.xy) + ivec2(q & 1u, q >> 1);
+    const bool outside = false;
+    nr_prepare_features();
+#else
+    const ivec2 tile = 2 * ivec2(gl_WorkGroupID.xy) + ivec2(pc.shift, pc.shift_y) + ivec2(q & 1u, q >> 1);
+    const bool outside = any(lessThan(tile, ivec2(0))) || any(greaterThanEqual(tile, ivec2(pc.tiles_x, pc.tiles_y)));
+#endif
+    const uvec2 at = uvec2(clamp(tile, ivec2(0), ivec2(pc.tiles_x, pc.tiles_y) - 1));
+    // This token's values: 16 channels every 256.
+    const uint own = (at.y * pc.tiles_x + at.x) * TILES * 256u + slot * 16u;
+    const uint to = pc.o_off + own;
+
+#if NARROW
+#define BLOCK 2u
+#else
+#define BLOCK min(4u, uint(TILES / SUBGROUPS))
+#endif
+
+    // The input.
+#if NARROW
+    SUMS x[TILES];
+#endif
+#if defined UPSAMPLE || defined PICTURE_OUT
+    const uint skip = pc.blend_s_off
+        + (at.y * (pc.blend_stiles_x != 0u ? pc.blend_stiles_x : pc.blend_tiles_x) + at.x) * TILES * 256u + slot * 16u;
+#endif
+#ifdef UPSAMPLE
+    // Every token projects the lower level's token under it, though four share each.
+    {
+        const uint sx = (q & 1u) * 2u + (slot % 4u) / 2u, sy = (q >> 1) * 2u + slot / 8u;
+        const uvec2 low = uvec2(clamp(4 * ivec2(gl_WorkGroupID.xy) + 2 * ivec2(pc.shift, pc.shift_y) + ivec2(sx, sy),
+            ivec2(0), ivec2(pc.blend_itiles_x, pc.blend_itiles_y) * 4 - 1));
+        const uint from = pc.blend_p_off + ((low.y / 4u) * pc.blend_itiles_x + low.x / 4u) * 2u * TILES * 256u
+            + ((low.y % 4u) * 4u + low.x % 4u) * 16u;
+        LOOP for (uint n0 = MINE * 2u; n0 < TILES; n0 += 2u * SUBGROUPS) {
+            SUMS s[2];
+            CLEAR(s, 2u)
+            LOOP for (uint k = 0u; k < 2u * TILES; ++k) {
+                ROWS a;
+                for (uint i = 0u; i < 16u; ++i)
+                    a[i] = act[from + k * 256u + i];
+                for (uint n = 0u; n < 2u; ++n)
+                    MUL(s[n], a, weights, weightTile(pc.ups_weight_off, n0 + n, k, 2u * TILES), 16u, BY_COLUMN)
+            }
+            for (uint n = 0u; n < 2u; ++n) {
+                for (uint i = 0u; i < 16u; ++i) {
+                    const uint c = (n0 + n) * 16u + i;
+                    s[n][i] = outside ? 0.0hf
+                        : fma(act[skip + (n0 + n) * 256u + i], wgt_f16[pc.blend_g_off + c], s[n][i]);
+                }
+#if NARROW
+                x[n0 + n] = s[n];
+#else
+                s[n] = quantAll(s[n]);
+                if (!outside)
+                    for (uint i = 0u; i < 16u; ++i)
+                        own_act[to + (n0 + n) * 256u + i] = s[n][i];
+#endif
+            }
+        }
+    }
+    SYNC
+#define INPUT own_act
+    const uint from = to;
+#elif defined PICTURE_OUT
+    {
+        const uvec2 low = min((4u * at + uvec2(slot % 4u, slot / 4u)) / 2u,
+            uvec2(pc.blend_itiles_x, pc.blend_itiles_y) * 4u - 1u);
+        const uint from = pc.blend_p_off + ((low.y / 4u) * pc.blend_itiles_x + low.x / 4u) * TILES * 256u
+            + ((low.y % 4u) * 4u + low.x % 4u) * 16u;
+        for (uint n = 0u; n < TILES; ++n)
+            for (uint i = 0u; i < 16u; ++i) {
+                const uint c = n * 16u + i;
+                x[n][i] = outside ? 0.0hf : fma(act[skip + n * 256u + i], wgt_f16[pc.blend_g_off + c],
+                    act[from + n * 256u + i] * wgt_f16[pc.blend_g_off + 32u + c]);
+            }
+    }
+#elif defined PICTURE_IN
+    {
+        ROWS a;
+        for (uint i = 0u; i < 16u; ++i)
+            a[i] = input_features[token * 16u + i];
+        for (uint n = 0u; n < TILES; ++n) {
+            x[n] = ZERO;
+            MUL(x[n], a, wgt_f16, pc.image_lift_off + n * 256u, 16u, BY_COLUMN)
+        }
+    }
+#else
+#define INPUT act
+    const uint from = pc.x_off + own;
+#if NARROW
+    for (uint n = 0u; n < TILES; ++n)
+        for (uint i = 0u; i < 16u; ++i)
+            x[n][i] = outside ? 0.0hf : act[from + n * 256u + i];
+#endif
+#endif
+
+    // The MLP. y keeps the sums of the narrowest layers, which are not rounded.
+#if NARROW
+    SUMS y[TILES];
+    for (uint n = 0u; n < TILES; ++n) {
+        for (uint i = 0u; i < 16u; ++i)
+            y[n][i] = float16_t(float(x[n][i]) * wgt_f32[pc.rs_off + n * 16u + i]);
+        x[n] = quantAll(x[n]);
+    }
+    LOOP for (uint h = 0u; h < 4u * TILES; ++h) {
+        SUMS s = ZERO;
+        for (uint k = 0u; k < TILES; ++k) {
+            ROWS a;
+            for (uint i = 0u; i < 16u; ++i)
+                a[i] = x[k][i];
+            MUL(s, a, weights, weightTile(pc.e_off, h, k, TILES), 16u, BY_COLUMN)
+        }
+        ROWS a;
+        for (uint i = 0u; i < 16u; i += 2u) {
+            const f16vec2 v = quant(activation(f16vec2(s[i], s[i + 1u])));
+            a[i] = v.x;
+            a[i + 1u] = v.y;
+        }
+        for (uint n = 0u; n < TILES; ++n)
+            MUL(y[n], a, weights, weightTile(pc.ct_off, n, h, 4u * TILES), 16u, BY_COLUMN)
+    }
+#define Y(i, t) quantised[t][i]
+    SUMS quantised[TILES];
+    for (uint n = 0u; n < TILES; ++n)
+        quantised[n] = quantAll(y[n]);
+#else
+    LOOP for (uint g = MINE; g < HEADS; g += SUBGROUPS) {
+        SUMS m[2];
+        CLEAR(m, 2u)
+        LOOP for (uint h0 = 0u; h0 < 8u; h0 += 4u) {
+            SUMS s[4];
+            CLEAR(s, 4u)
+            LOOP for (uint k = 0u; k < TILES; ++k) {
+                ROWS a;
+                for (uint i = 0u; i < 16u; ++i)
+                    a[i] = outside ? 0.0hf : INPUT[from + k * 256u + i];
+                for (uint h = 0u; h < 4u; ++h)
+                    MUL(s[h], a, weights, weightTile(pc.e_off, g * 8u + h0 + h, k, TILES), 16u, BY_COLUMN)
+            }
+            for (uint h = 0u; h < 4u; ++h) {
+                ROWS a;
+                for (uint i = 0u; i < 16u; i += 2u) {
+                    const f16vec2 v = quant(activation(f16vec2(s[h][i], s[h][i + 1u])));
+                    a[i] = v.x;
+                    a[i + 1u] = v.y;
+                }
+                for (uint n = 0u; n < 2u; ++n)
+                    MUL(m[n], a, weights, weightTile(pc.mid_off, g * 2u + n, h0 + h, 8u), 16u, BY_COLUMN)
+            }
+        }
+        for (uint n = 0u; n < 2u; ++n)
+            hold(g * 2u + n, quantAll(m[n]));
+    }
+    barrier();
+    LOOP for (uint n0 = MINE * BLOCK; n0 < TILES; n0 += BLOCK * SUBGROUPS) {
+        SUMS s[BLOCK];
+        for (uint n = 0u; n < BLOCK; ++n)
+            for (uint i = 0u; i < 16u; ++i)
+                s[n][i] = outside ? 0.0hf : float16_t(float(INPUT[from + (n0 + n) * 256u + i])
+                    * wgt_f32[pc.rs_off + (n0 + n) * 16u + i]);
+        LOOP for (uint k = 0u; k < TILES; ++k) {
+            ROWS a;
+            HELD(a, k)
+            for (uint n = 0u; n < BLOCK; ++n)
+                MUL(s[n], a, weights, weightTile(pc.ct_off, n0 + n, k, TILES), 16u, BY_COLUMN)
+        }
+        if (!outside)
+            for (uint n = 0u; n < BLOCK; ++n) {
+                s[n] = quantAll(s[n]);
+                for (uint i = 0u; i < 16u; ++i)
+                    own_act[to + (n0 + n) * 256u + i] = s[n][i];
+            }
+    }
+    SYNC
+#define Y(i, t) (outside ? 0.0hf : own_act[to + (t) * 256u + (i)])
+#endif
+
+    // Attention, a head at a time.
+#if NARROW
+    SUMS context[TILES];
+#endif
+    const uint keys = MINE * 64u * 32u;
+    LOOP for (uint g = MINE; g < HEADS; g += SUBGROUPS) {
+        ROWS query[2];
+        SUMS value[2];
+        {
+            SUMS s[6];
+            CLEAR(s, 6u)
+            LOOP for (uint k = 0u; k < TILES; ++k) {
+                ROWS a;
+                for (uint i = 0u; i < 16u; ++i)
+                    a[i] = Y(i, k);
+                for (uint r = 0u; r < 6u; ++r)
+                    MUL(s[r], a, weights, weightTile(pc.qkv_off, g * 6u + r, k, TILES), 16u, BY_COLUMN)
+            }
+            vec2 size = vec2(0.0);
+            for (uint d = 0u; d < 2u; ++d)
+                for (uint i = 0u; i < 16u; ++i) {
+                    const vec2 v = vec2(s[d][i], s[d + 2u][i]);
+                    size += v * v;
+                }
+            const vec2 scale = inversesqrt(max(size, vec2(0.000062))) * vec2(wgt_f32[pc.s_off + g], 1.0);
+            for (uint d = 0u; d < 2u; ++d)
+                for (uint i = 0u; i < 16u; ++i) {
+                    const f16vec2 v = f16vec2(nr_e4m3_round(float(s[d][i]) * scale.x), nr_e4m3_round(float(s[d + 2u][i]) * scale.y));
+                    query[d][i] = v.x;
+                    kv[keys + token * 32u + d * 16u + i] = v.y;
+                }
+            for (uint d = 0u; d < 2u; ++d)
+                value[d] = quantAll(s[d + 4u]);
+        }
+        barrier();
+
+        SUMS p[4];
+        float total = 0.0;
+        for (uint j = 0u; j < 4u; ++j) {
+            SUMS s = ZERO;
+            for (uint d = 0u; d < 2u; ++d)
+                MUL(s, query[d], kv, keys + j * 512u + d * 16u, 32u, BY_COLUMN)
+            const uint bias = pc.b_off + g * 4096u + token * 64u + j * 16u;
+            for (uint i = 0u; i < 16u; i += 2u) {
+                const vec2 b = vec2(wgt_f32[bias + i], wgt_f32[bias + i + 1u]);
+                const f16vec2 e = clamp(f16vec2(fma(vec2(s[i], s[i + 1u]), vec2(0.044921875), b)),
+                    f16vec2(1.03125hf), f16vec2(1.5693359375hf));
+                const f16vec2 v = unpackFloat2x16((packFloat2x16(e) << 5u) + 0x7FF88000u);
+                p[j][i] = v.x;
+                p[j][i + 1u] = v.y;
+                total += float(v.x) + float(v.y);
+            }
+        }
+        const float16_t share = float16_t(1.0 / max(total, 6.103515625e-05));
+        barrier();
+        for (uint d = 0u; d < 2u; ++d)
+            for (uint i = 0u; i < 16u; ++i)
+                kv[keys + token * 32u + d * 16u + i] = value[d][i];
+        barrier();
+        SUMS s[2];
+        CLEAR(s, 2u)
+        for (uint j = 0u; j < 4u; ++j) {
+            ROWS a;
+            for (uint i = 0u; i < 16u; i += 2u) {
+                const f16vec2 v = quant(f16vec2(p[j][i], p[j][i + 1u]) * share);
+                a[i] = v.x;
+                a[i + 1u] = v.y;
+            }
+            for (uint d = 0u; d < 2u; ++d)
+                MUL(s[d], a, kv, keys + j * 512u + d * 16u, 32u, BY_ROW)
+        }
+        for (uint d = 0u; d < 2u; ++d)
+#if NARROW
+            context[g * 2u + d] = quantAll(s[d]);
+#else
+            hold(g * 2u + d, quantAll(s[d]));
+#endif
+        barrier();
+    }
+
+    // The projection of the heads' results, and the output.
+#ifdef PICTURE_OUT
+    vec4 picture = vec4(0.0);
+#endif
+    LOOP for (uint n0 = MINE * BLOCK; n0 < TILES; n0 += BLOCK * SUBGROUPS) {
+        SUMS s[BLOCK];
+        for (uint n = 0u; n < BLOCK; ++n)
+            for (uint i = 0u; i < 16u; ++i)
+#if NARROW
+                s[n][i] = float16_t(float(y[n][i]) * wgt_f32[pc.ars_off + n * 16u + i]);
+#else
+                s[n][i] = float16_t(float(Y(i, n0 + n)) * wgt_f32[pc.ars_off + (n0 + n) * 16u + i]);
+#endif
+        LOOP for (uint k = 0u; k < TILES; ++k) {
+            ROWS a;
+#if NARROW
+            for (uint i = 0u; i < 16u; ++i)
+                a[i] = context[k][i];
+#else
+            HELD(a, k)
+#endif
+            for (uint n = 0u; n < BLOCK; ++n)
+                MUL(s[n], a, weights, weightTile(pc.op_off, n0 + n, k, TILES), 16u, BY_COLUMN)
+        }
+#ifdef PICTURE_OUT
+        const uint w = PICTURE_WEIGHTS;
+        for (uint n = 0u; n < BLOCK; ++n)
+            for (uint i = 0u; i < 16u; ++i) {
+                const uint c = w + n * 16u + i;
+                picture += float(s[n][i]) * vec4(wgt_f16[c], wgt_f16[c + 32u], wgt_f16[c + 64u], wgt_f16[c + 96u]);
+            }
+#else
+        if (!outside)
+            for (uint n = 0u; n < BLOCK; ++n) {
+                const SUMS v = quantAll(s[n]);
+                for (uint i = 0u; i < 16u; ++i)
+                    own_act[to + (n0 + n) * 256u + i] = v[i];
+            }
+#endif
+#if defined DOWNSAMPLE || defined PICTURE_IN
+        // The means of 2 x 2 tokens. They always lie in one tile.
+        LOOP for (uint n = 0u; n < BLOCK; ++n) {
+            for (uint i = 0u; i < 16u; ++i)
+                row[(MINE * 64u + token) * 16u + i] = s[n][i];
+            barrier();
+#ifdef DOWNSAMPLE
+            const bool pools = token < 16u;
+            const uint first = ((token >> 3) * 2u + ((token >> 1) & 1u)) * 16u + ((token >> 2) & 1u) * 8u + (token & 1u) * 2u;
+#else
+            const bool pools = (slot & 5u) == 0u;
+            const uint first = token;
+#endif
+            if (pools)
+                for (uint i = 0u; i < 16u; i += 2u) {
+                    const uint a = (MINE * 64u + first) * 16u + i;
+                    const vec2 sum = vec2(row[a], row[a + 1u]) + vec2(row[a + 16u], row[a + 17u])
+                        + vec2(row[a + 64u], row[a + 65u]) + vec2(row[a + 80u], row[a + 81u]);
+                    const f16vec2 v = quant(f16vec2(sum * 0.25));
+#ifdef DOWNSAMPLE
+                    kv[token * CHANNELS + (n0 + n) * 16u + i] = v.x;
+                    kv[token * CHANNELS + (n0 + n) * 16u + i + 1u] = v.y;
+#else
+                    const uint pooled = pc.pool_off
+                        + ((uint(tile.y >> 1) * pc.pool_tiles_x + uint(tile.x >> 1)) * TILES + n0 + n) * 256u
+                        + (uint(tile.y & 1) * 8u + uint(tile.x & 1) * 2u + (slot / 8u) * 4u + (slot % 4u) / 2u) * 16u + i;
+                    act[pooled] = v.x;
+                    act[pooled + 1u] = v.y;
+#endif
+                }
+            barrier();
+        }
+#endif
+    }
+
+#ifdef PICTURE_OUT
+    writePicture(4 * tile + ivec2(slot % 4u, slot / 4u), picture);
+#endif
+
+#ifdef DOWNSAMPLE
+    // Only 16 rows of these products are used.
+    const ivec2 pixel = 2 * (2 * ivec2(gl_WorkGroupID.xy) + ivec2(pc.shift, pc.shift_y)) + ivec2(token % 4u, (token / 4u) % 4u);
+    const bool inside = token < 16u && all(greaterThanEqual(pixel, ivec2(0)))
+        && all(lessThan(pixel, ivec2(pc.pool_tiles_x, pc.pool_tiles_y) * 4));
+    const uvec2 sp = uvec2(max(pixel, ivec2(0)));
+    const uint writer_rows = pc.ds_writer_rows == 0u ? pc.ds_rows : pc.ds_writer_rows;
+    LOOP for (uint n0 = MINE * 4u; n0 < 2u * TILES; n0 += 4u * SUBGROUPS) {
+        SUMS s[4];
+        CLEAR(s, 4u)
+        LOOP for (uint k = 0u; k < TILES; ++k) {
+            ROWS a;
+            for (uint i = 0u; i < 16u; ++i)
+                a[i] = inside ? kv[token * CHANNELS + k * 16u + i] : 0.0hf;
+            for (uint n = 0u; n < 4u; ++n)
+                MUL(s[n], a, weights, weightTile(pc.ds_w_off, n0 + n, k, TILES), 16u, BY_COLUMN)
+        }
+        if (inside)
+            for (uint n = 0u; n < 4u; ++n) {
+                const uint group = n0 + n;
+                const uint linear = pc.ds_mode == 2u ? (group * pc.ds_rows + sp.y) * pc.ds_crow + sp.x
+                    : (group * writer_rows + sp.y) * pc.ds_raster + sp.x;
+                const uint toGroup = linear / (pc.ds_crow * pc.ds_rows), rest = linear % (pc.ds_crow * pc.ds_rows);
+                const uvec2 d = uvec2(rest % pc.ds_crow, rest / pc.ds_crow);
+                if ((pc.ds_mode != 2u && (sp.y >= writer_rows || sp.x >= pc.ds_raster)) || d.x >= pc.ds_otx * 4u
+                    || toGroup >= pc.ds_n / 16u)
+                    continue;
+                const bool clear = (pc.ds_writer_rows != 0u && (d.y >= pc.ds_writer_rows || d.x >= pc.ds_raster))
+                    || (pc.ds_clear_x != 0u && (d.x >= pc.ds_clear_x || d.y >= pc.ds_clear_y));
+                const uint out_ = pc.ds_o_off
+                    + (((d.y / 4u) * pc.ds_otx + d.x / 4u) * (pc.ds_n / 16u) + toGroup) * 256u
+                    + (4u * (d.y % 4u) + d.x % 4u) * 16u;
+                const SUMS v = quantAll(s[n]);
+                for (uint i = 0u; i < 16u; ++i)
+                    act[out_ + i] = clear ? 0.0hf : v[i];
+            }
+    }
+#endif
+}

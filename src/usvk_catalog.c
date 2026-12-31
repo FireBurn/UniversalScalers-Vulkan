@@ -301,7 +301,8 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
         { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
         { "CoopMat FP16 (RDNA3)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
-        { "CoopMat FP8 (RDNA4)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
+        { "CoopMat FP8 (RDNA4)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" },
+        { "CoopMat FP16 (Adreno)", USVK_NR_TIER_COOPMAT_ROWS64, "coopmat_rows64" }
     };
 
     static const UsVkOptionDescriptor kOptions[USVK_OPTION_COUNT] = {
@@ -368,7 +369,7 @@ const UsVkOptionDescriptor *usvkScalerOptionGetDescriptor(UsVkScalerOptionId id)
         },
         {
             USVK_OPTION_DLSS5_SCALE, "dlss5_scale", "model scale (0=auto)",
-            "Internal neural working scale (0 = auto: 0.50 Wave32 / 1.00 CoopMat; manual 0.25..1.00).",
+            "Internal neural working scale (0 = auto: 0.50 Wave32 and Adreno / 1.00 other CoopMat; manual 0.25..1.00).",
             USVK_OPTION_TYPE_RANGE, 0.0f, 0.0f, 1.0f, 0.05f, NULL, 0u
         },
         {
@@ -613,13 +614,14 @@ const UsVkOptionDescriptor *usvkNrOptionGetDescriptor(UsVkNrOptionId id)
         { "Auto (Best For GPU)", USVK_NR_TIER_AUTO, "auto" },
         { "Wave32 FP16 Software MMA", USVK_NR_TIER_WAVE32_SW, "wave32_sw" },
         { "CoopMat FP16 (RDNA3)", USVK_NR_TIER_COOPMAT_FP16, "coopmat_fp16" },
-        { "CoopMat FP8 (RDNA4)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" }
+        { "CoopMat FP8 (RDNA4)", USVK_NR_TIER_COOPMAT_FP8, "coopmat_fp8" },
+        { "CoopMat FP16 (Adreno)", USVK_NR_TIER_COOPMAT_ROWS64, "coopmat_rows64" }
     };
 
     static const UsVkOptionDescriptor kOptions[USVK_NR_OPTION_COUNT] = {
         {
             USVK_NR_OPTION_SCALE, "scale", "model scale (0=auto)",
-            "Internal neural working scale (0 = auto: 0.50 Wave32 / 1.00 CoopMat; manual 0.25..1.00).",
+            "Internal neural working scale (0 = auto: 0.50 Wave32 and Adreno / 1.00 other CoopMat; manual 0.25..1.00).",
             USVK_OPTION_TYPE_RANGE, 0.0f, 0.0f, 1.0f, 0.05f, NULL, 0u
         },
         {
@@ -642,7 +644,7 @@ const UsVkOptionDescriptor *usvkNrOptionGetDescriptor(UsVkNrOptionId id)
             USVK_NR_OPTION_TIER, "tier", "compute tier",
             "Execution tier: Auto picks FP8 CoopMat, FP16 CoopMat, or Wave32 Software MMA.",
             USVK_OPTION_TYPE_ENUM, (float)USVK_NR_TIER_AUTO, 0.0f,
-            (float)(USVK_NR_TIER_COUNT - 1), 1.0f, kTiers, 4u
+            (float)(USVK_NR_TIER_COUNT - 1), 1.0f, kTiers, USVK_NR_TIER_COUNT
         }
     };
 

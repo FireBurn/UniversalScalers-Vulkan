@@ -84,6 +84,7 @@ catalog_enum!(NrTier: UsVkNrTier {
     Wave32Software = USVK_NR_TIER_WAVE32_SW,
     CoopMatFp16 = USVK_NR_TIER_COOPMAT_FP16,
     CoopMatFp8 = USVK_NR_TIER_COOPMAT_FP8,
+    CoopMatRows64 = USVK_NR_TIER_COOPMAT_ROWS64,
 });
 catalog_enum!(NrStyle: UsVkNrStyle {
     Default = USVK_NR_STYLE_DEFAULT,

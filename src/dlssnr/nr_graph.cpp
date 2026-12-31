@@ -2311,7 +2311,11 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     // Windows, measured 10-01: NR_QT=16 (71 VGPRs under LLPC against 114) makes vitattn 1080p
     // -0.009 ms but the ViT projection that reads its output +0.124: kept at 32.
     const uint32_t vattn_qt =
-        uint32_t(std::atoi(arg(argc, argv, "--vattn-qt", "32")));
+        uint32_t(std::atoi(arg(argc, argv, "--vattn-qt", ctx.rows64 ? "64" : "32")));
+    // The sizes of the rows64 shaders' workgroups (OUT in dense.comp).
+    const uint32_t wide_mt = NR_GEMM_WIDE_MT, wide_nt = ctx.rows64 ? 128u : NR_GEMM_WIDE_NT;
+    const uint32_t proj_mt = ctx.rows64 ? 64u : NR_GEMM_PROJ_MT, proj_nt = ctx.rows64 ? 32u : NR_GEMM_PROJ_NT;
+    const uint32_t fm2_min_tokens = ctx.rows64 ? 0u : NR_FFWD_FM2_MIN_TOKENS;
 
     // ---- the constants the host and the SPVs have to agree on --------------
     // **Three times now an incorrect build has measured as a speedup**, and
@@ -2348,16 +2352,16 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             {"persist_strag", uint32_t(NR_STRAG_PCT)},
             {"persist_one", uint32_t(NR_PERSIST_ONE_MASK)},
             {"noise_field", uint32_t(NR_NOISE_FIELD)},
-            {"gemm_wide_mt", uint32_t(NR_GEMM_WIDE_MT)},
-            {"gemm_wide_nt", uint32_t(NR_GEMM_WIDE_NT)},
-            {"gemm_proj_mt", uint32_t(NR_GEMM_PROJ_MT)},
-            {"gemm_proj_nt", uint32_t(NR_GEMM_PROJ_NT)},
+            {"gemm_wide_mt", wide_mt},
+            {"gemm_wide_nt", wide_nt},
+            {"gemm_proj_mt", proj_mt},
+            {"gemm_proj_nt", proj_nt},
             {"gemm_projw_mt", uint32_t(NR_GEMM_PROJW_MT)},
             {"gemm_projw_nt", uint32_t(NR_GEMM_PROJW_NT)},
             {"ffwd_wgw", uint32_t(NR_FFWD_WGW)},
             {"ffwd_gmajor", uint32_t(NR_FFWD_GMAJOR)},
             {"gemm_remap", uint32_t(NR_GEMM_REMAP_HOST)},
-            {"ffwd_fm2_min", uint32_t(NR_FFWD_FM2_MIN_TOKENS)},
+            {"ffwd_fm2_min", fm2_min_tokens},
             {"post_alpha", uint32_t(NR_POST_ALPHA)},
             {"tchain", uint32_t(NR_TCHAIN_TILES)},
             {"upsview_vec", uint32_t(NR_UPSVIEW_VEC)},
@@ -3581,8 +3585,8 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             p.K = uint32_t(K);
             p.W = uint32_t(s.W);
             d.kern = "gemmvproj";
-            d.gx = (p.M + NR_GEMM_WIDE_MT - 1u) / NR_GEMM_WIDE_MT;
-            d.gy = p.N / NR_GEMM_WIDE_NT; d.gz = 1;
+            d.gx = (p.M + wide_mt - 1u) / wide_mt;
+            d.gy = p.N / wide_nt; d.gz = 1;
             if (host_boundary) {
                 const Step* prev=nullptr;
                 for (const Step& candidate : plan)
@@ -3594,11 +3598,11 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 dead[skip_key(s.in1 >= 0 ? s.in1 : s.block)]=voff.step;
                 p.o_off=uint32_t(voff[pool_key(s.block)]/2);
                 d.kern=NR_DECQ_SMALL ? "gemmvqkvs" : "gemmvqkv";
-                d.gx=NR_DECQ_SMALL ? (p.M+NR_GEMM_PROJ_MT-1u)/NR_GEMM_PROJ_MT
-                                   : (p.M+NR_GEMM_WIDE_MT-1u)/NR_GEMM_WIDE_MT;
+                d.gx=NR_DECQ_SMALL ? (p.M+proj_mt-1u)/proj_mt
+                                   : (p.M+wide_mt-1u)/wide_mt;
                 if(NR_DECQ_SMALL) {
-                    if(p.N%NR_GEMM_PROJ_NT) { std::fprintf(stderr,"gemmvqkvs: N %u vs tile %u\n",p.N,unsigned(NR_GEMM_PROJ_NT)); return 1; }
-                    d.gy=p.N/NR_GEMM_PROJ_NT;
+                    if(p.N%proj_nt) { std::fprintf(stderr,"gemmvqkvs: N %u vs tile %u\n",p.N,unsigned(proj_nt)); return 1; }
+                    d.gy=p.N/proj_nt;
                 }
                 d.push.resize(sizeof p);std::memcpy(d.push.data(),&p,sizeof p);
                 disp.push_back(std::move(d));
@@ -3726,7 +3730,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 ? uint32_t(s.tokens)
                 : tiles_of(s.H) * tiles_of(s.W) * 16u;
             p.M = vt; p.C = 512u;
-            const bool fm2 = NR_FFWD_FM2_MIN_TOKENS != 0 && vt >= uint32_t(NR_FFWD_FM2_MIN_TOKENS);
+            const bool fm2 = fm2_min_tokens != 0 && vt >= fm2_min_tokens;
             d.kern = fm2 ? "ffwd3w" : "ffwd3";
 #if NR_FFWD_GMAJOR
             // Group-major workgroups (ffwd3_t.comp NR_FFWD_GMAJOR): eight groups
@@ -4081,17 +4085,17 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             const bool wide = sh.wide && !compact_proj;
             const bool proj_tile = !wide && resid && !sh.act &&
                                    !(host_boundary && s.type == "CCSplitSwin16HProjPool");
-            const bool projw = proj_tile && s.type == "CCVit1DFfnContract" &&
+            const bool projw = !ctx.rows64 && proj_tile && s.type == "CCVit1DFfnContract" &&
                                M >= size_t(NR_PROJW_MIN_TOKENS) && !flag(argc, argv, "--no-projw");
             const bool qkvt = wide && s.type == "CCVit1DQKV" && qkv_fused_norm &&
-                              M <= size_t(NR_QKVS_MAX_TOKENS) && !flag(argc, argv, "--no-qkvs") &&
+                              (ctx.rows64 || M <= size_t(NR_QKVS_MAX_TOKENS)) && !flag(argc, argv, "--no-qkvs") &&
                               std::filesystem::exists(spv_dir + "/g_gemmvqkvnorms.spv");
-            const uint32_t mt = qkvt ? uint32_t(NR_GEMM_QKVS_MT) : wide ? uint32_t(NR_GEMM_WIDE_MT) :
+            const uint32_t mt = qkvt && !ctx.rows64 ? uint32_t(NR_GEMM_QKVS_MT) : wide ? wide_mt :
                                 projw ? uint32_t(NR_GEMM_PROJW_MT) :
-                                proj_tile ? uint32_t(NR_GEMM_PROJ_MT) : 64u,
-                           nt = qkvt ? uint32_t(NR_GEMM_QKVS_NT) : wide ? uint32_t(NR_GEMM_WIDE_NT) :
+                                proj_tile ? proj_mt : 64u,
+                           nt = qkvt && !ctx.rows64 ? uint32_t(NR_GEMM_QKVS_NT) : wide ? wide_nt :
                                 projw ? uint32_t(NR_GEMM_PROJW_NT) :
-                                proj_tile ? uint32_t(NR_GEMM_PROJ_NT) : 128u;
+                                proj_tile ? proj_nt : ctx.rows64 ? 32u : 128u;
             if (N % nt) {
                 std::fprintf(stderr, "b%dl%d %s: %zux%zu does not divide %ux%u\n",
                              s.block, s.layer, s.type.c_str(), M, N, mt, nt);
@@ -4223,7 +4227,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             if(qkv_fused_norm) {
                 if(p.N != 3072 || p.K != 1024) throw std::runtime_error("QKV fusion: unexpected QKV shape");
                 p.o_off=pn.dst; p.r_off=pn.scale_off;
-                d.kern=(p.M<=uint32_t(NR_QKVS_MAX_TOKENS) && !flag(argc,argv,"--no-qkvs") &&
+                d.kern=((ctx.rows64 || p.M<=uint32_t(NR_QKVS_MAX_TOKENS)) && !flag(argc,argv,"--no-qkvs") &&
                         std::filesystem::exists(spv_dir + "/g_gemmvqkvnorms.spv")) ? "gemmvqkvnorms" : "gemmvqkvnorm";
 #if NR_INT4
                 // NR_I4_DIR: the QKV reads the contraction's int4 copy (b<b>.qkv.w4.bin / .qkv.sc.bin).
@@ -4383,8 +4387,9 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
         // Layout 2 extends layout 1 with the three grouped FFWD matrices.
         const bool pack_ffwd = weight_layout >= 2;
         for(const auto& pd:disp) {
-            // The attention shaders are built with NR_ATTN_WPAIR.
+            // The attention shaders are built with NR_ATTN_WPAIR, except those of rows64.
             if (pd.kern=="attn") {
+                if(ctx.rows64) continue;
                 PushAttn p{};
                 if(pd.push.size()<sizeof p)throw std::runtime_error("binary attention push mismatch");
                 std::memcpy(&p,pd.push.data(),sizeof p);
@@ -4411,6 +4416,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             }
 #endif
             if(pd.kern=="gemmproj" || pd.kern=="gemmprojc" || pd.kern=="gemmproj5" || pd.kern=="gemmprojt" || pd.kern=="gemmprojw" || pd.kern=="gemmvact" || pd.kern=="gemmvqkv" || pd.kern=="gemmvqkvs" || pd.kern=="gemmvqkvnorm" || pd.kern=="gemmvqkvnorms") {
+                if(ctx.rows64) continue;   // its shaders load whole tiles
                 PushGemm p{};
                 if(pd.push.size()!=sizeof p) throw std::runtime_error("packed GEMM push mismatch");
                 std::memcpy(&p,pd.push.data(),sizeof p);
@@ -4511,7 +4517,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     {
         // Merged runs rely on workgroups waiting for each other, which Vulkan does not promise anywhere
         // and which gains the software matrices nothing (780M: 8% slower merged).
-        const bool asked_off = ctx.software_mma || flag(argc, argv, "--no-persist") ||
+        const bool asked_off = ctx.software_mma || ctx.rows64 || flag(argc, argv, "--no-persist") ||
             (std::getenv("NR_NO_PERSIST") && *std::getenv("NR_NO_PERSIST"));
         const char* per_step_flags[] = {"--only", "--seed-dir", "--no-barrier-after",
                                         "--barrier-stride"};
