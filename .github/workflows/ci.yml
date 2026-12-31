@@ -14,7 +14,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_STANDARD=11 -DCMAKE_C_EXTENSIONS=OFF -DUSVK_INSTALL=ON -DCMAKE_INSTALL_PREFIX=/tmp/universal-scalers-install
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(nproc)"
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - name: Install
@@ -56,7 +56,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DUSVK_NO_LOADER=ON -DUSVK_BUILD_SETUP=OFF
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(nproc)"
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
@@ -71,7 +71,7 @@ jobs:
           -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DUSVK_NO_LOADER=ON -DUSVK_BUILD_TESTS=OFF
           -DUSVK_BUILD_PROBE=OFF -DUSVK_BUILD_SETUP=OFF -DUSVK_BUILD_SHARED=OFF -DUSVK_BUILD_DLSS_NR=OFF
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --parallel "$(nproc)"
       - name: Check
         run: >-
           cmake -DNM="$(echo "$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)"

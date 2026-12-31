@@ -55,7 +55,7 @@ You need CMake, a C11 and C++20 compiler, the Vulkan headers and loader, and `gl
 
 ```bash
 cmake -S . -B build
-cmake --build build --parallel
+cmake --build build --parallel "$(nproc)"
 ctest --test-dir build --output-on-failure
 build/usvk_capability_probe        # what your card can run
 build/usvk-setup fetch             # the vendors' files, about 410 MB
