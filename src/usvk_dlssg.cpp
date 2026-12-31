@@ -290,7 +290,7 @@ UsVkResult createContext(UsVkDlssgContext *c, const UsVkFrameGenCreateInfo *info
         if (vkCreateDescriptorPool(c->device, &pool, nullptr, &slot.pool) != VK_SUCCESS)
             return USVK_ERROR_VULKAN;
 
-    c->transfer = createPipeline(c->device, kDlssgTransferSpirv, sizeof(kDlssgTransferSpirv), c->transferLayout, false);
+    c->transfer = createPipeline(c->device, kDlssgTransferSpirv, sizeof(kDlssgTransferSpirv), c->transferLayout, 0u);
     std::array<std::future<VkPipeline>, kKernelCount> kernels;
     for (uint32_t i = 0; i < kKernelCount; ++i)
         kernels[i] = usvk::async(createPipeline, c->device, shaders[i].data(), shaders[i].size(),

@@ -273,7 +273,7 @@ bool createPipelines(UsVkAsrContext *c)
         {kAsrSharpenSpirv, sizeof(kAsrSharpenSpirv)}};
     for (int pass = 0; pass < kPasses; ++pass) {
         c->pipelines[pass] = createPipeline(c->device, modules[pass].code, modules[pass].size,
-            c->pipelineLayouts[pass], false);
+            c->pipelineLayouts[pass], 0u);
         if (!c->pipelines[pass])
             return false;
     }

@@ -11,6 +11,7 @@
 #include "internal/usvk_backend_common.h"
 #include "internal/usvk_native.h"
 #include "shaders/dlss4_exposure_spv.h"
+#include "shaders/dlss4_layer_matrix64_spv.h"
 #include "shaders/dlss4_layer_matrix_spv.h"
 #include "shaders/dlss4_layer_small_spv.h"
 #include "shaders/dlss4_layer_spv.h"
@@ -243,7 +244,7 @@ UsVkResult createContext(
     c->tokens = {layers[0].width, layers[0].height};
     c->slots = std::clamp(info->frameSlots, 2u, USVK_MAX_FRAME_SLOTS) + 1u;
 
-    const bool matrices = supportsLayerMatrices(info->instance, info->physicalDevice, caps);
+    const MatrixShape matrices = layerMatrices(info->instance, info->physicalDevice, caps);
     const bool inverted = (info->flags & USVK_UPSCALER_FLAG_INVERTED_DEPTH) != 0u;
     const std::string depth = inverted ? "depthinv" : "depthreg";
     std::vector<uint8_t> weights, tables;
@@ -281,7 +282,7 @@ UsVkResult createContext(
         !createBuffer(c, modelBytes, true, &c->staging) ||
         !createBuffer(c, VkDeviceSize(kArgumentStride) * kStages * c->slots, true, &c->arguments))
         return USVK_ERROR_OUT_OF_MEMORY;
-    usvkDlss4PackWeights(matrices, weights.data(), c->staging.mapped, c->weightOffsets);
+    usvkDlss4PackWeights(matrices.rows, weights.data(), c->staging.mapped, c->weightOffsets);
     std::memcpy(static_cast<uint8_t *>(c->staging.mapped) + weights.size(), tables.data(), tables.size());
 
     const uint32_t paddedW = (c->output.width + 15u) & ~15u, paddedH = (c->output.height + 15u) & ~15u;
@@ -332,7 +333,7 @@ UsVkResult createContext(
         return USVK_ERROR_VULKAN;
 
     c->exposurePipeline = createPipeline(c->device, kDlss4ExposureSpirv, sizeof(kDlss4ExposureSpirv),
-        c->exposurePipelineLayout, false);
+        c->exposurePipelineLayout, 0u);
     std::array<std::future<VkPipeline>, kStages> pending;
     for (uint32_t i = 0; i < kStages; ++i) {
         const VkPipelineLayout layout = i == kInputStage ? c->inputPipelineLayout
@@ -344,10 +345,11 @@ UsVkResult createContext(
         if (layer) {
             constants.resize(6);
             usvkDlss4GetLayerConstants(i - 1, constants.data());
-            code = matrices ? kDlss4LayerMatrixSpirv : kDlss4LayerSmallSpirv;
-            size = matrices ? sizeof(kDlss4LayerMatrixSpirv) : sizeof(kDlss4LayerSmallSpirv);
+            code = matrices.rows == 64u ? kDlss4LayerMatrix64Spirv : matrices.rows ? kDlss4LayerMatrixSpirv : kDlss4LayerSmallSpirv;
+            size = matrices.rows == 64u ? sizeof(kDlss4LayerMatrix64Spirv)
+                : matrices.rows ? sizeof(kDlss4LayerMatrixSpirv) : sizeof(kDlss4LayerSmallSpirv);
         }
-        pending[i] = usvk::async(createPipeline, c->device, code, size, layout, layer && matrices, constants);
+        pending[i] = usvk::async(createPipeline, c->device, code, size, layout, layer ? matrices.lanes : 0u, constants);
     }
     bool ready = c->exposurePipeline != VK_NULL_HANDLE;
     for (uint32_t i = 0; i < kStages; ++i) {
@@ -359,13 +361,13 @@ UsVkResult createContext(
         return USVK_ERROR_VULKAN;
     }
     /* The unrolled layers are up to four times faster but can take half a minute to compile. */
-    for (uint32_t i = 0; i < kLayers && !matrices && !caps->needsSmallShaders; ++i) {
+    for (uint32_t i = 0; i < kLayers && !matrices.rows && !caps->needsSmallShaders; ++i) {
         std::vector<uint32_t> constants(6);
         usvkDlss4GetLayerConstants(i, constants.data());
         c->upgrades.add(c->device, &c->pipelines[i + 1], kDlss4LayerSpirv, sizeof(kDlss4LayerSpirv),
             c->layerPipelineLayout, constants);
     }
-    *reason = matrices ? "DLSS 4 model K active (cooperative matrix)" : "DLSS 4 model K active";
+    *reason = matrices.rows ? "DLSS 4 model K active (cooperative matrix)" : "DLSS 4 model K active";
     return USVK_OK;
 }
 

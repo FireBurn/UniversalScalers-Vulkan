@@ -67,10 +67,10 @@ uint32_t usvkDlss45GetStoredBytes(UsVkDlss45Model model, uint32_t layer);
 /* Specialization constants of shaders/dlss4/layer45.comp. */
 void usvkDlss45GetLayerConstants(UsVkDlss45Model model, uint32_t layer, uint32_t outConstants[5]);
 
-/* `packed` needs twice the stored size; returns the bytes used. `matrices` selects layer45_matrix.comp's order. */
+/* `packed` needs twice the stored size; returns the bytes used. `matrixRows` is that of layer45_matrix.comp, or 0 for layer45.comp. */
 size_t usvkDlss45PackWeights(
     UsVkDlss45Model model,
-    bool matrices,
+    uint32_t matrixRows,
     const void *weights,
     void *packed,
     uint32_t outOffsets[USVK_DLSS45_LAYERS]);

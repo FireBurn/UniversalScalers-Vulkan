@@ -362,7 +362,7 @@ bool createProgram(VkDevice device, const std::vector<uint8_t> &code, uint32_t p
     info.pBindings = bindings.data();
     return vkCreateDescriptorSetLayout(device, &info, nullptr, &out->set) == VK_SUCCESS &&
         createPipelineLayout(device, out->set, pushBytes, &out->layout) &&
-        (out->pipeline = createPipeline(device, code.data(), code.size(), out->layout, wave32)) != VK_NULL_HANDLE;
+        (out->pipeline = createPipeline(device, code.data(), code.size(), out->layout, wave32 ? 32u : 0u)) != VK_NULL_HANDLE;
 }
 
 UsVkResult createContext(UsVkXefgContext *c, const UsVkFrameGenCreateInfo *info, std::string *reason)
@@ -449,7 +449,7 @@ UsVkResult createContext(UsVkXefgContext *c, const UsVkFrameGenCreateInfo *info,
     bool complete = true;
     for (auto &result : pending)
         complete = result.get() && complete;
-    c->transfer = createPipeline(c->device, kDlssgTransferSpirv, sizeof(kDlssgTransferSpirv), c->transferLayout, false);
+    c->transfer = createPipeline(c->device, kDlssgTransferSpirv, sizeof(kDlssgTransferSpirv), c->transferLayout, 0u);
     return complete && c->transfer ? USVK_OK : USVK_ERROR_VULKAN;
 }
 

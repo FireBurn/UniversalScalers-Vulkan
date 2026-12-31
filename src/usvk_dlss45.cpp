@@ -13,6 +13,7 @@
 #include "internal/usvk_native.h"
 #include "shaders/dlss4_exposure_mean_spv.h"
 #include "shaders/dlss4_input45_spv.h"
+#include "shaders/dlss4_layer45_matrix64_spv.h"
 #include "shaders/dlss4_layer45_matrix_spv.h"
 #include "shaders/dlss4_layer45_small_spv.h"
 #include "shaders/dlss4_layer45_spv.h"
@@ -324,7 +325,7 @@ UsVkResult createContext(
         return USVK_ERROR_MISSING_ASSETS;
     }
 
-    const bool matrices = supportsLayerMatrices(info->instance, c->physicalDevice, caps);
+    const MatrixShape matrices = layerMatrices(info->instance, c->physicalDevice, caps);
     *reason = "DLSS 4.5 could not create its Vulkan resources";
     const uint32_t bigW = c->reconstruction.width, bigH = c->reconstruction.height;
     const VkFormat halfFormat = canStore(c->physicalDevice, VK_FORMAT_B10G11R11_UFLOAT_PACK32)
@@ -339,7 +340,7 @@ UsVkResult createContext(
         !createImage(c, 1u, 1u, VK_FORMAT_R32_SFLOAT, &c->exposure[0]) ||
         !createImage(c, 1u, 1u, VK_FORMAT_R32_SFLOAT, &c->exposure[1]))
         return USVK_ERROR_OUT_OF_MEMORY;
-    usvkDlss45PackWeights(model, matrices, weights.data(), c->staging.mapped, c->weightOffsets);
+    usvkDlss45PackWeights(model, matrices.rows, weights.data(), c->staging.mapped, c->weightOffsets);
     std::memcpy(static_cast<uint8_t *>(c->staging.mapped) + c->noiseOffset, weights.data(), USVK_DLSS45_DITHER_BYTES);
 
     VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -386,8 +387,8 @@ UsVkResult createContext(
     }
 
     const auto compile = [c](const void *code, size_t size, VkPipelineLayout layout, std::vector<uint32_t> constants,
-        bool wave32 = false) {
-        return usvk::async(createPipeline, c->device, code, size, layout, wave32, constants);
+        uint32_t lanes = 0) {
+        return usvk::async(createPipeline, c->device, code, size, layout, lanes, constants);
     };
     std::vector<std::pair<VkPipeline *, std::future<VkPipeline>>> pending;
     std::vector<std::pair<uint32_t, std::vector<uint32_t>>> upgrades;
@@ -403,9 +404,12 @@ UsVkResult createContext(
         std::vector<uint32_t> constants(5);
         usvkDlss45GetLayerConstants(model, i, constants.data());
         /* M's outer layers are single products and gain nothing from matrices. */
-        if (matrices && constants[2]) {
-            pending.emplace_back(&c->pipelines[kFirstLayer + i], compile(kDlss4Layer45MatrixSpirv,
-                sizeof(kDlss4Layer45MatrixSpirv), c->layerLayout, constants, true));
+        if (matrices.rows && constants[2]) {
+            const bool tall = matrices.rows == 64u;
+            pending.emplace_back(&c->pipelines[kFirstLayer + i], compile(
+                tall ? kDlss4Layer45Matrix64Spirv : kDlss4Layer45MatrixSpirv,
+                tall ? sizeof(kDlss4Layer45Matrix64Spirv) : sizeof(kDlss4Layer45MatrixSpirv),
+                c->layerLayout, constants, matrices.lanes));
         } else {
             pending.emplace_back(&c->pipelines[kFirstLayer + i], compile(kDlss4Layer45SmallSpirv,
                 sizeof(kDlss4Layer45SmallSpirv), c->layerLayout, constants));
@@ -431,7 +435,7 @@ UsVkResult createContext(
         c->upgrades.add(c->device, &c->pipelines[stage], kDlss4Layer45Spirv, sizeof(kDlss4Layer45Spirv),
             c->layerLayout, constants);
     *reason = std::string("DLSS 4.5 model ") + c->model->name +
-        (matrices ? " active (cooperative matrix)" : " active");
+        (matrices.rows ? " active (cooperative matrix)" : " active");
     return USVK_OK;
 }
 

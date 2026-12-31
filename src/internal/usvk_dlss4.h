@@ -57,8 +57,8 @@ extern const uint32_t usvkDlss4WeightOffsets[USVK_DLSS4_LAYERS];
 /* Specialisation constants 0 to 5 of shaders/dlss4/layer.comp and layer_matrix.comp. */
 void usvkDlss4GetLayerConstants(uint32_t layer, uint32_t outConstants[6]);
 
-/* For layer_matrix.comp with `matrices`, else layer.comp. `packed` needs USVK_DLSS4_WEIGHT_BYTES of space; returns the bytes used. */
-size_t usvkDlss4PackWeights(bool matrices, const void *weights, void *packed, uint32_t outOffsets[USVK_DLSS4_LAYERS]);
+/* For layer_matrix.comp with matrices of `matrixRows`, or layer.comp with 0. `packed` needs USVK_DLSS4_WEIGHT_BYTES of space; returns the bytes used. */
+size_t usvkDlss4PackWeights(uint32_t matrixRows, const void *weights, void *packed, uint32_t outOffsets[USVK_DLSS4_LAYERS]);
 
 uint32_t usvkDlss4GetReconstructionTable(UsVkExtent2D render, UsVkExtent2D output);
 

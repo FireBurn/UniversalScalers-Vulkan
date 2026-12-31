@@ -72,11 +72,11 @@ bool build(UsVkSpatialContext *c, UsVkScalerId scaler)
         return false;
 
     if (scaler == USVK_SCALER_SGSR1) {
-        c->scale = createPipeline(c->device, kSgsr1Spirv, sizeof(kSgsr1Spirv), c->pipelineLayout, false);
+        c->scale = createPipeline(c->device, kSgsr1Spirv, sizeof(kSgsr1Spirv), c->pipelineLayout, 0u);
         return c->scale != VK_NULL_HANDLE;
     }
-    c->scale = createPipeline(c->device, kFsr1EasuSpirv, sizeof(kFsr1EasuSpirv), c->pipelineLayout, false);
-    c->sharpen = createPipeline(c->device, kFsr1RcasSpirv, sizeof(kFsr1RcasSpirv), c->pipelineLayout, false);
+    c->scale = createPipeline(c->device, kFsr1EasuSpirv, sizeof(kFsr1EasuSpirv), c->pipelineLayout, 0u);
+    c->sharpen = createPipeline(c->device, kFsr1RcasSpirv, sizeof(kFsr1RcasSpirv), c->pipelineLayout, 0u);
     return c->scale != VK_NULL_HANDLE && c->sharpen != VK_NULL_HANDLE &&
         createImage(c, c->maxOutput.width, c->maxOutput.height, VK_FORMAT_R16G16B16A16_SFLOAT, &c->sharpenInput);
 }

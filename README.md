@@ -106,14 +106,14 @@ Each set has a version, so games with different versions of this library can sha
 Tested on RDNA 4, RDNA 3, Vega (Renoir) and, by a user, on an RTX 5090 with Windows 11. Intel, RDNA 1 and RDNA 2 are untested on real cards. Known problems on the RTX 5090: DLSS 4.5 (models L and M) gives a damaged picture, so use DLSS 4 (model K) there, and FSR 4's `412_lite_i8` and `412_i8_2` look worse than they do on AMD cards. When a card cannot run something, its availability check says why in `reason`.
 
 - **Built in:** any Vulkan 1.2 card.
-- **DLSS 4, 4.5 and DLSS frame generation:** any Vulkan 1.2 card with FP16 and 16-bit storage. They use NVIDIA's networks but none of its hardware features.
+- **DLSS 4, 4.5 and DLSS frame generation:** any Vulkan 1.2 card with FP16 and 16-bit storage. They use NVIDIA's networks but none of its hardware features. DLSS 4 and 4.5 use `VK_KHR_cooperative_matrix` where the card has FP16 matrices of 16x16x16 (AMD) or 64x16x16 (Adreno 840 and 850); the library asks the driver which. The 64-row version gives the right picture when run in software, but nobody has tried it on a real Adreno yet.
 - **DLSS 5** has three versions of its shaders:
 
 | Tier | Cards |
 | --- | --- |
 | `coopmat_fp8` | RDNA 4 |
 | `coopmat_fp16` | RDNA 3 |
-| `wave32_sw` | Any other card with FP16, 32- or 64-lane subgroups and 32 KB of compute shared memory. NVIDIA and Intel cards use this one, as the other two rely on AMD's matrix layout |
+| `wave32_sw` | Any other card with FP16, 32- or 64-lane subgroups and 32 KB of compute shared memory. NVIDIA, Intel and Adreno use this one, as the other two are built round 16x16x16 matrices in AMD's layout |
 
 ## Replacing the library inside a game
 

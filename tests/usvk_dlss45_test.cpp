@@ -6,6 +6,7 @@
  */
 
 #include "internal/usvk_dlss45.h"
+#include "internal/usvk_native.h"
 
 #include <cstdio>
 #include <cstring>
@@ -28,7 +29,7 @@ static void testLayers()
     CHECK(big.width == 1922 && big.height == 1080);
 }
 
-static void testWeights(UsVkDlss45Model model, bool matrices, size_t total)
+static void testWeights(UsVkDlss45Model model, uint32_t matrices, size_t total)
 {
     size_t stored = 0;
     for (uint32_t i = 0; i < USVK_DLSS45_LAYERS; ++i)
@@ -67,10 +68,35 @@ static void testWeights(UsVkDlss45Model model, bool matrices, size_t total)
     CHECK(to[0] == 0xDF00 || to[0] == 0xFEFE);
 }
 
+static void testMatrixShapes()
+{
+    const auto entry = [](uint32_t m, uint32_t n, uint32_t k, VkComponentTypeKHR operand, VkComponentTypeKHR sum) {
+        VkCooperativeMatrixPropertiesKHR p{VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
+        p.MSize = m;
+        p.NSize = n;
+        p.KSize = k;
+        p.AType = p.BType = operand;
+        p.CType = p.ResultType = sum;
+        p.scope = VK_SCOPE_SUBGROUP_KHR;
+        return p;
+    };
+    const VkComponentTypeKHR f16 = VK_COMPONENT_TYPE_FLOAT16_KHR, f32 = VK_COMPONENT_TYPE_FLOAT32_KHR;
+    const VkCooperativeMatrixPropertiesKHR amd[] = {entry(16, 16, 16, f16, f32), entry(16, 16, 16, f16, f16)};
+    const VkCooperativeMatrixPropertiesKHR adreno[] = {entry(64, 32, 16, f16, f16), entry(64, 64, 16, f16, f16),
+        entry(64, 16, 8, f32, f32), entry(64, 16, 16, f16, f16)};
+    CHECK(usvk::chooseMatrixShape(amd, 2, 32, 64).rows == 16 && usvk::chooseMatrixShape(amd, 2, 32, 64).lanes == 32);
+    CHECK(usvk::chooseMatrixShape(adreno, 4, 64, 128).rows == 64 && usvk::chooseMatrixShape(adreno, 4, 64, 128).lanes == 64);
+    CHECK(!usvk::chooseMatrixShape(adreno, 3, 64, 128).rows); /* no 64x16x16 */
+    CHECK(!usvk::chooseMatrixShape(adreno, 4, 128, 128).rows);
+    CHECK(!usvk::chooseMatrixShape(amd, 1, 32, 64).rows);
+    CHECK(!usvk::chooseMatrixShape(nullptr, 0, 32, 64).rows);
+}
+
 int main()
 {
     testLayers();
-    for (const bool matrices : {false, true}) {
+    testMatrixShapes();
+    for (const uint32_t matrices : {0u, 16u, 64u}) {
         testWeights(USVK_DLSS45_M, matrices, 1598720);
         testWeights(USVK_DLSS45_L, matrices, 1632512);
     }

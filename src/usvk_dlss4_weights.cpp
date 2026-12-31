@@ -77,7 +77,7 @@ struct Writer {
     void put(const Matrix &m) { put(m, 0, m.columns); }
 };
 
-void packLayer(const Shape &s, bool matrices, Reader in, Writer *out)
+void packLayer(const Shape &s, uint32_t matrixRows, Reader in, Writer *out)
 {
     const uint32_t c = s.channels;
     if (s.kind == FIRST) {
@@ -125,7 +125,7 @@ void packLayer(const Shape &s, bool matrices, Reader in, Writer *out)
         /* Each head's share of the merged channels is padded to whole fragments. */
         const uint32_t used = s.other / s.heads, stored = (used + 15) / 16 * 16;
         const Matrix weight = in.matrix(4 * c, stored * s.heads), mergeBias = in.vector(stored * s.heads);
-        const uint32_t parts = matrices ? s.other / 16 : 4;
+        const uint32_t parts = matrixRows == 64 ? 1 : matrixRows ? s.other / 16 : 4;
         for (uint32_t part = 0; part < parts; ++part) {
             for (const Matrix *m : {&weight, &mergeBias}) {
                 for (uint32_t r = 0; r < m->rows; ++r) {
@@ -136,8 +136,8 @@ void packLayer(const Shape &s, bool matrices, Reader in, Writer *out)
         }
     } else if (s.kind == LAST) {
         const Matrix headBias = in.vector(48);
-        out->put(in.matrix(c, 48), 0, matrices ? 48 : 40);
-        out->put(headBias, 0, matrices ? 48 : 40);
+        out->put(in.matrix(c, 48), 0, matrixRows ? 48 : 40);
+        out->put(headBias, 0, matrixRows ? 48 : 40);
     }
 }
 
@@ -159,7 +159,7 @@ void usvkDlss4GetLayerConstants(uint32_t layer, uint32_t out[6])
     out[5] = encoder && s.channels > 64 ? s.channels * 32 : 2048;
 }
 
-size_t usvkDlss4PackWeights(bool matrices, const void *weights, void *packed, uint32_t offsets[USVK_DLSS4_LAYERS])
+size_t usvkDlss4PackWeights(uint32_t matrixRows, const void *weights, void *packed, uint32_t offsets[USVK_DLSS4_LAYERS])
 {
     uint16_t *const begin = static_cast<uint16_t *>(packed);
     Writer writer{begin};
@@ -167,7 +167,7 @@ size_t usvkDlss4PackWeights(bool matrices, const void *weights, void *packed, ui
         while ((writer.at - begin) % 128)
             *writer.at++ = 0;
         offsets[layer] = uint32_t(writer.at - begin) * 2;
-        packLayer(kShapes[layer], matrices, {static_cast<const uint16_t *>(weights) + usvkDlss4WeightOffsets[layer] / 2}, &writer);
+        packLayer(kShapes[layer], matrixRows, {static_cast<const uint16_t *>(weights) + usvkDlss4WeightOffsets[layer] / 2}, &writer);
     }
     return size_t(writer.at - begin) * 2;
 }

@@ -88,30 +88,40 @@ bool createImage(Device *d, uint32_t width, uint32_t height, VkFormat format, Im
     return vkCreateImageView(d->device, &view, nullptr, &out->view) == VK_SUCCESS;
 }
 
-bool supportsLayerMatrices(VkInstance instance, VkPhysicalDevice physicalDevice, const UsVkGpuCapabilities *caps)
+MatrixShape chooseMatrixShape(const VkCooperativeMatrixPropertiesKHR *properties, uint32_t count,
+    uint32_t minSubgroupSize, uint32_t maxSubgroupSize)
 {
-    if (!caps->supportsCooperativeMatrix || !caps->supportsSubgroupSizeControl ||
-        !caps->supportsComputeFullSubgroups || caps->minSubgroupSize > 32u || caps->maxSubgroupSize < 32u)
-        return false;
+    for (const MatrixShape shape : {MatrixShape{16u, 32u}, MatrixShape{64u, 64u}}) {
+        if (minSubgroupSize > shape.lanes || maxSubgroupSize < shape.lanes)
+            continue;
+        for (uint32_t i = 0; i < count; ++i) {
+            const VkCooperativeMatrixPropertiesKHR &p = properties[i];
+            if (p.MSize == shape.rows && p.NSize == 16 && p.KSize == 16 && p.scope == VK_SCOPE_SUBGROUP_KHR &&
+                p.AType == VK_COMPONENT_TYPE_FLOAT16_KHR && p.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
+                p.CType == VK_COMPONENT_TYPE_FLOAT16_KHR && p.ResultType == VK_COMPONENT_TYPE_FLOAT16_KHR)
+                return shape;
+        }
+    }
+    return {};
+}
+
+MatrixShape layerMatrices(VkInstance instance, VkPhysicalDevice physicalDevice, const UsVkGpuCapabilities *caps)
+{
+    if (!caps->supportsCooperativeMatrix || !caps->supportsSubgroupSizeControl || !caps->supportsComputeFullSubgroups)
+        return {};
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(physicalDevice, &properties);
     if (properties.limits.maxComputeSharedMemorySize < 32768u)
-        return false;
+        return {};
     const auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
         vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
     uint32_t count = 0;
     if (!query || query(physicalDevice, &count, nullptr) != VK_SUCCESS || !count)
-        return false;
+        return {};
     std::vector<VkCooperativeMatrixPropertiesKHR> props(count, {VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR});
     if (query(physicalDevice, &count, props.data()) < VK_SUCCESS)
-        return false;
-    for (const auto &p : props) {
-        if (p.MSize == 16 && p.NSize == 16 && p.KSize == 16 && p.scope == VK_SCOPE_SUBGROUP_KHR &&
-            p.AType == VK_COMPONENT_TYPE_FLOAT16_KHR && p.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
-            p.CType == VK_COMPONENT_TYPE_FLOAT16_KHR && p.ResultType == VK_COMPONENT_TYPE_FLOAT16_KHR)
-            return true;
-    }
-    return false;
+        return {};
+    return chooseMatrixShape(props.data(), count, caps->minSubgroupSize, caps->maxSubgroupSize);
 }
 
 bool createSetLayout(VkDevice device, uint32_t textures, uint32_t surfaces, VkDescriptorSetLayout *out)
@@ -150,7 +160,7 @@ static uint32_t localWidth(const uint32_t *words, size_t count)
     return 0;
 }
 
-VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipelineLayout layout, bool wave32,
+VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipelineLayout layout, uint32_t lanes,
     std::vector<uint32_t> constants)
 {
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -161,7 +171,7 @@ VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipe
         return VK_NULL_HANDLE;
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroup{
         VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO};
-    subgroup.requiredSubgroupSize = 32;
+    subgroup.requiredSubgroupSize = lanes;
     VkComputePipelineCreateInfo info{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     info.layout = layout;
     info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -175,9 +185,9 @@ VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipe
         uint32_t(entries.size()), entries.data(), constants.size() * 4u, constants.data()};
     if (!constants.empty())
         info.stage.pSpecializationInfo = &specialization;
-    if (wave32) {
+    if (lanes) {
         /* Only valid for whole subgroups' worth of invocations; the others do not care. */
-        if (localWidth(moduleInfo.pCode, size / 4u) % 32u == 0u)
+        if (localWidth(moduleInfo.pCode, size / 4u) % lanes == 0u)
             info.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT;
         info.stage.pNext = &subgroup;
     }
@@ -191,7 +201,7 @@ VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipe
 void PipelineUpgrades::add(VkDevice device, VkPipeline *slot, const void *code, size_t size, VkPipelineLayout layout,
     std::vector<uint32_t> constants)
 {
-    pending.push_back({slot, usvk::async(createPipeline, device, code, size, layout, false, constants)});
+    pending.push_back({slot, usvk::async(createPipeline, device, code, size, layout, 0u, constants)});
 }
 
 void PipelineUpgrades::apply(VkDevice device, uint32_t slots)

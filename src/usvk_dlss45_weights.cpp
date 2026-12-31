@@ -160,7 +160,7 @@ void packBlock(const Shape &s, Reader &in, Writer *out)
     }
 }
 
-void packLayer(const Shape &s, bool matrices, Reader in, Writer *out)
+void packLayer(const Shape &s, uint32_t matrixRows, Reader in, Writer *out)
 {
     const uint32_t c = s.channels;
     if (s.kind == FIRST || s.kind == MERGE)
@@ -194,7 +194,7 @@ void packLayer(const Shape &s, bool matrices, Reader in, Writer *out)
         packBlock(s, in, out);
     if (s.kind == ENCODER || s.kind == FIRST || s.kind == MERGE) {
         const Matrix weight = in.matrix(4 * c, s.other, 512u, held, storedHeld), bias = in.vector(s.other, storedHeld);
-        const uint32_t parts = matrices && s.heads ? s.other / 16u : 4u;
+        const uint32_t parts = !matrixRows || !s.heads ? 4u : matrixRows == 64u ? 1u : s.other / 16u;
         for (uint32_t part = 0; part < parts; ++part) {
             out->put(weight, part * s.other / parts, s.other / parts);
             out->put(bias, part * s.other / parts, s.other / parts);
@@ -229,7 +229,7 @@ void usvkDlss45GetLayerConstants(UsVkDlss45Model model, uint32_t layer, uint32_t
     out[4] = s.kind == ENCODER && s.channels > 64u ? s.channels * 32u : 2048u;
 }
 
-size_t usvkDlss45PackWeights(UsVkDlss45Model model, bool matrices, const void *weights, void *packed,
+size_t usvkDlss45PackWeights(UsVkDlss45Model model, uint32_t matrixRows, const void *weights, void *packed,
     uint32_t offsets[USVK_DLSS45_LAYERS])
 {
     const uint8_t *from = static_cast<const uint8_t *>(weights);
@@ -239,7 +239,7 @@ size_t usvkDlss45PackWeights(UsVkDlss45Model model, bool matrices, const void *w
         while ((writer.at - begin) % 128)
             writer.put(uint16_t(0));
         offsets[layer] = uint32_t(writer.at - begin) * 2u;
-        packLayer(shapeOf(model, layer), matrices, {from}, &writer);
+        packLayer(shapeOf(model, layer), matrixRows, {from}, &writer);
         from += (usvkDlss45GetStoredBytes(model, layer) + 255u) / 256u * 256u;
     }
     return size_t(writer.at - begin) * 2u;

@@ -639,7 +639,7 @@ bool usvkCheckFsr4VariantSupport(
         if (!caps->supportsFloat8 || !caps->supportsFloat8CooperativeMatrix)
             reason = "Needs VK_EXT_shader_float8 + FP8 CoopMat";
         else if (caps->vendorId != USVK_VENDOR_AMD)
-            reason = "Uses AMD's matrix layout";
+            reason = "Needs FP8 matrices in AMD's 16x16x16 layout";
         else if (!caps->supportsCooperativeMatrixConversions)
             reason = "Needs VK_NV_cooperative_matrix2 conversions";
         else if (!caps->supportsVariablePointers || !caps->supports16BitStorageBuffer ||
@@ -919,11 +919,11 @@ void usvkEvaluateDlssNrOptions(
             caps && caps->supportsDlssNrCoopMatFp16 ? "" :
             caps && caps->vendorId == USVK_VENDOR_AMD && caps->supportsDlssNrCoopMatFp8 ?
             "RDNA3 matrix layout; use FP8 on RDNA4" :
-            caps && caps->vendorId != USVK_VENDOR_AMD ? "Uses AMD's matrix layout" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
+            caps && caps->vendorId != USVK_VENDOR_AMD ? "Needs 16x16x16 matrices in AMD's layout" : "Needs VK_KHR_cooperative_matrix + 16-bit storage + MemoryModelDeviceScope");
         set_choice(&tiers[USVK_NR_TIER_COOPMAT_FP8],
             caps && caps->supportsDlssNrCoopMatFp8, bestTier == USVK_NR_TIER_COOPMAT_FP8,
             caps && caps->supportsDlssNrCoopMatFp8 ? "" :
-            caps && caps->vendorId != USVK_VENDOR_AMD ? "Uses AMD's matrix layout" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");
+            caps && caps->vendorId != USVK_VENDOR_AMD ? "Needs FP8 matrices in AMD's 16x16x16 layout" : "Needs FP8 Cooperative Matrix + CoopMat2 conversions");
         for (uint32_t i = 0; i < USVK_NR_TIER_COUNT && i < tierCount; ++i)
             outTierAvail[i] = tiers[i];
     }
@@ -1024,7 +1024,7 @@ bool usvkCheckFrameGenBackendSupport(
             reason = "Missing xefg_models/ assets";
     } else if (backend == USVK_FRAMEGEN_BACKEND_FSR4_ML) {
         if (caps->supportsFloat8CooperativeMatrix && caps->vendorId != USVK_VENDOR_AMD)
-            reason = "Uses AMD's matrix layout";
+            reason = "Needs FP8 matrices in AMD's 16x16x16 layout";
         else if (!caps->supportsFsr4Fp8)
             reason = "Needs RDNA4 FP8 CoopMat + CoopMat2 + VariablePointers";
         else if (!caps->supportsInt64 || !caps->supportsShaderImageInt64Atomics)

@@ -62,8 +62,8 @@ bool createImage(Device *d, uint32_t width, uint32_t height, VkFormat format, Im
     uint32_t mips = 1, bool storage = true, uint32_t layers = 0, VkImageUsageFlags usage = 0); /* layers: 0 for a plain 2D image, else an array whose views may reinterpret it */
 bool createSetLayout(VkDevice device, uint32_t textures, uint32_t surfaces, VkDescriptorSetLayout *out);
 bool createPipelineLayout(VkDevice device, VkDescriptorSetLayout set, uint32_t pushBytes, VkPipelineLayout *out);
-VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipelineLayout layout, bool wave32,
-    std::vector<uint32_t> constants = {});
+VkPipeline createPipeline(VkDevice device, const void *code, size_t size, VkPipelineLayout layout, uint32_t lanes,
+    std::vector<uint32_t> constants = {}); /* lanes: the subgroup size it needs, or 0 */
 
 /* Compiles faster replacements for working pipelines without holding up the application. */
 class PipelineUpgrades {
@@ -82,8 +82,14 @@ private:
     std::vector<Retired> retired;
 };
 
-/* Whether 16x16 matrices of binary16 can be multiplied by subgroups of 32. */
-bool supportsLayerMatrices(VkInstance instance, VkPhysicalDevice physicalDevice, const UsVkGpuCapabilities *caps);
+/* How a device multiplies matrices of binary16: `rows` x 16 by 16 x 16, in subgroups of `lanes`. All zero: not in any
+ * way there are shaders for. */
+struct MatrixShape {
+    uint32_t rows = 0, lanes = 0;
+};
+MatrixShape chooseMatrixShape(const VkCooperativeMatrixPropertiesKHR *properties, uint32_t count,
+    uint32_t minSubgroupSize, uint32_t maxSubgroupSize);
+MatrixShape layerMatrices(VkInstance instance, VkPhysicalDevice physicalDevice, const UsVkGpuCapabilities *caps);
 
 /* Textures take the first bindings and storage images the rest. */
 void writeSet(VkDevice device, VkDescriptorSet set, const ImageBinding *images, uint32_t textures, uint32_t surfaces);
